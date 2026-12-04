@@ -604,7 +604,12 @@ type NodeAgentRepo interface {
 	GetStream(ctx context.Context, agentID string, stream domain.NodeAgentStreamName) (*domain.NodeAgentStream, error)
 	ListStreams(ctx context.Context, agentID string) ([]*domain.NodeAgentStream, error)
 	MintStream(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, canonicalBody []byte, now time.Time) (*domain.NodeAgentStream, bool, error)
-	RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time) error
+	// RecordApplied stores what the agent reports holding for one stream. A
+	// report that is AHEAD of the panel (a restored database) moves the agent to
+	// a new epoch and returns rebuilt=true, but only when allowRebuild is set:
+	// the caller owns the rate limit, so a misbehaving agent cannot make the
+	// panel rebuild on every poll. A refused rebuild is an ErrConflict.
+	RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time, allowRebuild bool) (rebuilt bool, err error)
 }
 
 // NativeAgentProvisioningRepo atomically creates and retires the local panel

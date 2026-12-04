@@ -21,11 +21,11 @@ type receiptAppliedAgentRepo struct {
 	failure error
 }
 
-func (r *receiptAppliedAgentRepo) RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time) error {
+func (r *receiptAppliedAgentRepo) RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time, allowRebuild bool) (bool, error) {
 	if r.failure != nil {
-		return r.failure
+		return false, r.failure
 	}
-	return r.NodeAgentRepo.RecordApplied(ctx, agentID, stream, epoch, version, etag, seenAt)
+	return r.NodeAgentRepo.RecordApplied(ctx, agentID, stream, epoch, version, etag, seenAt, allowRebuild)
 }
 
 func newReceiptTestRepos(t *testing.T) ports.Repos {

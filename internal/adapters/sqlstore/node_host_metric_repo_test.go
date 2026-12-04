@@ -499,8 +499,8 @@ func TestDeletingANativePanelRemovesItsTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.NodeAgent.RecordApplied(ctx, agentIdentity.AgentID, domain.NodeAgentStreamConfig,
-		agentIdentity.Epoch, emptyConfig.DesiredVersion, emptyConfig.DesiredETag, now); err != nil {
+	if _, err := repos.NodeAgent.RecordApplied(ctx, agentIdentity.AgentID, domain.NodeAgentStreamConfig,
+		agentIdentity.Epoch, emptyConfig.DesiredVersion, emptyConfig.DesiredETag, now, true); err != nil {
 		t.Fatal(err)
 	}
 

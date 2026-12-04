@@ -61,6 +61,12 @@ type Service struct {
 
 	agentLocks keyedmutex.Map[string]
 
+	// rebuildMu guards rebuilds: when each agent's epoch was last rebuilt. It is
+	// in memory on purpose; a panel restart forgets it, which at worst allows one
+	// extra rebuild per agent per restart.
+	rebuildMu sync.Mutex
+	rebuilds  map[string]time.Time
+
 	mu      sync.RWMutex
 	reports map[string]receivedFullReport
 	anchors map[int64]nodeprotocol.ClientCounters
@@ -152,6 +158,36 @@ const IssueSourceGuardWithheld = "source_guard_withheld"
 // that is not among the line's source addresses). The administrator can add
 // the address to the line.
 const IssueSourceGuardRefused = "source_guard_refused"
+
+// IssueDesiredStateRebuilt is the panel's own observation that it moved an
+// agent to a new epoch because the node reported a newer version than the panel
+// holds, which is what a restore of the panel database looks like.
+const IssueDesiredStateRebuilt = "desired_state_rebuilt"
+
+// rebuildMinInterval is the shortest time between two epoch rebuilds of one
+// agent. A restore produces exactly one: after it the panel is ahead and the
+// node accepts what it is offered. A second one inside minutes means the agent
+// keeps reporting a state the panel never minted, and every rebuild rewrites the
+// roster body (it embeds the epoch) so the node would reload its core on every
+// poll. Refusing is louder and cheaper: the sync fails where the operator sees it.
+const rebuildMinInterval = 10 * time.Minute
+
+// rebuildAllowed reports whether agentID may be rebuilt at now.
+func (s *Service) rebuildAllowed(agentID string, now time.Time) bool {
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+	last, ok := s.rebuilds[agentID]
+	return !ok || now.Sub(last) >= rebuildMinInterval
+}
+
+func (s *Service) noteRebuild(agentID string, now time.Time) {
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+	if s.rebuilds == nil {
+		s.rebuilds = make(map[string]time.Time)
+	}
+	s.rebuilds[agentID] = now
+}
 
 const rosterIdentityWarningThreshold = 20_000
 
@@ -579,6 +615,13 @@ func (s *Service) PruneAgents(live map[string]bool) {
 	for id := range s.configCache {
 		if !live[id] {
 			delete(s.configCache, id)
+		}
+	}
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+	for id := range s.rebuilds {
+		if !live[id] {
+			delete(s.rebuilds, id)
 		}
 	}
 }
@@ -1516,6 +1559,23 @@ func (s *Service) ingestReport(ctx context.Context, agent *domain.NodeAgent, sna
 		return fmt.Errorf("nodesync: record agent issues: %w", err)
 	}
 	streams := make(map[string]*domain.NodeAgentStream, 3)
+	// The rate limit is asked ONCE per sync and the answer applies to all three
+	// streams. A restore can leave the node ahead on one stream in the panel's
+	// epoch and ahead again on another in the next one (a bump made before the
+	// restore): the first rebuild moves the epoch, the second stream is then ahead
+	// of the NEW epoch, and refusing it would leave the first rebuild committed
+	// and every later sync failing. Each rebuild moves the epoch above what its
+	// own stream reported, so a sync rebuilds at most three times; the NEXT sync
+	// inside the window is refused.
+	allowRebuild := s.rebuildAllowed(agent.AgentID, now)
+	var rebuiltStreams []string
+	// The window starts at the first committed rebuild even when a later stream
+	// fails the sync, or the retry would rebuild again without the limit.
+	defer func() {
+		if len(rebuiltStreams) > 0 {
+			s.noteRebuild(agent.AgentID, now)
+		}
+	}()
 	for _, item := range []struct {
 		wire string
 		db   domain.NodeAgentStreamName
@@ -1530,10 +1590,41 @@ func (s *Service) ingestReport(ctx context.Context, agent *domain.NodeAgent, sna
 		}
 		streams[item.wire] = stream
 		have := report.Have[item.wire]
-		if err := s.agents.RecordApplied(ctx, agent.AgentID, item.db,
-			have.Applied.Epoch, have.Applied.Version, string(have.ETag), now); err != nil {
+		rebuilt, err := s.agents.RecordApplied(ctx, agent.AgentID, item.db,
+			have.Applied.Epoch, have.Applied.Version, string(have.ETag), now, allowRebuild)
+		if err != nil {
 			return fmt.Errorf("nodesync: record %s applied: %w", item.wire, err)
 		}
+		if rebuilt {
+			rebuiltStreams = append(rebuiltStreams, item.wire)
+		}
+	}
+	if len(rebuiltStreams) > 0 {
+		// RecordApplied moved the agent to a new epoch. Everything later in this
+		// request (the minted bodies, the roster's minConfigVersion, the offered
+		// versions and the "applied under this epoch" comparisons) must use it, or
+		// the response would hand the agent the very epoch it refuses.
+		fresh, err := s.agents.GetByAgentID(ctx, agent.AgentID)
+		if err != nil {
+			return fmt.Errorf("nodesync: reload agent after rebuild: %w", err)
+		}
+		// The panel's own observation, kept where operators already look for them.
+		// The detail is a fixed sentence: the issue fingerprint includes it, so
+		// numbers in it would insert a new, never-pruned row per rebuild. The
+		// versions and epochs are in the repository's Warn log. Best effort: the
+		// rebuild is committed, and failing the sync now would make the retry see a
+		// plain behind report and lose the record.
+		issues := make([]domain.NodeAgentIssue, len(rebuiltStreams))
+		for i, wire := range rebuiltStreams {
+			issues[i] = domain.NodeAgentIssue{
+				AgentID: agent.AgentID, Code: IssueDesiredStateRebuilt, Key: wire,
+				Detail: "Desired state was rebuilt after the node reported a newer version than the panel holds (database restored from a backup?).",
+			}
+		}
+		if err := s.issues.RecordBatch(ctx, agent.AgentID, issues, now); err != nil {
+			log.Error("native node rebuild issue not recorded", "agent_id", agent.AgentID, "err", err)
+		}
+		*agent = *fresh
 	}
 	if report.Partial {
 		return nil

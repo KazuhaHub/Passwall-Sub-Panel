@@ -197,7 +197,10 @@ func TestNativeConfigAppliedIgnoresNonConfirmingReceipts(t *testing.T) {
 			f := newConfigAppliedFixture(t)
 			response := f.mint(t)
 			report := f.receipt(response)
-			wantError := ""
+			// An agent ahead of the panel is a restored database, not an error: the
+			// panel moves the agent to a new epoch, and the receipt confirms nothing
+			// because it was recorded against the old one.
+			wantEpoch := f.agent.Epoch
 			switch name {
 			case "partial":
 				report.Partial, report.Objects = true, nil
@@ -223,23 +226,22 @@ func TestNativeConfigAppliedIgnoresNonConfirmingReceipts(t *testing.T) {
 					have.Applied.Epoch--
 				case "future_epoch":
 					have.Applied.Epoch++
-					wantError = "exceeds desired epoch"
+					wantEpoch = have.Applied.Epoch + 1
 				case "future_version":
 					have.Applied.Version++
-					wantError = "exceeds desired version"
+					wantEpoch = f.agent.Epoch + 1
 				case "current_version_wrong_etag":
 					have.ETag = nodeprotocol.ETag(strings.Repeat("b", 64))
-					wantError = "etag conflicts"
+					wantEpoch = f.agent.Epoch + 1
 				}
 				report.Have[nodeprotocol.StreamConfig] = have
 			}
 			before, encrypted := f.storedNode(t), f.encryptedConfig(t)
-			_, err := f.service.Sync(t.Context(), report)
-			if wantError == "" && err != nil {
+			if _, err := f.service.Sync(t.Context(), report); err != nil {
 				t.Fatal(err)
 			}
-			if wantError != "" && (err == nil || !strings.Contains(err.Error(), wantError)) {
-				t.Fatalf("invalid receipt error = %v, want %q", err, wantError)
+			if stored, err := f.repos.NodeAgent.GetByAgentID(t.Context(), f.agent.AgentID); err != nil || stored.Epoch != wantEpoch {
+				t.Fatalf("epoch after the receipt = (%+v, %v), want %d", stored, err, wantEpoch)
 			}
 			assertConfigAckOnly(t, before, f.storedNode(t), false)
 			if f.encryptedConfig(t) != encrypted || f.invalidations != 0 {

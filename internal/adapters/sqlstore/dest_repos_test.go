@@ -1186,7 +1186,7 @@ func TestDeletingANativePanelDeletesItsAgentPolicyRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := all.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig, agent.Epoch, empty.DesiredVersion, empty.DesiredETag, now); err != nil {
+	if _, err := all.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig, agent.Epoch, empty.DesiredVersion, empty.DesiredETag, now, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := all.NativeAgentProvisioning.DeleteConverged(ctx, panel.ID); err != nil {

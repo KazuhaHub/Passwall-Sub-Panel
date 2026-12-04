@@ -47,8 +47,8 @@ func TestNativeAgentProvisioningIsAtomicAndDeletesOnlyAfterEmptyConvergence(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
-		agent.Epoch, stream.DesiredVersion, stream.DesiredETag, now); err != nil {
+	if _, err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
+		agent.Epoch, stream.DesiredVersion, stream.DesiredETag, now, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := repos.NativeAgentProvisioning.DeleteConverged(ctx, panel.ID); err == nil {
@@ -60,8 +60,8 @@ func TestNativeAgentProvisioningIsAtomicAndDeletesOnlyAfterEmptyConvergence(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
-		agent.Epoch, emptyConfig.DesiredVersion, emptyConfig.DesiredETag, now.Add(time.Second)); err != nil {
+	if _, err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
+		agent.Epoch, emptyConfig.DesiredVersion, emptyConfig.DesiredETag, now.Add(time.Second), true); err != nil {
 		t.Fatal(err)
 	}
 	activeTask := newTask("task-block-delete", agent.AgentID, "reality_probe.v1", []byte("probe"))
@@ -182,8 +182,8 @@ func TestNativeAgentCredentialRotationRevokesOldSecretWithoutResettingState(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
-		agent.Epoch, stream.DesiredVersion, stream.DesiredETag, now); err != nil {
+	if _, err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig,
+		agent.Epoch, stream.DesiredVersion, stream.DesiredETag, now, true); err != nil {
 		t.Fatal(err)
 	}
 

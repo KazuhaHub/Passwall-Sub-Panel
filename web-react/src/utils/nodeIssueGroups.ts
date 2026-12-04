@@ -21,6 +21,7 @@ const categories: Readonly<Record<string, NodeIssueCategory>> = {
   source_guard_withheld: 'sync',
   source_guard_refused: 'sync',
   roster_identity_capacity: 'sync',
+  desired_state_rebuilt: 'sync',
   routes_not_sent: 'sync',
   route_listener_withheld: 'sync',
   route_skipped: 'sync',
