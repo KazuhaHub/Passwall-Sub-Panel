@@ -137,9 +137,7 @@ func TestProcessDueMailTasksPermanentFailuresDoNotCountAsOutage(t *testing.T) {
 type panickingUsers struct{ ports.UserRepo }
 
 func (panickingUsers) GetByID(context.Context, int64) (*domain.User, error) {
-	var m map[string]int
-	m["x"] = 1
-	return nil, nil
+	panic("user repo: simulated failure")
 }
 
 // A mail task whose send panics must take the retry path (the row would

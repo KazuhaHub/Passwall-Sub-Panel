@@ -35,8 +35,7 @@ type panickingCertRepo struct {
 
 func (r panickingCertRepo) GetByID(ctx context.Context, id int64) (*domain.TLSCertificate, error) {
 	if id == r.panicID {
-		var m map[string]int
-		m["x"] = 1
+		panic("cert repo: simulated failure")
 	}
 	return r.fakeCertRepo.GetByID(ctx, id)
 }

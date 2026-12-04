@@ -77,7 +77,5 @@ func TestProcessDueBatchTurnsATaskPanicIntoARetry(t *testing.T) {
 type panickingMigrator struct{ resyncMigrator }
 
 func (*panickingMigrator) ProvisionUser(context.Context, int64) error {
-	var m map[string]int
-	m["x"] = 1
-	return nil
+	panic("migrator: simulated failure")
 }

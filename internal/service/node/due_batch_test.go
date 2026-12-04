@@ -29,9 +29,7 @@ func TestProcessDueBatchCountsRunAndFailed(t *testing.T) {
 type panickingPool struct{ ports.XUIPool }
 
 func (panickingPool) Get(int64) (ports.XUIClient, error) {
-	var m map[string]int
-	m["x"] = 1
-	return nil, nil
+	panic("panel pool: simulated failure")
 }
 
 type retryRecordingTasks struct {
