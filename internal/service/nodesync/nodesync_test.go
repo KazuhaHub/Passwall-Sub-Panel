@@ -539,9 +539,28 @@ func TestSyncMintsDocumentsThenIngestsAppliedObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stale full report cannot mint a fresh grant, but closing the client would
+	// cut a user the node is already serving correctly: the grant it holds is
+	// re-sent unchanged while the refresh is requested.
 	if !stale.Envelope.WantFullReport || stale.Directives.Body == nil ||
-		stale.Directives.Body.Quota[0].HeadroomBytes == nil || *stale.Directives.Body.Quota[0].HeadroomBytes != 0 {
-		t.Fatalf("stale full report did not request refresh and fail closed: %+v / %+v", stale.Envelope, stale.Directives)
+		stale.Directives.Body.Quota[0].BaselineBytes != 150 ||
+		stale.Directives.Body.Quota[0].HeadroomBytes == nil || *stale.Directives.Body.Quota[0].HeadroomBytes != limit {
+		t.Fatalf("stale full report did not request refresh and carry the enforced grant: %+v / %+v", stale.Envelope, stale.Directives)
+	}
+	// The carry is bounded in time: a full report that never arrives must not
+	// keep a stale node open forever. Past the window the entry closes again.
+	currentNow = now.Add(24*time.Hour + carryWindow(45)).Add(time.Second)
+	expired, err := service.Sync(ctx, nodeprotocol.NodeReport{
+		AgentID: agent.AgentID, ProtocolVersion: nodeprotocol.ProtocolVersion1,
+		ReportedAtMS: currentNow.UnixMilli(), Partial: true, Have: staleHave,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !expired.Envelope.WantFullReport || expired.Directives.Body == nil ||
+		expired.Directives.Body.Quota[0].BaselineBytes != 0 ||
+		expired.Directives.Body.Quota[0].HeadroomBytes == nil || *expired.Directives.Body.Quota[0].HeadroomBytes != 0 {
+		t.Fatalf("a carry past its window must close the client again: %+v / %+v", expired.Envelope, expired.Directives)
 	}
 	currentNow = now
 	attachments, err := repos.PSPClient.ListInbounds(ctx, client.ID)

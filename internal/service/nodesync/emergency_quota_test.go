@@ -60,10 +60,22 @@ func (r emergencyDirectiveClients) ListAll(context.Context) ([]*domain.PSPClient
 type emergencyDirectiveAgents struct {
 	ports.NodeAgentRepo
 	agent *domain.NodeAgent
+	// stream, when set, is the directives stream row GetStream returns: the
+	// last body the panel minted for this agent.
+	stream *domain.NodeAgentStream
 }
 
 func (r emergencyDirectiveAgents) List(context.Context) ([]*domain.NodeAgent, error) {
 	return []*domain.NodeAgent{r.agent}, nil
+}
+
+// GetStream answers "no directives minted yet" unless a stream is set: these
+// fixtures model an agent seen for the first time by default.
+func (r emergencyDirectiveAgents) GetStream(context.Context, string, domain.NodeAgentStreamName) (*domain.NodeAgentStream, error) {
+	if r.stream != nil {
+		return r.stream, nil
+	}
+	return nil, domain.ErrNotFound
 }
 
 func TestBuildDirectivesUserLoadFailureEmitsNoQuota(t *testing.T) {
