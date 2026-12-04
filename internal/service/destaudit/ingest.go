@@ -37,6 +37,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/safego"
 )
 
 const (
@@ -364,12 +365,21 @@ func (s *Service) Run(ctx context.Context) {
 	// its context would make the write fail and the batch, already off the queue,
 	// would be lost. The worker stops by finishing the queue, then returning.
 	work := context.WithoutCancel(ctx)
+	// A panic inside one batch is already recovered per batch by process(), which
+	// accounts for the rows and logs only the panic's type. This outer guard
+	// covers what process() does not: pop() and flushLost() (the queue and the
+	// loss counters), so a panic there is logged and the worker keeps ingesting
+	// instead of ending and letting the queue fill and drop every later hit.
+	// What it logs is the panic value and a stack from those paths, which handle
+	// queue bookkeeping and counts keyed by hour/panel/kind and never a batch's
+	// rows, so the package rule that nothing from a batch is logged still holds.
+	guard := safego.NewGuard("dest-audit-ingest")
 	for {
-		s.Drain(work)
+		guard.Run(func() { s.Drain(work) })
 		select {
 		case <-ctx.Done():
 			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownDrain)
-			s.Drain(final)
+			guard.Run(func() { s.Drain(final) })
 			cancel()
 			return
 		case <-s.wake:

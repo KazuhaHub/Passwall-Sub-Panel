@@ -133,3 +133,28 @@ func TestProcessDueMailTasksPermanentFailuresDoNotCountAsOutage(t *testing.T) {
 		t.Fatalf("cancelled %d, want 10", repo.canceled)
 	}
 }
+
+type panickingUsers struct{ ports.UserRepo }
+
+func (panickingUsers) GetByID(context.Context, int64) (*domain.User, error) {
+	var m map[string]int
+	m["x"] = 1
+	return nil, nil
+}
+
+// A mail task whose send panics must take the retry path (the row would
+// otherwise stay "running" until the next boot) and not abort the run: the next
+// task is still processed.
+func TestProcessDueMailTasksTurnsATaskPanicIntoARetry(t *testing.T) {
+	repo := &mailQueueRepo{queue: []*domain.SyncTask{
+		{ID: 1, Type: domain.SyncTaskMailNotify, Payload: `{"user_id":1,"template_kind":"account_disabled"}`},
+		{ID: 2, Type: domain.SyncTaskMailNotify, Payload: "not json"},
+	}}
+	svc := &Service{tasks: repo, users: panickingUsers{}}
+	if err := svc.ProcessDueMailTasks(context.Background(), 20); err != nil {
+		t.Fatal(err)
+	}
+	if repo.retried != 1 || repo.canceled != 1 {
+		t.Fatalf("retried=%d canceled=%d, want 1 and 1 (panicking task retried, later task still run)", repo.retried, repo.canceled)
+	}
+}

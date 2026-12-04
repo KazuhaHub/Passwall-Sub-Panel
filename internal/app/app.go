@@ -1192,23 +1192,24 @@ func (a *App) Run() error {
 		// user_xui_clients table — v3.9.0 removes it for real, not just empties it.
 		// done=true (dropped / fresh install / already gone) breaks out; otherwise
 		// re-check while the queue drains. bgCtx cancels on shutdown.
-		for {
+		// Each re-check is shielded (pollUntilDone): one panic is logged and the
+		// poll tries again a minute later instead of ending, which would leave
+		// the retired table undropped and skip the heal below.
+		pollUntilDone(bgCtx, "shared-migration-boot", time.Minute, func(ctx context.Context) bool {
 			var done bool
-			err := a.operationGate.RunRead(bgCtx, func(ctx context.Context) error {
+			err := a.operationGate.RunRead(ctx, func(ctx context.Context) error {
 				var err error
 				done, err = a.repos.Ownership.DropIfMigrated(ctx)
 				return err
 			})
 			if err != nil {
 				log.Warn("shared-client migration table drop", "err", err)
-			} else if done {
-				break
+				return false
 			}
-			select {
-			case <-bgCtx.Done():
-				return
-			case <-time.After(time.Minute):
-			}
+			return done
+		})
+		if bgCtx.Err() != nil {
+			return
 		}
 		// One heal pass AFTER the migration has fully drained. Running it earlier
 		// (concurrently with the migrate-task drain) had the boot heal and the
@@ -1240,7 +1241,9 @@ func (a *App) Run() error {
 	}
 	safego.GoTracked(&a.bgWG, "traffic-loop", func() { a.runTrafficLoop(bgCtx) })
 	safego.GoTracked(&a.bgWG, "infra-address-loop", func() { a.runInfraAddressLoop(bgCtx) })
-	safego.GoTracked(&a.bgWG, "risk-signal-loop", func() { a.runRiskLoop(bgCtx, a.riskFirstDelay(bgCtx)) })
+	safego.GoTracked(&a.bgWG, "risk-signal-loop", func() {
+		a.runRiskLoop(bgCtx, guardedInterval("risk-signal-loop/first-delay", riskFirstDelayFrom(ports.UISettings{}, nil), func() time.Duration { return a.riskFirstDelay(bgCtx) }))
+	})
 	safego.GoTracked(&a.bgWG, "mail-loop", func() { a.runMailLoop(bgCtx) })
 	safego.GoTracked(&a.bgWG, "reconcile-loop", func() { a.runReconcileLoop(bgCtx) })
 	safego.GoTracked(&a.bgWG, "health-loop", func() { a.runHealthLoop(bgCtx) })
@@ -1261,11 +1264,18 @@ func (a *App) runHealthLoop(ctx context.Context) {
 		return
 	}
 	log.Info("node health check loop started", "interval", a.healthInterval.String())
+	// Each iteration's work runs under a Guard so one panic is logged and the
+	// loop carries on to the next tick (see safego.Guard); the interval re-read
+	// has its own so it still runs on a tick whose check panicked.
+	checkGuard := safego.NewGuard("health-loop")
+	intervalGuard := safego.NewGuard("health-loop/interval")
 	// Run once immediately so the first health dots appear without waiting a full
 	// interval (mirrors the old health.Service.Loop initial run).
-	if err := a.operationGate.RunRead(ctx, a.health.CheckOnce); err != nil && ctx.Err() == nil {
-		log.Warn("health checker initial run", "err", err)
-	}
+	checkGuard.Run(func() {
+		if err := a.operationGate.RunRead(ctx, a.health.CheckOnce); err != nil && ctx.Err() == nil {
+			log.Warn("health checker initial run", "err", err)
+		}
+	})
 	t := time.NewTicker(a.healthInterval)
 	defer t.Stop()
 	for {
@@ -1273,16 +1283,20 @@ func (a *App) runHealthLoop(ctx context.Context) {
 		// a restart — consistent with the geo/cert loops. Health shares the traffic
 		// pull cadence (CronTrafficPullMinutes); on a settings-load failure the
 		// ticker just keeps its current interval.
-		if set, err := a.settings.Load(ctx, ports.UISettings{}); err == nil && set.CronTrafficPullMinutes > 0 {
-			t.Reset(time.Duration(set.CronTrafficPullMinutes) * time.Minute)
-		}
+		intervalGuard.Run(func() {
+			if set, err := a.settings.Load(ctx, ports.UISettings{}); err == nil && set.CronTrafficPullMinutes > 0 {
+				t.Reset(time.Duration(set.CronTrafficPullMinutes) * time.Minute)
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := a.operationGate.RunRead(ctx, a.health.CheckOnce); err != nil && ctx.Err() == nil {
-				log.Warn("health checker tick", "err", err)
-			}
+			checkGuard.Run(func() {
+				if err := a.operationGate.RunRead(ctx, a.health.CheckOnce); err != nil && ctx.Err() == nil {
+					log.Warn("health checker tick", "err", err)
+				}
+			})
 		}
 	}
 }
@@ -1520,16 +1534,24 @@ func (a *App) runMailLoop(ctx context.Context) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	log.Info("mail reminder loop started", "interval", interval.String())
+	// Reminders and the retry queue are separate shields: a panic while building
+	// a reminder must not stop the due mail tasks from being retried this tick.
+	reminderGuard := safego.NewGuard("mail-loop/reminders")
+	taskGuard := safego.NewGuard("mail-loop/tasks")
 	for {
 		if a.mail != nil {
-			if err := a.mail.ProcessReminders(ctx); err != nil {
-				log.Warn("mail reminders", "err", err)
-			}
+			reminderGuard.Run(func() {
+				if err := a.mail.ProcessReminders(ctx); err != nil {
+					log.Warn("mail reminders", "err", err)
+				}
+			})
 			// Process due mail notification tasks (retries). 20 is the batch
 			// size; the run drains batches up to the mailer's per-run cap.
-			if err := a.mail.ProcessDueMailTasks(ctx, 20); err != nil {
-				log.Warn("mail tasks", "err", err)
-			}
+			taskGuard.Run(func() {
+				if err := a.mail.ProcessDueMailTasks(ctx, 20); err != nil {
+					log.Warn("mail tasks", "err", err)
+				}
+			})
 		}
 		select {
 		case <-ctx.Done():
@@ -1560,18 +1582,26 @@ func (a *App) runGeoUpdateLoop(ctx context.Context) {
 	// before the first wait below.
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
+	guard := safego.NewGuard("geo-update-loop")
 	for {
-		set, err := a.settings.Load(ctx, ports.UISettings{})
-		if err == nil && set.GeoIPEnabled && set.GeoIPAutoUpdate {
-			// StartUpdate runs the download in the background and shares the
-			// updater's single-flight guard with the manual "update now" button,
-			// so the two can't race on the .part temp file. Success/failure is
-			// logged inside StartUpdate; "already running" just means a manual
-			// refresh is in flight, so skip this tick.
-			if uerr := a.geo.StartUpdate(); uerr != nil {
-				log.Info("geo auto-update skipped", "reason", uerr)
+		var set ports.UISettings
+		err := errors.New("geo update pass panicked") // what a panicking pass leaves: the default interval below
+		guard.Run(func() {
+			var lerr error
+			set, lerr = a.settings.Load(ctx, ports.UISettings{})
+			err = lerr
+			if err == nil && set.GeoIPEnabled && set.GeoIPAutoUpdate {
+				// StartUpdate runs the download in the background and shares the
+				// updater's single-flight guard with the manual "update now" button,
+				// so the two can't race on the .part temp file. Success/failure is
+				// logged inside StartUpdate; "already running" just means a manual
+				// refresh is in flight, so skip this tick.
+				if uerr := a.geo.StartUpdate(); uerr != nil {
+					log.Info("geo auto-update skipped", "reason", uerr)
+				}
 			}
-		}
+		})
+		// Outside the shield: the Reset below runs on a panicking tick too.
 		interval := 12 * time.Hour
 		if err == nil && set.GeoIPUpdateIntervalHours >= 1 {
 			interval = time.Duration(set.GeoIPUpdateIntervalHours) * time.Hour
@@ -1614,17 +1644,24 @@ func (a *App) runDestListRefreshLoop(ctx context.Context, firstDelay, maxWait ti
 	t := time.NewTimer(time.Hour) // Reset below before the first wait.
 	defer t.Stop()
 	log.Info("destination list refresh loop started")
+	guard := safego.NewGuard("dest-list-refresh")
+	waitGuard := safego.NewGuard("dest-list-refresh/interval")
 	for {
-		err := a.operationGate.RunRead(ctx, func(ctx context.Context) error {
-			a.destLists.RefreshDue(ctx)
-			a.sweepExpiredExemptions(ctx)
-			a.pruneAgentCaches(ctx)
-			return nil
+		guard.Run(func() {
+			err := a.operationGate.RunRead(ctx, func(ctx context.Context) error {
+				a.destLists.RefreshDue(ctx)
+				a.sweepExpiredExemptions(ctx)
+				a.pruneAgentCaches(ctx)
+				return nil
+			})
+			if err != nil && ctx.Err() == nil {
+				log.Warn("destination list refresh pass", "err", err)
+			}
 		})
-		if err != nil && ctx.Err() == nil {
-			log.Warn("destination list refresh pass", "err", err)
-		}
-		wait := min(a.destLists.RefreshInterval(ctx), maxWait)
+		// A panic reading the interval falls back to the cap, the shortest wait
+		// this loop ever takes, so the loop retries soon rather than never.
+		wait := maxWait
+		waitGuard.Run(func() { wait = min(a.destLists.RefreshInterval(ctx), maxWait) })
 		t.Reset(wait)
 		select {
 		case <-ctx.Done():
@@ -1692,14 +1729,22 @@ func (a *App) runCertRenewalLoop(ctx context.Context) {
 	t := time.NewTicker(time.Hour) // Reset from settings below before the first wait.
 	defer t.Stop()
 	log.Info("cert renewal loop started")
+	guard := safego.NewGuard("cert-renewal-loop")
 	for {
-		set, err := a.settings.Load(ctx, ports.UISettings{})
-		if err == nil {
-			a.cert.SetRenewBeforeDays(set.CertRenewBeforeDays)
-			if serr := a.operationGate.RunRead(ctx, a.cert.ScanDueRenewals); serr != nil {
-				log.Warn("cert renewal scan", "err", serr)
+		var set ports.UISettings
+		err := errors.New("cert renewal pass panicked") // what a panicking pass leaves: the default interval below
+		guard.Run(func() {
+			var lerr error
+			set, lerr = a.settings.Load(ctx, ports.UISettings{})
+			err = lerr
+			if err == nil {
+				a.cert.SetRenewBeforeDays(set.CertRenewBeforeDays)
+				if serr := a.operationGate.RunRead(ctx, a.cert.ScanDueRenewals); serr != nil {
+					log.Warn("cert renewal scan", "err", serr)
+				}
 			}
-		}
+		})
+		// Outside the shield: the Reset below runs on a panicking tick too.
 		interval := 12 * time.Hour
 		if err == nil && set.CertRenewCheckIntervalHours >= 1 {
 			interval = time.Duration(set.CertRenewCheckIntervalHours) * time.Hour
@@ -1718,42 +1763,128 @@ func (a *App) runAuditCleanupLoop(ctx context.Context) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	log.Info("audit cleanup loop started", "interval", interval.String())
+	guards := guardSet{}
 	for {
-		// Node host telemetry does its own rollup-then-prune in one call, for the
-		// same reason the traffic pass below orders them this way: deleting raw
-		// rows before they have been aggregated loses the hour permanently.
-		if a.nodeMetrics != nil {
-			if err := a.nodeMetrics.RollupAndPrune(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
-				log.Warn("node host metric maintenance failed", "err", err)
-			}
-		}
-		// Rollup before prune so the freshly-completed hour is captured in
-		// hourly BEFORE raw retention has a chance to delete it. Without
-		// this ordering the first tick after a panel boot could lose data
-		// older than `rawTrafficRetentionDays` that hadn't yet been
-		// downsampled.
-		a.runRollup(ctx)
-		a.pruneAudit(ctx)
-		a.pruneAuthEvents(ctx)
-		a.pruneAuthTokens(ctx)
-		a.pruneSAMLReplay(ctx)
-		a.pruneSAMLRequests(ctx)
-		a.pruneSyncTasks(ctx)
-		a.pruneTrafficSnapshots(ctx)
-		a.pruneMailSent(ctx)
-		a.pruneSubLogs(ctx)
-		a.pruneConnectionHistory(ctx)
-		a.pruneFlagRecords(ctx)
-		a.pruneRiskReviews(ctx)
-		a.pruneLegalConsents(ctx)
-		a.pruneDestRows(ctx)
-		a.pruneCertEvents(ctx)
+		runCleanupPasses(guards, a.cleanupPasses(ctx))
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// cleanupRollupPass names the traffic rollup that the raw-snapshot prune
+// depends on (see cleanupPasses).
+const cleanupRollupPass = "traffic-rollup"
+
+// cleanupPass is one step of the hourly cleanup. dependsOn names an earlier pass
+// whose panic in the same tick makes this one skip.
+type cleanupPass struct {
+	name      string
+	run       func()
+	dependsOn string
+}
+
+// cleanupPasses is the hourly cleanup in its original order. Each pass runs
+// under its own Guard, so one panicking pass does not skip the rest; the only
+// coupling is the one that protects history:
+//
+//   - pruneTrafficSnapshots deletes the raw 5-minute snapshot rows (user and
+//     node) that the traffic rollup aggregates into the hourly tables. It is
+//     skipped for a tick in which that rollup panicked, so a raw row is never
+//     deleted that was not downsampled (the first tick after boot would
+//     otherwise lose data older than rawTrafficRetentionDays). It also holds
+//     the hourly-table retention prune, which is skipped with it: harmless, it
+//     runs again next hour.
+//   - the node host-metric rollup and its prune are ONE call
+//     (nodeMetrics.RollupAndPrune), so they cannot be separated and sit in a
+//     single pass: a panic inside it ends that call, never leaving a prune
+//     that ran without its rollup.
+//
+// Every other prune reads and deletes its own table with no rollup behind it.
+func (a *App) cleanupPasses(ctx context.Context) []cleanupPass {
+	return []cleanupPass{
+		{name: "node-metrics", run: func() {
+			if a.nodeMetrics != nil {
+				if err := a.nodeMetrics.RollupAndPrune(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+					log.Warn("node host metric maintenance failed", "err", err)
+				}
+			}
+		}},
+		{name: cleanupRollupPass, run: func() { a.runRollup(ctx) }},
+		{name: "audit", run: func() { a.pruneAudit(ctx) }},
+		{name: "auth-events", run: func() { a.pruneAuthEvents(ctx) }},
+		{name: "auth-tokens", run: func() { a.pruneAuthTokens(ctx) }},
+		{name: "saml-replay", run: func() { a.pruneSAMLReplay(ctx) }},
+		{name: "saml-requests", run: func() { a.pruneSAMLRequests(ctx) }},
+		{name: "sync-tasks", run: func() { a.pruneSyncTasks(ctx) }},
+		{name: "traffic-snapshots", run: func() { a.pruneTrafficSnapshots(ctx) }, dependsOn: cleanupRollupPass},
+		{name: "mail-sent", run: func() { a.pruneMailSent(ctx) }},
+		{name: "sub-logs", run: func() { a.pruneSubLogs(ctx) }},
+		{name: "connection-history", run: func() { a.pruneConnectionHistory(ctx) }},
+		{name: "flag-records", run: func() { a.pruneFlagRecords(ctx) }},
+		{name: "risk-reviews", run: func() { a.pruneRiskReviews(ctx) }},
+		{name: "legal-consents", run: func() { a.pruneLegalConsents(ctx) }},
+		{name: "dest-rows", run: func() { a.pruneDestRows(ctx) }},
+		{name: "cert-events", run: func() { a.pruneCertEvents(ctx) }},
+	}
+}
+
+// guardSet holds one Guard per named pass, kept across ticks so each pass has its
+// own consecutive-panic count.
+type guardSet map[string]*safego.Guard
+
+func (g guardSet) run(name string, fn func()) (panicked bool) {
+	gd := g[name]
+	if gd == nil {
+		gd = safego.NewGuard("audit-cleanup-loop/" + name)
+		g[name] = gd
+	}
+	return gd.Run(fn)
+}
+
+// runCleanupPasses runs the passes in order, each under its own guard, and skips
+// a pass whose dependsOn pass panicked earlier in this same call.
+func runCleanupPasses(guards guardSet, passes []cleanupPass) {
+	panicked := map[string]bool{}
+	for _, p := range passes {
+		if p.dependsOn != "" && panicked[p.dependsOn] {
+			log.Warn("cleanup pass skipped: the pass it depends on panicked this tick",
+				"pass", p.name, "depends_on", p.dependsOn)
+			continue
+		}
+		if guards.run(p.name, p.run) {
+			panicked[p.name] = true
+		}
+	}
+}
+
+// pollUntilDone calls check every wait until it reports done or ctx ends. The
+// first check runs at once. Each check is shielded: a panic is logged and counts
+// as "not done yet", so the next wait re-checks instead of the poll ending.
+func pollUntilDone(ctx context.Context, name string, wait time.Duration, check func(context.Context) bool) {
+	guard := safego.NewGuard(name)
+	for {
+		done := false
+		guard.Run(func() { done = check(ctx) })
+		if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// guardedInterval reads a loop's first interval before its ticker exists: a
+// panic in the read falls back to fallback instead of ending the loop at boot.
+func guardedInterval(name string, fallback time.Duration, read func() time.Duration) time.Duration {
+	d := fallback
+	safego.Run(name, func() { d = read() })
+	return d
 }
 
 // pruneDestRows ages the destination-rule hit records out and deletes what a
@@ -2326,12 +2457,29 @@ func (a *App) runSyncTaskLoop(ctx context.Context) {
 	t := time.NewTicker(syncTaskInterval)
 	defer t.Stop()
 	log.Info("sync task loop started", "interval", syncTaskInterval.String())
+	var cert func(context.Context, int) (int, int, error)
+	if a.cert != nil {
+		cert = a.cert.ProcessDueBatch
+	}
+	a.runSyncTaskLoopWith(ctx, t.C, a.user.ProcessDueBatch, a.node.ProcessDueBatch, cert)
+}
+
+// runSyncTaskLoopWith is the loop body with its ticks and processors injected,
+// so a test can drive it without a ticker or a database. cert may be nil.
+func (a *App) runSyncTaskLoopWith(ctx context.Context, ticks <-chan time.Time, user, node, cert func(context.Context, int) (int, int, error)) {
+	// One Guard per processor: they run back to back on this goroutine, and a
+	// panic in one must neither end the loop nor skip the others this tick. Each
+	// keeps its own consecutive-panic count, so "the node processor has panicked
+	// on every tick" is readable from the log.
+	userGuard := safego.NewGuard("sync-task-loop/user")
+	nodeGuard := safego.NewGuard("sync-task-loop/node")
+	certGuard := safego.NewGuard("sync-task-loop/cert")
 	for {
 		// User tasks, then node tasks, one after the other as they always ran:
 		// both write clients and inbounds on the same panels, and whether the
 		// two could run side by side was not established.
-		a.drainSyncTasks(ctx, "user", a.user.ProcessDueBatch)
-		a.drainSyncTasks(ctx, "node", a.node.ProcessDueBatch)
+		userGuard.Run(func() { a.drainSyncTasks(ctx, "user", user) })
+		nodeGuard.Run(func() { a.drainSyncTasks(ctx, "node", node) })
 		// Certificate tasks stay on this goroutine, after the node tasks. A
 		// certificate deploy writes the node's stream settings and enqueues a
 		// push; a node task that has just pushed re-reads the row and writes it
@@ -2342,13 +2490,13 @@ func (a *App) runSyncTaskLoop(ctx context.Context) {
 		// two cannot interleave. Giving certificates a loop of their own (an
 		// ACME issuance can hold this one for minutes) needs that write-back
 		// made conditional first.
-		if a.cert != nil {
-			a.drainSyncTasks(ctx, "cert", a.cert.ProcessDueBatch)
+		if cert != nil {
+			certGuard.Run(func() { a.drainSyncTasks(ctx, "cert", cert) })
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-ticks:
 		}
 	}
 }
@@ -2471,6 +2619,12 @@ func (a *App) runTrafficLoop(ctx context.Context) {
 	defer t.Stop()
 	metrics.PollIntervalMS.Set(interval.Milliseconds())
 	log.Info("traffic loop started", "interval", interval.String())
+	// Separate shields for the three things a tick does: a panic in the poll must
+	// not skip the rollup or the compat re-probe, and one in the interval re-read
+	// must not stop the poll. The poll is what meters traffic and enforces quota.
+	pollGuard := safego.NewGuard("traffic-loop")
+	intervalGuard := safego.NewGuard("traffic-loop/interval")
+	rollupGuard := safego.NewGuard("traffic-loop/rollup")
 	for {
 		// Re-read the cadence each cycle so an admin's change takes effect
 		// WITHOUT a restart, matching the health, geo and cert loops. This one
@@ -2483,27 +2637,31 @@ func (a *App) runTrafficLoop(ctx context.Context) {
 		// that has been requested; between a change and this tick they differ,
 		// and a diagnostics reader that believes the requested one will call a
 		// healthy poll dead.
-		set, err := a.settings.Load(ctx, ports.UISettings{})
-		if next := nextTrafficInterval(interval, set, err); next != interval {
-			interval = next
-			t.Reset(interval)
-			log.Info("traffic loop interval changed", "interval", interval.String())
-		}
+		intervalGuard.Run(func() {
+			set, err := a.settings.Load(ctx, ports.UISettings{})
+			if next := nextTrafficInterval(interval, set, err); next != interval {
+				interval = next
+				t.Reset(interval)
+				log.Info("traffic loop interval changed", "interval", interval.String())
+			}
+		})
 		metrics.PollIntervalMS.Set(interval.Milliseconds())
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := a.operationGate.RunRead(ctx, a.traffic.PollOnce); err != nil {
-				log.Warn("traffic poll", "err", err)
-			}
+			pollGuard.Run(func() {
+				if err := a.operationGate.RunRead(ctx, a.traffic.PollOnce); err != nil {
+					log.Warn("traffic poll", "err", err)
+				}
+			})
 			// Roll up immediately after the poll so the hourly tables (the sole
 			// source for the traffic charts) reflect this cycle's snapshots —
 			// including the still-open current hour — keeping the chart's "today"
 			// as live as the raw poll. RollupRecent re-emits only the last few
 			// hours (not the whole raw window) so this stays cheap every cycle;
 			// the hourly cleanup loop still runs a full rollup-before-prune pass.
-			a.runRollupRecent(ctx)
+			rollupGuard.Run(func() { a.runRollupRecent(ctx) })
 			// Piggyback the 3X-UI compat re-probe onto the traffic poll
 			// cadence — PSP is already in a "talk to every panel" cycle,
 			// adding one /server/status call per panel is cheap (~10ms
@@ -2573,13 +2731,17 @@ func (a *App) runInfraAddressLoop(ctx context.Context) {
 	if a.traffic == nil {
 		return
 	}
+	guard := safego.NewGuard("infra-address-loop")
+	intervalGuard := safego.NewGuard("infra-address-loop/interval")
 	refresh := func() {
-		if err := a.operationGate.RunRead(ctx, a.traffic.RefreshInfraAddresses); err != nil && ctx.Err() == nil {
-			log.Warn("infra address refresh failed; keeping the previous set", "err", err)
-		}
+		guard.Run(func() {
+			if err := a.operationGate.RunRead(ctx, a.traffic.RefreshInfraAddresses); err != nil && ctx.Err() == nil {
+				log.Warn("infra address refresh failed; keeping the previous set", "err", err)
+			}
+		})
 	}
 	refresh()
-	interval := a.infraInterval(ctx)
+	interval := guardedInterval("infra-address-loop/interval", infraIntervalFrom(ports.UISettings{}, nil), func() time.Duration { return a.infraInterval(ctx) })
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -2588,11 +2750,13 @@ func (a *App) runInfraAddressLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			refresh()
-			if next := a.infraInterval(ctx); next != interval {
-				interval = next
-				t.Reset(interval)
-				log.Info("infra address refresh interval changed", "interval", interval.String())
-			}
+			intervalGuard.Run(func() {
+				if next := a.infraInterval(ctx); next != interval {
+					interval = next
+					t.Reset(interval)
+					log.Info("infra address refresh interval changed", "interval", interval.String())
+				}
+			})
 		}
 	}
 }
@@ -2663,10 +2827,14 @@ func (a *App) runRiskLoop(ctx context.Context, firstDelay time.Duration) {
 	if a.risk == nil {
 		return
 	}
+	guard := safego.NewGuard("risk-signal-loop")
+	intervalGuard := safego.NewGuard("risk-signal-loop/interval")
 	refresh := func() {
-		if err := a.operationGate.RunRead(ctx, a.risk.RefreshOnce); err != nil && ctx.Err() == nil {
-			log.Warn("risk signal refresh failed; previous rows kept", "err", err)
-		}
+		guard.Run(func() {
+			if err := a.operationGate.RunRead(ctx, a.risk.RefreshOnce); err != nil && ctx.Err() == nil {
+				log.Warn("risk signal refresh failed; previous rows kept", "err", err)
+			}
+		})
 	}
 	first := time.NewTimer(firstDelay)
 	defer first.Stop()
@@ -2676,7 +2844,7 @@ func (a *App) runRiskLoop(ctx context.Context, firstDelay time.Duration) {
 	case <-first.C:
 	}
 	refresh()
-	interval := a.riskInterval(ctx)
+	interval := guardedInterval("risk-signal-loop/interval", riskIntervalFrom(ports.UISettings{}, nil), func() time.Duration { return a.riskInterval(ctx) })
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -2685,11 +2853,13 @@ func (a *App) runRiskLoop(ctx context.Context, firstDelay time.Duration) {
 			return
 		case <-t.C:
 			refresh()
-			if next := a.riskInterval(ctx); next != interval {
-				interval = next
-				t.Reset(interval)
-				log.Info("risk signal refresh interval changed", "interval", interval.String())
-			}
+			intervalGuard.Run(func() {
+				if next := a.riskInterval(ctx); next != interval {
+					interval = next
+					t.Reset(interval)
+					log.Info("risk signal refresh interval changed", "interval", interval.String())
+				}
+			})
 		}
 	}
 }
@@ -2721,56 +2891,77 @@ func (a *App) runReconcileLoop(ctx context.Context) {
 	log.Info("reconcile loop started", "interval", interval.String(), "shared_heal_backstop_ticks", sharedHealBackstopEvery)
 	tick := 0
 	migrationComplete := false // monotonic: once the shared migration is done it stays done
-	for {
-		// Re-read the interval each cycle so an admin's change takes effect WITHOUT
-		// a restart — consistent with the geo/cert loops. On a settings-load failure
-		// the ticker keeps its current interval.
+	// Re-read the interval each cycle so an admin's change takes effect WITHOUT
+	// a restart — consistent with the geo/cert loops. On a settings-load failure
+	// the ticker keeps its current interval.
+	reload := func() {
 		if set, err := a.settings.Load(ctx, ports.UISettings{}); err == nil && set.CronReconcileMinutes > 0 {
 			t.Reset(time.Duration(set.CronReconcileMinutes) * time.Minute)
 		}
+	}
+	// The shared-heal tick counter and migrationComplete are captured by the
+	// pass closure but live in this function's frame, not inside the pass, so a
+	// panicking pass cannot reset them. (tick++ runs before the work that can
+	// panic, so a panicking tick still counts toward the "every Nth" cadence.)
+	a.reconcileLoopWith(ctx, t.C, reload, func(ctx context.Context) {
+		ctx, release, err := a.operationGate.Read(ctx)
+		if err != nil {
+			return
+		}
+		defer release()
+		tick++
+		report, err := a.reconcile.RunOnce(ctx, reconcile.LevelFull)
+		if err != nil {
+			log.Warn("reconcile run", "err", err)
+			// fall through: the shared-client heal is independent of the
+			// per-node reconcile and worth running even if that errored.
+		} else if report.Scanned > 0 || len(report.Issues) > 0 {
+			log.Info("reconcile pass",
+				"scanned", report.Scanned, "fixed", report.Fixed, "issues", len(report.Issues))
+		}
+		// Detect the migration→done transition once, then cache it: a no-longer-
+		// migrating panel must not re-query every tick, and the table is dropped
+		// post-migration so it never flips back.
+		if !migrationComplete {
+			if done, derr := a.user.SharedMigrationComplete(ctx); derr == nil && done {
+				migrationComplete = true
+				log.Info("shared-client migration complete; heal drops to drift-backstop cadence",
+					"every_ticks", sharedHealBackstopEvery)
+			}
+		}
+		// v3.9.0: heal shared-client drift the per-node reconcile can't see (the
+		// ownership table is dropped post-migration). No-op-skips make a no-drift
+		// sweep read-only (no Xray restarts), but it still costs a GetClient +
+		// per-panel client list per user, so once migration is complete we run it
+		// only every Nth tick rather than every tick.
+		if shouldRunSharedHeal(tick, migrationComplete) {
+			if healed, herr := a.user.HealSharedClients(ctx); herr != nil {
+				log.Warn("shared-client heal", "repaired", healed, "err", herr)
+			} else if healed > 0 {
+				log.Debug("shared-client heal pass", "verified_or_repaired", healed)
+			}
+		}
+	})
+}
+
+// reconcileLoopWith is the loop shape with its ticks, interval re-read (reload)
+// and per-tick pass injected, so a test can drive it without a ticker, settings
+// or a database.
+//
+// Only the pass is shielded as the "reconcile-loop" worker; the interval re-read
+// has its own Guard. A panic in the pass is logged and the loop goes on to
+// re-read the interval and wait for the next tick, so the ticker, the heal tick
+// counter and the re-read cadence are never lost to one bad upstream response.
+func (a *App) reconcileLoopWith(ctx context.Context, ticks <-chan time.Time, reload func(), pass func(context.Context)) {
+	passGuard := safego.NewGuard("reconcile-loop")
+	reloadGuard := safego.NewGuard("reconcile-loop/interval")
+	for {
+		reloadGuard.Run(reload)
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			func() {
-				ctx, release, err := a.operationGate.Read(ctx)
-				if err != nil {
-					return
-				}
-				defer release()
-				tick++
-				report, err := a.reconcile.RunOnce(ctx, reconcile.LevelFull)
-				if err != nil {
-					log.Warn("reconcile run", "err", err)
-					// fall through: the shared-client heal is independent of the
-					// per-node reconcile and worth running even if that errored.
-				} else if report.Scanned > 0 || len(report.Issues) > 0 {
-					log.Info("reconcile pass",
-						"scanned", report.Scanned, "fixed", report.Fixed, "issues", len(report.Issues))
-				}
-				// Detect the migration→done transition once, then cache it: a no-longer-
-				// migrating panel must not re-query every tick, and the table is dropped
-				// post-migration so it never flips back.
-				if !migrationComplete {
-					if done, derr := a.user.SharedMigrationComplete(ctx); derr == nil && done {
-						migrationComplete = true
-						log.Info("shared-client migration complete; heal drops to drift-backstop cadence",
-							"every_ticks", sharedHealBackstopEvery)
-					}
-				}
-				// v3.9.0: heal shared-client drift the per-node reconcile can't see (the
-				// ownership table is dropped post-migration). No-op-skips make a no-drift
-				// sweep read-only (no Xray restarts), but it still costs a GetClient +
-				// per-panel client list per user, so once migration is complete we run it
-				// only every Nth tick rather than every tick.
-				if shouldRunSharedHeal(tick, migrationComplete) {
-					if healed, herr := a.user.HealSharedClients(ctx); herr != nil {
-						log.Warn("shared-client heal", "repaired", healed, "err", herr)
-					} else if healed > 0 {
-						log.Debug("shared-client heal pass", "verified_or_repaired", healed)
-					}
-				}
-			}()
+		case <-ticks:
+			passGuard.Run(func() { pass(ctx) })
 		}
 	}
 }

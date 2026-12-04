@@ -3241,7 +3241,7 @@ func (s *Service) ProcessDueBatch(ctx context.Context, limit int) (ran, failed i
 			continue
 		}
 		ran++
-		if err := s.runUserTask(ctx, task); err != nil {
+		if err := safego.Try("user-task", func() error { return s.runUserTask(ctx, task) }); err != nil {
 			failed++
 			// Cap retries at maxUserTaskAttempts. At 1-minute backoff this
 			// is ~1.5 hours of trying — long enough for any realistic

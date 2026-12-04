@@ -18,6 +18,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/safego"
 )
 
 // Where Cloudflare publishes its ranges.
@@ -248,19 +249,26 @@ func (c *Cloudflare) Run(ctx context.Context, firstDelay time.Duration) {
 	}
 	timer := time.NewTimer(firstDelay)
 	defer timer.Stop()
+	// The attempt is shielded per iteration (safego.Guard): a panic while
+	// parsing a fetched list must not end a loop that only wakes once a day.
+	// The Reset below stays outside it so a panicking attempt is still retried
+	// next day rather than never.
+	guard := safego.NewGuard("cloudflare-ranges-loop")
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
 		}
-		if c.enabled == nil || c.enabled(ctx) {
-			if err := c.Refresh(ctx); err != nil && ctx.Err() == nil {
-				log.Warn("cloudflare ranges: fetch failed; the previous ranges stay", "err", err)
-			} else if err == nil {
-				log.Info("cloudflare ranges refreshed", "ranges", len(c.Current(ctx).CIDRs))
+		guard.Run(func() {
+			if c.enabled == nil || c.enabled(ctx) {
+				if err := c.Refresh(ctx); err != nil && ctx.Err() == nil {
+					log.Warn("cloudflare ranges: fetch failed; the previous ranges stay", "err", err)
+				} else if err == nil {
+					log.Info("cloudflare ranges refreshed", "ranges", len(c.Current(ctx).CIDRs))
+				}
 			}
-		}
+		})
 		timer.Reset(RefreshEvery)
 	}
 }

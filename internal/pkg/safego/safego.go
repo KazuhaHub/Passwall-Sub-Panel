@@ -12,6 +12,8 @@
 package safego
 
 import (
+	"fmt"
+	"runtime"
 	"runtime/debug"
 	"sync"
 
@@ -68,6 +70,86 @@ func Run(name string, fn func()) {
 func Recover(name string) {
 	recoverAndLog(name)
 }
+
+// Guard shields one iteration of a long-lived loop. GoTracked recovers a panic
+// but then the goroutine is over, so a single nil-deref inside one tick would
+// silently end metering, sync-task replay and the rest for the life of the
+// process. A loop that wraps each iteration's WORK in Guard.Run instead logs the
+// panic and carries on to the next tick, keeping its ticker, counters and
+// interval re-reads intact (restarting the goroutine would lose them).
+//
+// A Guard belongs to one goroutine (the count is unsynchronised on purpose: it
+// is only ever touched by the loop that owns it). Shield the work, not the
+// bookkeeping that must follow it: call Run for the work and leave the ticker
+// Reset / tick counter outside, so they run on a panicking tick too.
+//
+// It cannot make a loop spin: the shield sits inside the tick, so a body that
+// panics instantly still waits for the next one. The consecutive count (logged
+// at Error on every panic) is what makes a permanently broken iteration visible
+// instead of a stream of unrelated one-off lines.
+type Guard struct {
+	name        string
+	consecutive int
+}
+
+// NewGuard returns a Guard whose log lines carry name.
+func NewGuard(name string) *Guard { return &Guard{name: name} }
+
+// Run executes fn under the recover shield and reports whether it panicked. A
+// clean run resets the consecutive-panic count.
+func (g *Guard) Run(fn func()) (panicked bool) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			g.consecutive = 0
+			return
+		}
+		panicked = true
+		g.consecutive++
+		log.Error("worker iteration panicked; the loop continues on its next tick",
+			"worker", g.name,
+			"consecutive_panics", g.consecutive,
+			"panic", r,
+			"stack", string(debug.Stack()))
+	}()
+	fn()
+	return false
+}
+
+// Try runs one unit of work (a sync task) under the recover shield and turns a
+// panic into an error, so the caller's ordinary failure path (retry with the
+// attempt counted, give up at the cap) handles it. A task left "running" by a
+// panic would otherwise stay so until the next boot, and the active-task
+// dedupe would swallow every later enqueue for its target.
+//
+// The stack is logged once at Error; the returned text is what lands in a DB
+// column and the admin's task view, so it is short and carries only the panic's
+// type, plus the runtime's own message for a runtime error (nil dereference,
+// index out of range) - never an arbitrary panic value, which can hold payload
+// data.
+func Try(name string, fn func() error) (err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		log.Error("task panicked; reported as a failed attempt",
+			"worker", name, "panic", r, "stack", string(debug.Stack()))
+		if re, ok := r.(runtime.Error); ok {
+			msg := re.Error()
+			if len(msg) > 120 {
+				msg = msg[:120]
+			}
+			err = fmt.Errorf("panic: %s", msg)
+			return
+		}
+		err = fmt.Errorf("panic: %T", r)
+	}()
+	return fn()
+}
+
+// Consecutive is how many iterations in a row have panicked (0 after a clean one).
+func (g *Guard) Consecutive() int { return g.consecutive }
 
 func recoverAndLog(name string) {
 	r := recover()

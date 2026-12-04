@@ -11,6 +11,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/safego"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 )
 
@@ -469,7 +470,7 @@ func (s *Service) ProcessDueBatch(ctx context.Context, limit int) (ran, failed i
 			continue
 		}
 		ran++
-		if err := s.runCertTask(ctx, task); err != nil {
+		if err := safego.Try("cert-task", func() error { return s.runCertTask(ctx, task) }); err != nil {
 			failed++
 			if isPermanentCertError(err) || task.Attempts+1 >= maxCertTaskAttempts {
 				log.Warn("cert task gave up", "task_id", task.ID, "cert_id", task.TargetID, "attempts", task.Attempts+1, "err", err.Error())
