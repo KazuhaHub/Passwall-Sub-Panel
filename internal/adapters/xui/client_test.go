@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -858,5 +859,112 @@ func TestBulkCreateClients_Empty(t *testing.T) {
 		{Spec: ports.ClientSpec{Email: "x@psp.local"}, InboundIDs: nil},
 	}); err != nil || res.Created != 0 {
 		t.Fatalf("no-target item must be dropped (no-op), got res=%+v err=%v", res, err)
+	}
+}
+
+// fakePanel answers /clients/update and /clients/get the way 3X-UI 3.12.0
+// does for a client its quota sweep switched off: the first `flips` disable
+// pushes come back enabled, later ones hold. get selects the read-back answer:
+// "ok", "missing" (client not found) or "error" (HTTP 500).
+type fakePanel struct {
+	posts, gets int
+	bodies      []map[string]any
+}
+
+func newFakePanel(t *testing.T, flips int, get string) (*Client, *fakePanel) {
+	t.Helper()
+	f := &fakePanel{}
+	enabled := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/panel/api/clients/update/"):
+			f.posts++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.bodies = append(f.bodies, body)
+			enabled = body["enable"] == true || f.posts <= flips
+			_, _ = io.WriteString(w, `{"success":true}`)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/panel/api/clients/get/"):
+			f.gets++
+			switch get {
+			case "missing":
+				_, _ = io.WriteString(w, `{"success":false,"msg":"client not found"}`)
+			case "error":
+				http.Error(w, "boom", http.StatusInternalServerError)
+			default:
+				fmt.Fprintf(w, `{"success":true,"obj":{"client":{"email":"u@psp.local","enable":%t},"inboundIds":[1]}}`, enabled)
+			}
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{baseURL: srv.URL, apiToken: "t", http: srv.Client()}, f
+}
+
+var disableSpec = ports.ClientSpec{Email: "u@psp.local", ID: "x", TotalGB: 101}
+
+func TestUpdateClientDisableHoldsOnFirstPush(t *testing.T) {
+	c, f := newFakePanel(t, 0, "ok")
+	if err := c.UpdateClient(context.Background(), disableSpec); err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 1 || f.gets != 1 {
+		t.Fatalf("posts=%d gets=%d, want one push and one read back", f.posts, f.gets)
+	}
+}
+
+// 3X-UI 3.12.0 renewalReenables: the panel turns the disable back on once,
+// and a second identical push holds.
+func TestUpdateClientDisableResentWhenPanelReenables(t *testing.T) {
+	c, f := newFakePanel(t, 1, "ok")
+	if err := c.UpdateClient(context.Background(), disableSpec); err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 2 || f.gets != 2 {
+		t.Fatalf("posts=%d gets=%d, want the disable resent once and confirmed", f.posts, f.gets)
+	}
+	for i, b := range f.bodies {
+		if b["enable"] != false || b["id"] != "x" || b["totalGB"] != float64(101) {
+			t.Fatalf("push %d = %#v, want the same disable body both times", i, b)
+		}
+	}
+}
+
+// The update has applied by the time the read-back runs, so nothing after it
+// may report failure: the caller would take "nothing changed" for an applied
+// UUID rotation. A disable that never holds is left to the traffic poll.
+func TestUpdateClientDisableThatNeverHoldsStillSucceeds(t *testing.T) {
+	c, f := newFakePanel(t, 99, "ok")
+	if err := c.UpdateClient(context.Background(), disableSpec); err != nil {
+		t.Fatalf("an applied update must not fail on its confirmation: %v", err)
+	}
+	if f.posts != 2 {
+		t.Fatalf("posts=%d, want exactly one resend", f.posts)
+	}
+}
+
+func TestUpdateClientDisableReadBackFailureStillSucceeds(t *testing.T) {
+	for _, get := range []string{"error", "missing"} {
+		t.Run(get, func(t *testing.T) {
+			c, f := newFakePanel(t, 1, get)
+			if err := c.UpdateClient(context.Background(), disableSpec); err != nil {
+				t.Fatalf("an applied update must not fail on its read-back: %v", err)
+			}
+			if f.posts != 1 {
+				t.Fatalf("posts=%d, nothing to resend without a read-back that shows the client on", f.posts)
+			}
+		})
+	}
+}
+
+func TestUpdateClientEnableSkipsReadBack(t *testing.T) {
+	c, f := newFakePanel(t, 0, "ok")
+	if err := c.UpdateClient(context.Background(), ports.ClientSpec{Email: "u@psp.local", ID: "x", Enable: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 1 || f.gets != 0 {
+		t.Fatalf("posts=%d gets=%d, an enable needs no read back", f.posts, f.gets)
 	}
 }

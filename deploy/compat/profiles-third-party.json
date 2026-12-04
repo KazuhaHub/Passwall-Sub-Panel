@@ -12,6 +12,7 @@
       "TestLive_ConcurrentSameClientNoCorruption": {},
       "TestLive_TwoClientsSameBackendNoCorruption": {},
       "TestLive_XUITrafficFloorMatrix": {},
+      "TestLive_XUIDisableSurvivesQuotaSweep": {},
       "TestLive_Fail2banStatus": {},
       "TestLive_Fail2banStatusUnknownRouteIsUnsupported": {}
     },
