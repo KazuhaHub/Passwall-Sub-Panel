@@ -3,6 +3,8 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -33,6 +35,14 @@ type AsyncDispatch func(name string, fn func(ctx context.Context))
 // Path filter runs BEFORE the request body is read, so static asset / sub
 // fetch / health probe traffic doesn't pay the io.ReadAll cost.
 //
+// This middleware runs at engine level, i.e. before authentication and routing,
+// so before c.Next() it only reads the raw bytes (to trip the body cap and to
+// hand the handler a replayable body). Parsing + redaction happen AFTER
+// c.Next(), once we know whether anything will be recorded at all: a read-only
+// preview drops the entry, and an unauthenticated 401 stores no payload, so
+// neither pays for a json.Unmarshal of up to 8 MiB that any anonymous client
+// could otherwise force.
+//
 // The audit INSERT is dispatched through async (best-effort fire-and-forget,
 // shielded + WaitGroup-tracked) so the request thread doesn't block on
 // the fsync. Pre-fix every admin write blocked on a synchronous INSERT
@@ -47,15 +57,14 @@ func AuditWrites(auditSvc *audit.Service, dispatch AsyncDispatch) gin.HandlerFun
 			return
 		}
 		start := time.Now()
-		reqBody := captureRequestBody(c)
+		rawBody, readErr := readRequestBody(c)
 		// The audit read is the first read of the body, so it is where the
 		// size cap trips. Swallowing that error left the handler an empty body
 		// and a misleading 400 "EOF"; answer 413 here instead. This covers
 		// every audited write, so any admin/self-service body over its cap now
 		// gets 413 (previously 400 EOF). The attempt is still recorded below.
-		if readErr, ok := c.Get(auditBodyReadErrKey); ok {
-			err, _ := readErr.(error)
-			AbortBodyTooLarge(c, err) // the refused attempt is still audited below
+		if readErr != nil {
+			AbortBodyTooLarge(c, readErr) // the refused attempt is still audited below
 		}
 		c.Next()
 		// A route marked read-only (AuditReadOnly) is a preview that carries a
@@ -66,6 +75,23 @@ func AuditWrites(auditSvc *audit.Service, dispatch AsyncDispatch) gin.HandlerFun
 		path := c.FullPath()
 		if path == "" {
 			path = c.Request.URL.Path
+		}
+		// Decide what to store of the body only now. Any 401 (authenticated or
+		// not) is recorded without its payload (the attempt stays visible via
+		// actor, method, path, status and IP) except on /api/auth/refresh,
+		// whose failed attempts are audited with their redacted body on
+		// purpose. Remaining exposure: an anonymous client can still create one
+		// bodiless row per request and make the server buffer a body up to the
+		// route's limit before auth; this removes the parse and the stored
+		// payload, not the row.
+		var reqBody any
+		switch {
+		case readErr != nil:
+			reqBody = map[string]any{"read_error": readErr.Error()}
+		case c.Writer.Status() == http.StatusUnauthorized && !auditKeepsBodyOn401(c.Request.URL.Path):
+			// no body stored
+		default:
+			reqBody = capBody(parseAuditBody(rawBody, c.ContentType()))
 		}
 		// Login attempts arrive before claims are set; pull the upn from
 		// the (redacted) request body so failed-login rows still name the
@@ -150,7 +176,8 @@ const auditReadOnlyKey = "psp.audit.read_only"
 
 // AuditReadOnly marks a route as a read-only preview: a POST only because it
 // carries the editor's draft, computing and writing nothing. AuditWrites still
-// captures the body before the handler runs, then drops the entry. Routes get
+// reads the raw body before the handler runs (never parses it), then drops the
+// entry. Routes get
 // it only through the router's previewPOST helper, whose call sites a test
 // names one by one, so an exemption is always an explicit, reviewed decision.
 func AuditReadOnly() gin.HandlerFunc {
@@ -180,21 +207,66 @@ func resolveAuditActor(c *gin.Context, path string, body any) string {
 	return "anonymous"
 }
 
-// auditBodyReadErrKey carries a failed body read from captureRequestBody to
-// AuditWrites, whose return value is the (redacted) body for the audit row.
-const auditBodyReadErrKey = "psp.audit.body_read_err"
+// auditBodyParseHook is a test seam, called once per body parse+redact so a
+// test can prove a route never paid for it.
+var auditBodyParseHook func()
 
-func captureRequestBody(c *gin.Context) any {
-	if c.Request.Body == nil {
+// auditBodyMaxBytes caps the redacted body stored in one audit row. The WHOLE
+// stored BeforeJSON document (this body plus the method/path/route/params/query
+// envelope, itself bounded only by the request line limit) lands in a type:text
+// column, which on MySQL holds 65,535 bytes and rejects a longer insert in
+// strict mode, losing the row; 32 KiB leaves that much room for the envelope
+// while keeping every ordinary admin form (settings, users, nodes, templates)
+// whole. A bigger payload (rule-set saves carry up to 8 MiB) is reduced to a
+// size + digest placeholder.
+const auditBodyMaxBytes = 32 << 10
+
+// capBody returns body unchanged when its JSON form fits auditBodyMaxBytes,
+// else a small placeholder. The digest is of the REDACTED JSON, never the raw
+// bytes, so it cannot be used to confirm a guessed secret.
+func capBody(body any) any {
+	if body == nil {
 		return nil
+	}
+	b, err := json.Marshal(body)
+	if err != nil || len(b) <= auditBodyMaxBytes {
+		return body
+	}
+	sum := sha256.Sum256(b)
+	return map[string]any{"truncated": true, "bytes": len(b), "sha256": hex.EncodeToString(sum[:])}
+}
+
+// auditKeepsBodyOn401 reports the one audited path whose 401 attempts keep
+// their redacted body: /api/auth/refresh is audited as the credential
+// re-issuance event, so a rejected refresh stays fully visible. Every other
+// request answered 401, authenticated or not, is recorded without its body
+// (actor, path, status and IP remain); that also stops storing wrong 2FA codes,
+// whose key `code` is not in the sensitive-key list.
+func auditKeepsBodyOn401(path string) bool {
+	return path == "/api/auth/refresh"
+}
+
+// readRequestBody drains the request body and puts a replayable copy back so
+// handlers bind as before. It does NOT parse anything. On a read error (the
+// body cap) the handler gets an empty body and the error is returned.
+func readRequestBody(c *gin.Context) ([]byte, error) {
+	if c.Request.Body == nil {
+		return nil, nil
 	}
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		c.Request.Body = io.NopCloser(bytes.NewReader(nil))
-		c.Set(auditBodyReadErrKey, err)
-		return map[string]any{"read_error": err.Error()}
+		return nil, err
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
+}
+
+// parseAuditBody parses and redacts a raw body for the audit row.
+func parseAuditBody(body []byte, contentType string) any {
+	if auditBodyParseHook != nil {
+		auditBodyParseHook()
+	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil
 	}
@@ -205,11 +277,11 @@ func captureRequestBody(c *gin.Context) any {
 	// Non-JSON body. It may still carry credentials — e.g. a non-SPA client or a
 	// login-form probe POSTing `upn=x&password=hunter2` to the unauthenticated
 	// /api/auth/local/login, or a JSON body with a BOM/trailing comma the handler
-	// later 400s. Capture runs at engine level BEFORE the handler, and the audit
-	// log is operator-readable, so we must NOT store the raw body verbatim.
+	// later 400s. The audit log is operator-readable, so we must NOT store the
+	// raw body verbatim.
 	// Form-encoded bodies are parsed and run through the same key redaction;
 	// anything else is recorded as shape only.
-	if isFormContentType(c.ContentType()) {
+	if isFormContentType(contentType) {
 		if vals, err := url.ParseQuery(string(body)); err == nil && len(vals) > 0 {
 			out := make(map[string]any, len(vals))
 			for k, vs := range vals {
