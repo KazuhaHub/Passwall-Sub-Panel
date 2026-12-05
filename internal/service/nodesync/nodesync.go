@@ -65,7 +65,10 @@ type Service struct {
 	reports map[string]receivedFullReport
 	anchors map[int64]nodeprotocol.ClientCounters
 	grants  map[string]map[nodeprotocol.ClientKey]int64
-	now     func() time.Time
+	// carrySince is, per agent, when the panel first had to re-send a previous
+	// grant because it had no counter to mint one from. See carryWindow.
+	carrySince map[string]time.Time
+	now        func() time.Time
 	// invalidateRender is late-bound because the native adapter needs this
 	// service before the panel pool (and therefore render service) can exist.
 	invalidateRender func()
@@ -572,10 +575,16 @@ type configCacheEntry struct {
 	canonical []byte
 }
 
-// PruneAgents drops the cached config of every agent not in live.
+// PruneAgents drops the cached config and the carry clock of every agent not
+// in live.
 func (s *Service) PruneAgents(live map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for id := range s.carrySince {
+		if !live[id] {
+			delete(s.carrySince, id)
+		}
+	}
 	for id := range s.configCache {
 		if !live[id] {
 			delete(s.configCache, id)
@@ -660,8 +669,9 @@ func New(options Options) (*Service, error) {
 		panels: options.Panels, coreCatalog: options.CoreCatalog,
 		reports: make(map[string]receivedFullReport),
 		anchors: make(map[int64]nodeprotocol.ClientCounters), now: now,
-		grants: make(map[string]map[nodeprotocol.ClientKey]int64),
-		host:   options.Host,
+		grants:     make(map[string]map[nodeprotocol.ClientKey]int64),
+		carrySince: make(map[string]time.Time),
+		host:       options.Host,
 	}, nil
 }
 
@@ -1545,6 +1555,9 @@ func (s *Service) ingestReport(ctx context.Context, agent *domain.NodeAgent, sna
 	s.reports[agent.AgentID] = receivedFullReport{
 		report: cloneObservationReport(report), receivedAtMS: now.UnixMilli(),
 	}
+	// A usable full report ends any carry episode: the next one starts a fresh
+	// clock.
+	delete(s.carrySince, agent.AgentID)
 	s.mu.Unlock()
 	return s.reconcileObjects(ctx, agent, snapshot, report, streams, now)
 }
@@ -2041,6 +2054,25 @@ func (s *Service) buildDirectives(ctx context.Context, agent *domain.NodeAgent, 
 		return nodeprotocol.DirectivesBody{}, nodeprotocol.Envelope{}, err
 	}
 	emergencyQuotaGBByUser := make(map[int64]float64)
+	// The grants this agent was last sent, read at most once and only when an
+	// entry below has no counter to mint a fresh grant from. A sync with a
+	// usable full report normally never touches the stream row; it does when a
+	// limited client's counter is missing from that report (a roster object the
+	// agent rejected, say), so the one lazy read can also happen on a fresh
+	// full report. It is a single read per sync, so it is not cached.
+	var previousGrants map[nodeprotocol.ClientKey]nodeprotocol.QuotaEntry
+	previousLoaded := false
+	carry := func(key nodeprotocol.ClientKey, remainingCharged int64, factor int) (int64, *int64, bool) {
+		if !previousLoaded {
+			previousLoaded = true
+			previousGrants = s.previousDirectivesQuota(ctx, agent.AgentID)
+		}
+		baseline, headroom, ok := carriedGrant(previousGrants, key, remainingCharged, factor)
+		if !ok || !s.carryWindowOpen(agent.AgentID, now, carryWindow(fullFreshnessSeconds)) {
+			return 0, nil, false
+		}
+		return baseline, headroom, true
+	}
 	for _, desired := range snapshot.Clients {
 		client := desired.Client
 		if client == nil {
@@ -2088,18 +2120,31 @@ func (s *Service) buildDirectives(ctx context.Context, agent *domain.NodeAgent, 
 				}
 				remaining := saturatingSub(quotaBytes, saturatingAdd(used, pendingByUser[user.ID]))
 				entry.HeadroomBytes = nativeHeadroom(remaining, factor, hasFull && counterKnown)
+				if !counterKnown {
+					if carriedBaseline, carriedHeadroom, ok := carry(entry.Client, remaining, factor); ok {
+						entry.BaselineBytes, entry.HeadroomBytes = carriedBaseline, carriedHeadroom
+					}
+				}
 			}
 		} else if user.TrafficLimitBytes > 0 {
-			// A limited client whose current cumulative counter is absent from a
-			// full report is closed. An explicitly reported counter remains known
-			// when Present=false: that flag means the local quota gate omitted the
-			// client from the running core, not that its durable counter vanished.
-			// Requiring Present here deadlocks first installation: PSP sends zero
-			// headroom while the counter is initially unknown, the node closes the
-			// client, then every subsequent report says Present=false and PSP never
-			// sends the non-zero grant that could open it.
+			// A limited client whose current cumulative counter is unknown (no
+			// usable full report, or absent from it) cannot be given a fresh grant,
+			// so it is closed at 0/0 unless the last grant the panel minted for it
+			// can be carried for a bounded time (see carriedGrant). An explicitly
+			// reported counter remains known when Present=false: that flag means the
+			// local quota gate omitted the client from the running core, not that
+			// its durable counter vanished. Requiring Present here deadlocks first
+			// installation: PSP sends zero headroom while the counter is initially
+			// unknown, the node closes the client, then every subsequent report says
+			// Present=false and PSP never sends the non-zero grant that could open it.
+			// First installation has no previous grant, so it still starts closed.
 			remaining := saturatingSub(user.TrafficLimitBytes, saturatingAdd(user.PeriodUsed(), pendingByUser[user.ID]))
 			entry.HeadroomBytes = nativeHeadroom(remaining, factor, hasFull && counterKnown)
+			if !counterKnown {
+				if carriedBaseline, carriedHeadroom, ok := carry(entry.Client, remaining, factor); ok {
+					entry.BaselineBytes, entry.HeadroomBytes = carriedBaseline, carriedHeadroom
+				}
+			}
 		}
 		// The emergency window changes the current grant, not the next regular
 		// period. Keep the advance rollover authorization so an offline panel does
@@ -2142,6 +2187,67 @@ func (s *Service) buildDirectives(ctx context.Context, agent *domain.NodeAgent, 
 	envelope.NumeratorAsOfMS, envelope.NumeratorOldestReportAgeMS,
 		envelope.OverburnHeadroomBytes = s.recordGrantsAndFleetEnvelope(agent.AgentID, body.Quota, now, oldestReportMS)
 	return body, envelope, nil
+}
+
+// previousDirectivesQuota decodes the quota entries minted into this agent's
+// directives stream on its previous sync, keyed by client. Any failure (no row
+// yet, a read error, a body that does not decode) yields nil: the caller then
+// mints the closed 0/0 entry it always did, so a bad or missing record can
+// cost a client its carried grant but can never fail a sync or open a gate.
+func (s *Service) previousDirectivesQuota(ctx context.Context, agentID string) map[nodeprotocol.ClientKey]nodeprotocol.QuotaEntry {
+	stream, err := s.agents.GetStream(ctx, agentID, domain.NodeAgentStreamDirectives)
+	if err != nil || stream == nil || len(stream.DesiredBody) == 0 {
+		return nil
+	}
+	var previous nodeprotocol.DirectivesBody
+	if err := json.Unmarshal(stream.DesiredBody, &previous); err != nil {
+		return nil
+	}
+	out := make(map[nodeprotocol.ClientKey]nodeprotocol.QuotaEntry, len(previous.Quota))
+	for _, entry := range previous.Quota {
+		out[entry.Client] = entry
+	}
+	return out
+}
+
+// carriedGrant re-sends the last grant the panel minted for a client whose
+// current counter is unknown here (the in-memory full report is gone after a
+// restart, or stale, or lacks the client). A fresh grant needs the counter, and
+// minting 0/0 instead closes the client on the node until a full report
+// round-trips, which cuts every limited user of a server for a poll interval on
+// each panel restart. The body read is the desired one, not necessarily what
+// the node applied, but it is the grant the node is being told to enforce.
+//
+// The carried headroom is clamped to the raw bytes of the freshly computed
+// remaining quota, so it is never above what a fresh grant would allow even if
+// the limit was lowered, the line factor raised, an emergency window ended or
+// the user spent traffic elsewhere since the baseline. The baseline is kept as
+// minted: the node's counter only grows within an epoch, so the old baseline
+// can only make the gate stricter or equal.
+//
+// The carry is bounded in time by carryWindow, not by WantFullReport alone: a
+// full report may never arrive (the agent falls back to partial reports when
+// a full one exceeds its size budget), and a stale node must eventually close.
+// A user suspended or lowered while no full report is available therefore
+// keeps the clamped grant for at most one window past the first carry.
+//
+// It declines (ok=false, so the caller keeps its fail-closed entry) when there
+// is no previous grant (first installation: a node only reports a counter once
+// it has one, and the grant is minted from that), when the previous entry was
+// ungated (nil headroom: the limit is new since then, so closing is the safe
+// side), on a free line (factor 0, whose open/closed logic is unchanged), and
+// when the user has nothing left (the closed entry is already exact and needs
+// no counter).
+func carriedGrant(previous map[nodeprotocol.ClientKey]nodeprotocol.QuotaEntry, key nodeprotocol.ClientKey, remainingCharged int64, factor int) (baseline int64, headroom *int64, ok bool) {
+	prior, found := previous[key]
+	if !found || prior.HeadroomBytes == nil || *prior.HeadroomBytes < 0 || prior.BaselineBytes < 0 {
+		return 0, nil, false
+	}
+	raw, convertible := domain.RawBytesFor(remainingCharged, factor)
+	if !convertible || raw <= 0 {
+		return 0, nil, false
+	}
+	return prior.BaselineBytes, int64Pointer(min(*prior.HeadroomBytes, raw)), true
 }
 
 // rosterUsers reads the accounts the clients of a roster belong to, by id, in
@@ -2286,6 +2392,48 @@ func (s *Service) fullReport(agentID string) (nodeprotocol.NodeReport, int64, bo
 	received, ok := s.reports[agentID]
 	s.mu.RUnlock()
 	return cloneReport(received.report), received.receivedAtMS, ok
+}
+
+// Cadence of the grant carry (see carriedGrant). The window is a multiple of the
+// effective full-report period so that a node which merely missed one or two
+// full reports (a restart, a slow poll) keeps its grant, with a floor so a very
+// short configured period cannot shrink it below what one panel restart and a
+// couple of polls take. It is deliberately short: the carry exists to bridge
+// the gap until a full report round-trips, not to stand in for one.
+const (
+	carryWindowFullReportPeriods = 3
+	carryWindowFloor             = 2 * time.Minute
+)
+
+// carryWindow is how long, from the first sync that had to carry, a previous
+// grant may keep being re-sent without a usable full report. fullReportSeconds
+// is the effective full-report period.
+func carryWindow(fullReportSeconds int) time.Duration {
+	window := time.Duration(fullReportSeconds) * time.Second * carryWindowFullReportPeriods
+	if window < carryWindowFloor {
+		return carryWindowFloor
+	}
+	return window
+}
+
+// carryWindowOpen reports whether this agent may still be carried at now, and
+// starts the clock at the first carry of an episode. The clock lives in memory
+// only: after a panel restart it is empty and simply restarts at the first
+// carry, so the bound is per panel process, never longer than one window past
+// the first carry it makes. It is cleared when a usable full report is
+// ingested, and dropped with the agent in PruneAgents.
+func (s *Service) carryWindowOpen(agentID string, now time.Time, window time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since, started := s.carrySince[agentID]
+	if !started {
+		if s.carrySince == nil {
+			s.carrySince = make(map[string]time.Time)
+		}
+		s.carrySince[agentID] = now
+		return true
+	}
+	return !now.After(since.Add(window))
 }
 
 func fullReportStale(receivedAtMS int64, now time.Time, freshnessSeconds int) bool {
