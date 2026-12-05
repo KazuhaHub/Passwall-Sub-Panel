@@ -244,7 +244,7 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if err := fetchAndApplyAll(context.Background(), sources); err != nil {
 		t.Fatal(err)
 	}
-	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.11.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.6.7" {
+	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.12.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.6.10" {
 		t.Fatal("runtime did not apply the V4 XUI/SUI bounds")
 	}
 	if a, ok := LookupXUIAdvisory("v3.7.0"); !ok || a.AffectsXray || a.Text == "" {
@@ -262,11 +262,16 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if a, ok := LookupXUIAdvisory("v3.11.0"); !ok || !a.AffectsXray || a.Severity != "warning" || a.Text == "" {
 		t.Fatal("runtime lost the XUI 3.11.0 core upgrade warning")
 	}
-	if got := CheckXUI("3.11.0"); got != CompatSupported {
-		t.Fatalf("reviewed 3X-UI 3.11.0 status=%v, want supported", got)
+	if a, ok := LookupXUIAdvisory("v3.12.0"); !ok || !a.AffectsXray || a.Severity != "warning" || a.Text == "" {
+		t.Fatal("runtime lost the XUI 3.12.0 core upgrade and disable-semantics warning")
 	}
-	if got := CheckXUI("3.11.1"); got != CompatUntested {
-		t.Fatalf("unreviewed 3X-UI 3.11.1 status=%v, want untested", got)
+	for _, v := range []string{"3.11.0", "3.12.0"} {
+		if got := CheckXUI(v); got != CompatSupported {
+			t.Fatalf("reviewed 3X-UI %s status=%v, want supported", v, got)
+		}
+	}
+	if got := CheckXUI("3.12.1"); got != CompatUntested {
+		t.Fatalf("unreviewed 3X-UI 3.12.1 status=%v, want untested", got)
 	}
 	if a, ok := LookupSUIAdvisory("v1.6.0"); !ok || !a.AffectsXray || a.Text == "" {
 		t.Fatal("runtime lost the canonical SUI advisory")
@@ -283,11 +288,19 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if a, ok := LookupSUIAdvisory("v1.6.7"); !ok || a.AffectsXray || a.Severity != "info" || a.Text == "" {
 		t.Fatal("runtime lost the SUI 1.6.7 unchanged-core advisory")
 	}
-	if got := CheckSUI("1.6.7"); got != CompatSupported {
-		t.Fatalf("reviewed SUI 1.6.7 status=%v, want supported", got)
+	for _, v := range []string{"1.6.8", "1.6.9", "1.6.10"} {
+		wantXray := v != "1.6.8"
+		if a, ok := LookupSUIAdvisory("v" + v); !ok || a.AffectsXray != wantXray || a.Severity != "info" || a.Text == "" {
+			t.Fatalf("runtime lost the SUI %s advisory", v)
+		}
 	}
-	if got := CheckSUI("1.6.8"); got != CompatUntested {
-		t.Fatalf("unreviewed SUI 1.6.8 status=%v, want untested", got)
+	for _, v := range []string{"1.6.7", "1.6.10"} {
+		if got := CheckSUI(v); got != CompatSupported {
+			t.Fatalf("reviewed SUI %s status=%v, want supported", v, got)
+		}
+	}
+	if got := CheckSUI("1.6.11"); got != CompatUntested {
+		t.Fatalf("unreviewed SUI 1.6.11 status=%v, want untested", got)
 	}
 
 	// The snapshot stores the VALIDATED DOCUMENTS and their digests, not bare

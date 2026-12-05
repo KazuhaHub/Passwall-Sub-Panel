@@ -9,7 +9,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 3X-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v4 stable（4.0.0–4.99.99）** | **3.4.2** | **3.11.0** | 当前 v4 适配器已在 3.11.0 / Xray 26.10.21 隔离面板上实测；九项必需测试全过，无需改适配器，见下方验证记录 |
+| **v4 stable（4.0.0–4.99.99）** | **3.4.2** | **3.12.0** | 当前 v4 适配器已在官方 3.12.0 / Xray 26.11.9 容器上实测；十项必需测试全过。**3.12.0 需要含停用读回修复的 PSP 构建**（见 2026-12-04 记录），旧构建对 3.12.0 的停用会被面板改回启用，直到下一次流量轮询才重新生效 |
 | **v4.0.0-beta.9+** | **3.4.2** | **3.9.0** | 历史 beta 验证记录；不将当前 v4 源码的结果套用于旧二进制 |
 | **v4.0.0-beta.1–beta.8** | **3.4.2** | 3.7.0 | 历史二进制缺少 3X-UI 3.8.x 所需修复，不随远程清单误抬上限 |
 | **v3.9.3+** | **3.4.2** | **3.8.5** | V3 稳定维护线；补齐 Xray 26.9.8+ REALITY ML-KEM 订阅处理，并保留 3X-UI 3.8.x 的负数 `subSortIndex` |
@@ -26,7 +26,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 S-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v3.9.2–v3.x / v4.x** | 未发布 | **1.6.7** | V3 维护线与 V4 当前源码分别实机验证（2026-11-03 UTC）；未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
+| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.6.10** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.6.10（2026-12-04 UTC，官方 linux/amd64 容器）分别实机验证；未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
 
 > S-UI 侧没有 `min_sui`：上限验过了，但「支持到多旧」从来没有人确立过，而 `CheckSUI` 只对**显式发布过的** floor 报 too_old。
 
@@ -41,6 +41,60 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 - 抬高 `max_tested_xui` / `max_tested_sui` 时，**同一个改动**里把 `.github/workflows/third-party.yml` 中 `third-party` 的 `PSP_LIVE_3XUI_IMAGE` / `PSP_LIVE_SUI_IMAGE` 默认镜像改成新上限的 `tag@sha256:digest`；CI 跑的就是评审过的上限，`deploy/test_workflow_test.mjs` 会拒绝两者不一致
 
 ## 历史兼容性事件
+
+### 2026-12-04 UTC / 3X-UI 3.12.0 → v4 已测上限 3.12.0（需要适配器修复）
+
+3X-UI [v3.12.0](https://github.com/MHSanaei/3x-ui/releases/tag/v3.12.0)（tag 提交
+`0ed4e035`）内置 Xray-core 26.11.9。相对 3.11.0 的 957 个文件（580 个 Go 文件）改动里，
+PSP 调用的每条路由方法与认证均未变；新增路由（按 query 的 `clients/get`、`update`、
+`del`，`attachCandidates`、`usageHistory`、HWID 封禁、`trafficSnapshot`、
+`overviewHistory`、`networkInterfaces`、`realityWatch`，以及默认关闭的 MCP 端点）
+对 PSP 都是附加项。`/clients/update` 变为部分更新（省略的键保留面板原值）：PSP 发送
+完整字段不受影响，空 `flow` 保留入站已存的 flow，省略的 `comment` 保留。新增校验（email
+为 `.`/`..`、重置周期上限一个世纪、保存入站时检查 `env:` 引用与 TLS 证书文件、入站不得
+绑定面板 Web/订阅端口）没有命中 PSP 的载荷。模型改动均为附加项；登录成功后会话被清除
+（启动器会重新取 CSRF，无影响），并新增按来源地址的登录限流；首个用户的随机播种不变。
+
+**行为变化：停用不再生效。** 上游提交 `dbb621298`（#6987）新增
+`internal/web/service/client_renewal_reenable.go` 的 `renewalReenables`，由
+`client_crud.go:799` 调用：只要 `totalGB` / `expiryTime` 留有可用窗口，
+`/clients/update` 就会把被配额扫描停用的客户端重新启用，**不管请求体里是不是
+`enable:false`**。PSP 推送的上限（面板计数加余量；用尽时为 1 字节哨兵值）始终留有这样的
+窗口，所以修复前 PSP 的停用——流量用尽的用户，或仍有余量时管理员的停用——在 3.12.0
+上都被改回启用。用官方 3.12.0 镜像的探针实测两种情形都被重新启用，3.11.0 上都保持停用；
+紧接着的第二次相同推送则会保持。**修复**：`UpdateClient` 在停用后读回客户端，被改回
+启用时重发一次（`confirmDisabled`）。反向验证：绕过 `confirmDisabled` 时，
+`TestLive_XUIDisableSurvivesQuotaSweep` 在 3.12.0 上两种情形都失败；启用后在 3.12.0 与
+3.11.0 上都通过。该测试已加入 `third-party-3xui-live` 的必需测试，因此 3X-UI 适配器现为
+**10 项通过、2 项 N/A（fail2ban）、0 项失败**。
+
+官方容器 `ghcr.io/mhsanaei/3x-ui:v3.12.0`（`sha256:5c7afa41…`，linux/amd64，Go 1.27.4，
+Ubuntu 26.04 主机，端口只绑 127.0.0.1）经 `third-party.sh` 启动。PSP 源码为
+`origin/main` `35190371` 加分支 `fix/xui-3.12-disable-reenable` 的修复。证据见
+[3x-ui-3.12.0.json](compat/evidence/3x-ui-3.12.0.json)；CI 默认镜像同步固定到该摘要。
+
+未验证：历史 PSP 二进制（不含此修复的构建不应搭配 3.12.0）、已有数据库升级、完整代理
+流量。
+
+### 2026-12-04 UTC / S-UI 1.6.10 → V4 已测上限 1.6.10
+
+[S-UI v1.6.10](https://github.com/alireza0/s-ui/releases/tag/v1.6.10)（tag 提交
+`1a25db5f`，sing-box 1.14.7）跨过 1.6.8、1.6.9 两个版本。1.6.8 新增 Inbound 的 `enable`
+字段（PSP 不发送也不读取）；1.6.9 把 sing-box 升到 1.14.6、Go 升到 1.27.4，包含依赖安全
+更新、Clash ws 头、保存设置时校验 TLS 证书/私钥配对、导入数据库时 `quick_check`；1.6.10
+把 sing-box 升到 1.14.7，备份恢复会清除服务器无法加载的 TLS 路径并提示面板地址，修复 IP
+字面量 SNI 与带方括号的 IPv6 域名匹配，`s-ui.sh` 的 start/stop 改为等待完成。
+`v1.6.7..v1.6.10`（79 个文件）的源码审阅中，PSP 使用的路由、Token 认证和 Client 模型未变。
+唯一的模型变化是 1.6.8 的 `Inbound.enable`：`UnmarshalJSON` 把缺省视为启用，而 PSP 不发送
+该字段，所以 PSP 保存入站时会把在 S-UI 里停用的入站重新启用（已写进 1.6.8 advisory，
+适配器未改）；1.6.9、1.6.10 因升级内核而在 advisory
+中标记 `affects_xray`。
+
+官方容器 `ghcr.io/alireza0/s-ui:v1.6.10`（`sha256:f83daee6…`，linux/amd64）上，
+`third-party-sui-live` 的 `TestLive_SUISurface` 通过，无需修改 S-UI 适配器。证据见
+[s-ui-1.6.10.json](compat/evidence/s-ui-1.6.10.json)；CI 默认镜像同步固定。V3 线未重测，
+`docs/compat/v3.json` 仍保持 1.6.7。未验证：订阅功能、备份恢复、面板自更新、入站停用、
+已有数据库升级与完整代理流量。
 
 ### 2026-10-25 UTC / 3X-UI 3.11.0 → v4 已测上限更新到 3.11.0
 

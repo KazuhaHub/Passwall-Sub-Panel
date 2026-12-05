@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-04T10:51:00Z",
+  "scope": "current V4 source adapter against the official S-UI v1.6.10 Linux container",
+  "psp_commit_note": "fix/xui-3.12-disable-reenable (this change) on 35190371; the S-UI adapter is untouched by the change.",
+  "upstream": {
+    "version": "1.6.10",
+    "commit": "1a25db5f0c103ab8411bc601efcffea16d2a242c",
+    "release_url": "https://github.com/alireza0/s-ui/releases/tag/v1.6.10",
+    "sing_box_version": "1.14.7"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.4",
+    "host": "Ubuntu 26.04",
+    "runtime": "official container run through deploy/compat/backends/third-party.sh, ports published on 127.0.0.1 only; file ownership fixed with docker exec instead of sudo because the host is shared",
+    "database": "fresh isolated SQLite, sequential tests clean up their objects",
+    "authentication": "Token header",
+    "build_profile": "official release image",
+    "web_content": "production image"
+  },
+  "ci_image": "ghcr.io/alireza0/s-ui:v1.6.10@sha256:f83daee60412465a3d2c39502ab4e01a153caa8d9c4fe40136ac1da73ccd7dc6",
+  "ci_image_locally_executed": true,
+  "ci_image_execution_method": "Pulled and executed locally by deploy/compat/backends/third-party.sh from the exact tag@digest pinned in CI; the launcher also started the pinned 3X-UI 3.12.0 image, whose suite passed too.",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/sui -run '^TestLive_'",
+  "log_sha256": "b8560ebed9ef4cb2d8e3070b5c3e46c313fc58406f531198b29a1ba23e67f481",
+  "checker": "deploy/compat/check-go-results.mjs --profile third-party-sui-live",
+  "result": {
+    "profile": "third-party-sui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_SUISurface"
+    ],
+    "passed": [
+      "TestLive_SUISurface"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [],
+    "notApplicable": []
+  },
+  "surface_review": {
+    "method": "source review of v1.6.7..v1.6.10 (79 files)",
+    "conclusion": "the /apiv2 routes, Token header handling and Client model used by PSP are unchanged; the one model change is 1.6.8's Inbound.enable (database/model/inbounds.go), whose UnmarshalJSON treats a missing enable as true, so a PSP inbound edit, which never sends it, re-enables an inbound an operator disabled in S-UI",
+    "notable": [
+      "1.6.8: additive Inbound enable field that PSP neither sends nor reads",
+      "1.6.9: sing-box 1.14.6, Go 1.27.4, dependency security bumps, Clash ws headers, TLS certificate/key pair validation on settings save, quick_check on database import",
+      "1.6.10: sing-box 1.14.7, backup restore clears TLS paths the server cannot load and reports the panel address, IP-literal SNI and bracketed IPv6 domain matching, s-ui.sh start/stop waits"
+    ]
+  },
+  "limits": [
+    "Adapter-surface evidence only; no historical PSP binary verification.",
+    "No existing database upgrade verification.",
+    "No full proxy dataplane or quota enforcement verification.",
+    "Per-inbound enable/disable, subscription features, backup restore and the panel self-update flow were not exercised.",
+    "Only linux/amd64 was run."
+  ]
+}
