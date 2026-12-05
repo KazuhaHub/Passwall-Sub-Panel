@@ -559,7 +559,7 @@ func TestNativeAgentQuarantineBlocksDeletionAndPreservesEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig, agent.Epoch, stream.DesiredVersion, stream.DesiredETag, first); err != nil {
+	if _, err := repos.NodeAgent.RecordApplied(ctx, agent.AgentID, domain.NodeAgentStreamConfig, agent.Epoch, stream.DesiredVersion, stream.DesiredETag, first, true); err != nil {
 		t.Fatal(err)
 	}
 	orphan := quarantineTestResult(newTask("task-delete-evidence", agent.AgentID, "reality_probe.v1", nil))
@@ -598,7 +598,7 @@ func TestNativeAgentQuarantineReceiptAndDeletionCannotProduceAnOrphan(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repos.NodeAgent.RecordApplied(ctx, agentID, domain.NodeAgentStreamConfig, agent.Epoch, stream.DesiredVersion, stream.DesiredETag, first); err != nil {
+		if _, err := repos.NodeAgent.RecordApplied(ctx, agentID, domain.NodeAgentStreamConfig, agent.Epoch, stream.DesiredVersion, stream.DesiredETag, first, true); err != nil {
 			t.Fatal(err)
 		}
 		result := quarantineTestResult(newTask(fmt.Sprintf("task-delete-race-%02d", i), agentID, "reality_probe.v1", nil))

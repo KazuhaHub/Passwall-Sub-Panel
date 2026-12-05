@@ -1234,6 +1234,7 @@
       "front_withheld": "共用端口未下发",
       "tunnel_listener_orphan": "隧道监听器没有线路",
       "roster_identity_capacity": "客户端身份数量较多",
+      "desired_state_rebuilt": "期望状态已重建（面板是否做过恢复？）",
       "cdn_landing_unfit": "CDN 线路被撤下：节点已不适合 CDN",
       "cdn_line_client_tls": "CDN 线路被撤下：客户端 TLS 已关闭",
       "source_guard_withheld": "线路被撤下：无法检查来源",

@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
+	pkglog "github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 )
 
@@ -465,18 +466,39 @@ func (r *nodeAgentRepo) MintStream(ctx context.Context, agentID string, stream d
 	return nil, false, errors.New("mint node agent stream: compare-and-swap retry limit exceeded")
 }
 
-func (r *nodeAgentRepo) RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time) error {
+// RecordApplied stores what an agent says it holds for one stream.
+//
+// An agent that is AHEAD of the panel (a newer epoch, a higher version in the
+// same epoch, or the same version with different content) is not malformed: it
+// is what a restore of the panel database from an older backup looks like, and
+// the protocol calls that routine. The agent never accepts a document older than
+// the one it holds, so refusing the report would strand the node for good (the
+// whole transaction used to roll back, last_seen included, and the node read
+// offline forever). The panel instead REBUILDS its history for this agent: the
+// epoch moves above everything the agent has seen, which makes every document
+// minted from now on strictly newer to it, and the agent clears its applied
+// version on a higher epoch and accepts what it is given.
+//
+// allowRebuild is the caller's rate limit. A rebuild rewrites the roster body (it
+// embeds the epoch), so an agent build that keeps reporting a state the panel
+// never minted would otherwise make the node reload its core on every poll. When
+// the agent is ahead and a rebuild is not allowed the report is refused with an
+// ErrConflict and nothing is written.
+//
+// At most one bump happens per call and nothing extra is written at steady
+// state: the bump is decided from rows already locked here, and the siblings of
+// the reported stream are only touched on the (rare) rebuild path. The returned
+// rebuilt reports whether the epoch moved.
+func (r *nodeAgentRepo) RecordApplied(ctx context.Context, agentID string, stream domain.NodeAgentStreamName, epoch, version uint64, etag string, seenAt time.Time, allowRebuild bool) (bool, error) {
 	if agentID == "" || !stream.Valid() {
-		return errors.New("record applied node agent stream: agent and valid stream required")
+		return false, errors.New("record applied node agent stream: agent and valid stream required")
 	}
 	seenAt = seenAt.UTC()
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var rebuilt *nodeAgentRebuild
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		rebuilt = nil
 		agent, err := lockNodeAgentByAgentID(tx, agentID)
 		if err != nil {
-			return err
-		}
-		if err := tx.Model(&nodeAgentRow{}).Where("id = ?", agent.ID).
-			Update("last_seen", seenAt).Error; err != nil {
 			return err
 		}
 		var current nodeAgentStreamRow
@@ -484,23 +506,53 @@ func (r *nodeAgentRepo) RecordApplied(ctx context.Context, agentID string, strea
 			Where("agent_id = ? AND stream = ?", agentID, stream).First(&current).Error; err != nil {
 			return wrapNotFound(err)
 		}
-		// An agent may legitimately be behind PSP, including on an older epoch
-		// after PSP rebuilt its desired documents. It cannot be ahead of the
-		// authoritative issuer, though, and one minted version has exactly one
-		// content digest. Reject impossible acknowledgements before they can
-		// poison convergence state. Older versions keep accepting historical
-		// ETags so A/B/A content convergence remains valid.
-		if epoch > agent.Epoch {
-			return fmt.Errorf("record applied node agent stream: reported epoch %d exceeds desired epoch %d", epoch, agent.Epoch)
+		// Older versions and older epochs stay acceptable (historical ETags keep
+		// A/B/A content convergence valid). What the panel could never have minted
+		// is the signal that its own history was rebuilt underneath the agent.
+		agentAhead := epoch > agent.Epoch ||
+			(epoch == agent.Epoch && (version > current.DesiredVersion ||
+				(version == current.DesiredVersion && etag != current.DesiredETag)))
+		currentEpoch := agent.Epoch
+		agentUpdates := map[string]any{"last_seen": seenAt}
+		if agentAhead {
+			if !allowRebuild {
+				return fmt.Errorf("%w: node agent reports %d:%d for stream %s, ahead of the panel's %d:%d, and a rebuild was refused",
+					domain.ErrConflict, epoch, version, stream, agent.Epoch, current.DesiredVersion)
+			}
+			// Above both sides: the panel's own epoch for a same-epoch conflict,
+			// the reported one when the panel was restored to before a bump. The
+			// column is a signed 64-bit integer on PostgreSQL, so a rebuild whose
+			// result would not fit is refused; ordinary reports at any epoch the
+			// column holds never reach this branch and keep working.
+			base := max(agent.Epoch, epoch)
+			if base >= math.MaxInt64 {
+				return fmt.Errorf("record applied node agent stream: cannot rebuild past epoch %d", base)
+			}
+			currentEpoch = base + 1
+			agentUpdates["epoch"] = currentEpoch
+			// Siblings that were converged under the old epoch are pending again
+			// under the new one, by the same rule that applies to this stream
+			// below. Their own reports in this sync would set it too; doing it here
+			// keeps the rows consistent if that sync is cut short.
+			if err := tx.Model(&nodeAgentStreamRow{}).
+				Where("agent_id = ? AND stream <> ? AND pending_since IS NULL", agentID, stream).
+				Update("pending_since", seenAt).Error; err != nil {
+				return err
+			}
+			rebuilt = &nodeAgentRebuild{
+				from: agent.Epoch, to: currentEpoch, reported: nodeprotocol.Version{Epoch: epoch, Version: version},
+				desired: current.DesiredVersion,
+			}
 		}
-		if epoch == agent.Epoch && version > current.DesiredVersion {
-			return fmt.Errorf("record applied node agent stream: reported version %d exceeds desired version %d", version, current.DesiredVersion)
-		}
-		if epoch == agent.Epoch && version == current.DesiredVersion && etag != current.DesiredETag {
-			return errors.New("record applied node agent stream: reported etag conflicts with desired version")
+		// Column-scoped. No epoch predicate: the owner row was read FOR UPDATE
+		// above and stays locked until this transaction ends, so nothing else can
+		// have moved the epoch since it was read.
+		if err := tx.Model(&nodeAgentRow{}).Where("id = ?", agent.ID).
+			Updates(agentUpdates).Error; err != nil {
+			return err
 		}
 		pendingSince := current.PendingSince
-		if epoch == agent.Epoch && etag != "" && etag == current.DesiredETag {
+		if epoch == currentEpoch && etag != "" && etag == current.DesiredETag {
 			pendingSince = nil
 		} else if pendingSince == nil {
 			pendingSince = &seenAt
@@ -513,6 +565,26 @@ func (r *nodeAgentRepo) RecordApplied(ctx context.Context, agentID string, strea
 			"last_seen":       seenAt,
 		}).Error
 	})
+	if err != nil {
+		return false, err
+	}
+	if rebuilt != nil {
+		// Logged after the commit, so a rolled-back attempt is never reported.
+		pkglog.Warn("native node agent is ahead of the panel; rebuilding its epoch (panel database restored?)",
+			"agent_id", agentID, "stream", string(stream),
+			"reported_version", rebuilt.reported.String(),
+			"desired_version", nodeprotocol.Version{Epoch: rebuilt.from, Version: rebuilt.desired}.String(),
+			"epoch_from", rebuilt.from, "epoch_to", rebuilt.to)
+	}
+	return rebuilt != nil, nil
+}
+
+// nodeAgentRebuild carries what the single rebuild warning needs out of the
+// transaction, so it is logged only once the transaction has committed.
+type nodeAgentRebuild struct {
+	from, to uint64
+	reported nodeprotocol.Version
+	desired  uint64
 }
 
 // lockNodeAgentByAgentID is the canonical owner-row lock for every transaction
