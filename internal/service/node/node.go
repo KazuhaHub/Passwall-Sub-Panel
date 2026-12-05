@@ -1667,7 +1667,7 @@ func (s *Service) ProcessDueBatch(ctx context.Context, limit int) (ran, failed i
 			continue
 		}
 		ran++
-		if err := s.runNodeTask(ctx, task); err != nil {
+		if err := safego.Try("node-task", func() error { return s.runNodeTask(ctx, task) }); err != nil {
 			failed++
 			if isPermanentNodeTaskError(err) {
 				if markErr := s.tasks.Cancel(ctx, task.ID); markErr != nil {

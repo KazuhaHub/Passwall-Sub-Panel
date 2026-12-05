@@ -376,12 +376,21 @@ func (s *SAMLService) StartMetadataRefresh(ctx context.Context, wg ...*sync.Wait
 		if len(wg) > 0 && wg[0] != nil {
 			defer wg[0].Done()
 		}
+		// The interval read and the refresh are each shielded per iteration
+		// (safego.Guard): a panic while reading the configuration or parsing a
+		// fetched IdP document is logged and the loop waits for its next interval
+		// (24h if the read panicked), instead of ending and leaving the IdP's
+		// certificate rotation unseen until a restart.
+		guard := safego.NewGuard("saml.metadataRefresh")
+		intervalGuard := safego.NewGuard("saml.metadataRefresh/interval")
 		for {
-			snap := s.snapshot()
 			interval := 24 * time.Hour
-			if snap != nil && snap.cfg != nil && snap.cfg.IDP.MetadataRefreshInterval > 0 {
-				interval = snap.cfg.IDP.MetadataRefreshInterval
-			}
+			intervalGuard.Run(func() {
+				snap := s.snapshot()
+				if snap != nil && snap.cfg != nil && snap.cfg.IDP.MetadataRefreshInterval > 0 {
+					interval = snap.cfg.IDP.MetadataRefreshInterval
+				}
+			})
 			// Floor at 1 minute so a misconfigured tiny interval (or a
 			// finger-slip in the admin UI) can't turn the panel into an
 			// IdP metadata DoSer. Real-world IdP metadata changes maybe
@@ -396,20 +405,22 @@ func (s *SAMLService) StartMetadataRefresh(ctx context.Context, wg ...*sync.Wait
 			case <-time.After(interval):
 			}
 
-			// Re-read: Reload() may have changed the metadata URL or disabled SSO
-			// while this goroutine was waiting.
-			snap = s.snapshot()
-			if snap == nil || snap.cfg == nil || !snap.cfg.Enabled {
-				continue
-			}
-			meta, err := fetchIDPMetadata(ctx, snap.cfg.IDP.MetadataURL)
-			if err != nil {
-				log.Warn("saml: idp metadata refresh failed", "err", err)
-				continue
-			}
-			if s.commitMetadataRefresh(snap, meta) {
-				log.Info("saml: idp metadata refreshed")
-			}
+			guard.Run(func() {
+				// Re-read: Reload() may have changed the metadata URL or disabled SSO
+				// while this goroutine was waiting.
+				snap := s.snapshot()
+				if snap == nil || snap.cfg == nil || !snap.cfg.Enabled {
+					return
+				}
+				meta, err := fetchIDPMetadata(ctx, snap.cfg.IDP.MetadataURL)
+				if err != nil {
+					log.Warn("saml: idp metadata refresh failed", "err", err)
+					return
+				}
+				if s.commitMetadataRefresh(snap, meta) {
+					log.Info("saml: idp metadata refreshed")
+				}
+			})
 		}
 	}()
 }

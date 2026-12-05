@@ -192,7 +192,7 @@ func (s *Service) runMailTask(ctx context.Context, task *domain.SyncTask) mailTa
 		// Canceled (or claimed by another runner) between ListDue and here — skip.
 		return mailTaskSkipped
 	}
-	if err := s.processMailTask(ctx, task); err != nil {
+	if err := safego.Try("mail-task", func() error { return s.processMailTask(ctx, task) }); err != nil {
 		// Terminal failures stop re-running forever (the pre-fix bug: MarkRetry
 		// never set a terminal status, so a broken SMTP relay / bad payload
 		// produced an immortal sync_task re-attempted every hourly loop). Cancel
