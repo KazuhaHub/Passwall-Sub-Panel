@@ -7,7 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/KazuhaHub/authcore v0.5.0
 	github.com/KazuhaHub/passwall-protocol v0.11.0
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/crewjam/saml v0.5.2
 	github.com/gin-gonic/gin v1.12.0
 	github.com/glebarez/sqlite v1.11.0
