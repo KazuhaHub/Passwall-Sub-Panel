@@ -33,7 +33,7 @@ interface Row {
 /**
  * The middle column (design 3.4): one group. Its heading, its note, where it sends traffic (changing that rewrites
  * every rule of the group, and the button says how many), and its rules as a table. The table is the shared DataTable,
- * which draws only the rows near the screen once a group is long (the seeded set has one of 6,904).
+ * which draws only the rows near the screen once a group is long (the seeded set has one of 5,685).
  */
 export function BlockDetail({ doc, block, choices, readOnly, query, phone, onBack, focusRow, onEditRow, onAddRow, onPaste, onImport, onDeleteRows, onMoveRows, onRetarget, onSetNote, onEditText }: {
   doc: Doc

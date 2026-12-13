@@ -230,16 +230,16 @@ describe('the route through a rule list', () => {
     expect(r.first).toEqual({ line: 4, target: 'Q' })
   })
 
-  it('the seeded rule set: copilot.microsoft.com goes to Bing, and the Ai rule at line 1961 never applies, nor does the fallback', () => {
+  it('the seeded rule set: copilot.microsoft.com goes to the Ai group, no longer hidden by a Bing rule', () => {
     const doc = parseDoc(defaultRulesContent())
     const r = routeFor(doc, probe({ address: 'copilot.microsoft.com' }), FINALS)
-    expect(r.first).toEqual({ line: 1798, target: 'Ⓜ️ 微软Bing' })
-    expect(r.later.map(l => [l.line + 1, l.target])).toEqual([[1817, 'Ⓜ️ 微软服务'], [1961, '💬 Ai平台'], [2249, '🌍 国外媒体'], [6256, '🚀 节点选择'], [9505, '🐟 漏网之鱼']])
-    // Two lines are not decidable in a browser (GEOSITE, GEOIP) and both come after, so the answer stands: the private-range
-    // no-resolve rules at the top cannot match a connection made by name. With an address entered it stands as well.
+    expect(r.first).toEqual({ line: 66, target: '💬 Ai平台' })
+    // The Bing copy of this rule repeated it and was pruned; only the broad microsoft.com rule and the fallback remain after.
+    expect(r.later.map(l => l.target)).toEqual(['Ⓜ️ 微软服务', '🐟 漏网之鱼'])
+    // The undecidable GEOSITE / GEOIP lines come after, so the answer stands, with or without an address.
     expect(r.certain).toBe(true)
     const withIp = routeFor(doc, probe({ address: 'copilot.microsoft.com', resolvedIp: '203.0.113.9' }), FINALS)
-    expect(withIp.first).toEqual({ line: 1798, target: 'Ⓜ️ 微软Bing' })
+    expect(withIp.first).toEqual({ line: 66, target: '💬 Ai平台' })
     expect(withIp.certain).toBe(true)
   })
 
@@ -265,7 +265,7 @@ describe('the route through a rule list', () => {
     expect(tcp.first!.target).not.toBe('📡 STUN控制')
   })
 
-  it('evaluating all 9,477 rules for a probe is quick', () => {
+  it('evaluating all 8,006 rules for a probe is quick', () => {
     const doc = parseDoc(defaultRulesContent())
     const t0 = performance.now()
     for (let i = 0; i < 20; i++) routeFor(doc, probe({ address: `host${i}.nowhere.example` }), FINALS)

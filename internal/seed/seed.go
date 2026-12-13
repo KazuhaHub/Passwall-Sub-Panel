@@ -149,7 +149,34 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedClaudeDefaults(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedSTUNDefaults(configDir)
+	if err := upgradeUnmodifiedSTUNDefaults(configDir); err != nil {
+		return err
+	}
+	return upgradeUnmodifiedPrunedRules(configDir)
+}
+
+// upgradeUnmodifiedPrunedRules replaces an untouched official ruleset that
+// still carries about 1,500 rules no connection could reach (repeats, and
+// rules covered by an earlier suffix or keyword) with the pruned one. Routing
+// changes only for the hosts whose covered rule was the intended one (kazuha.us
+// direct, Copilot and Azure AI hosts, three Netflix hosts REJECTed, two more to
+// the Netflix group) and for the added AI services. The moved rules sit after
+// the QUIC/STUN/UDP rules, so UDP policy is unchanged.
+func upgradeUnmodifiedPrunedRules(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with the STUN selector, before pruning.
+			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
+			"e92932191783b19cd09d6af477b834a8c2b268fa6e9de202f3235a5fc0e5faba",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedSTUNDefaults adds the rules that send WebRTC STUN/TURN
@@ -226,6 +253,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			// pre-routing template beside it upgrades in the same boot instead of
 			// waiting for the STUN upgrade to rewrite the rules first.
 			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
+			// STUN selector, before the dead rules were pruned; same reason.
+			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
 		}},
 	}
 	for i := range updates {

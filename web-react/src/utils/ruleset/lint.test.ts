@@ -138,15 +138,8 @@ describe('the seeded default rule set', () => {
   const found = findShadowed(doc, FINALS)
   const domain = found.filter(f => DOMAIN_TYPES.has(doc.lines[f.line].rule!.type.toUpperCase()))
 
-  it('finds the shadowed domain rules the design counted, and the copilot example', () => {
-    expect(domain.length).toBe(1466)
-    // The design counted 1,140 / 326 by probing each rule's own text; this classifies by the first rule that covers the whole
-    // rule, which moves six rules (a suffix whose first coverer is a keyword with another target) from "same" to "other".
-    expect(domain.filter(f => f.kind === 'same').length).toBe(1134)
-    expect(domain.filter(f => f.kind === 'other').length).toBe(332)
-    const copilot = found.find(f => doc.lines[f.line].raw === '- DOMAIN-SUFFIX,copilot.microsoft.com,💬 Ai平台')!
-    expect(copilot.kind).toBe('other')
-    expect(doc.lines[copilot.by].raw).toBe('- DOMAIN-SUFFIX,copilot.microsoft.com,Ⓜ️ 微软Bing')
+  it('finds no shadowed domain rule: the seeded set was pruned of the 1,466 it once carried', () => {
+    expect(domain).toEqual([])
   })
 
   it('agrees with a pair-by-pair check on every rule it reports and on a sample of those it does not', () => {
