@@ -194,8 +194,10 @@ type CDNFault struct {
 // TLS on the landing is needed except for VLESS and VMess over WebSocket or
 // HTTPUpgrade, which a CDN can reach over plain HTTP (Cloudflare Flexible):
 // that works but leaves the CDN-to-origin hop unprotected (see
-// CDNWarnings). XHTTP is not carried because the subscription renderer cannot
-// emit it for any client yet. n is judged as it is (or as it is being saved).
+// CDNWarnings). XHTTP is not admitted yet: subscriptions now emit it for
+// Mihomo and URI clients, but sing-box has no XHTTP transport (its users would
+// lose the line) and a CDN-fronted XHTTP line has not been verified end to end.
+// n is judged as it is (or as it is being saved).
 func CDNLandingFault(n *Node) *CDNFault {
 	if n == nil {
 		return &CDNFault{Code: CDNFaultUnknownNode}
@@ -275,7 +277,7 @@ func CDNLandingProblem(n *Node) string {
 	case CDNFaultRawTCP:
 		return fmt.Sprintf("node %q uses raw TCP, which cannot go through a CDN (it carries HTTP only).%s", name, redo)
 	case CDNFaultXHTTP:
-		return fmt.Sprintf("node %q uses XHTTP, which PSP does not support on a CDN line yet: subscriptions cannot emit it.%s", name, redo)
+		return fmt.Sprintf("node %q uses XHTTP, which PSP does not support on a CDN line yet.%s", name, redo)
 	case CDNFaultTransport:
 		return fmt.Sprintf("node %q uses the %q transport, which cannot go through a CDN (WebSocket, gRPC and HTTPUpgrade can).%s", name, f.Params["network"], redo)
 	case CDNFaultFlow:

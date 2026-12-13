@@ -10,6 +10,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/crypto"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 )
 
@@ -40,6 +41,13 @@ func emitProxy(displayName string, n *domain.Node, u *domain.User, inb *ports.In
 	server, port := effectiveEndpoint(relay, n.ServerAddress, inb.Port, &stream)
 	if server == "" {
 		return nil, fmt.Errorf("node %d (%s) missing server_address", n.ID, n.DisplayName)
+	}
+	if stream.Network == "xhttp" && protocol != domain.ProtoVLESS {
+		// Mihomo carries XHTTP for VLESS only; a VMess or Trojan proxy would
+		// fall back to plain TCP and never connect, so it is left out.
+		log.Warn("render: skip XHTTP node, Mihomo carries XHTTP for VLESS only",
+			"node_id", n.ID, "protocol", protocol)
+		return nil, nil
 	}
 
 	base := map[string]any{
@@ -352,6 +360,19 @@ func applyTransportOpts(base map[string]any, stream xuiStreamSettings) {
 			base["grpc-opts"] = map[string]any{
 				"grpc-service-name": stream.GRPCSettings.ServiceName,
 			}
+		}
+	case "xhttp":
+		// Mihomo reads XHTTP as network xhttp plus xhttp-opts. An empty mode is
+		// left out so the client applies its own auto choice, as Xray does.
+		if x := stream.XHTTPSettings; x != nil {
+			opts := map[string]any{"path": defaultStr(x.Path, "/")}
+			if x.Host != "" {
+				opts["host"] = x.Host
+			}
+			if x.Mode != "" {
+				opts["mode"] = x.Mode
+			}
+			base["xhttp-opts"] = opts
 		}
 	}
 }
