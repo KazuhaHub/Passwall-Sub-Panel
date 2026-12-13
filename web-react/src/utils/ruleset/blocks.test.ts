@@ -6,10 +6,10 @@ import { parseDoc } from './parse'
 const blocksOf = (s: string) => buildBlocks(parseDoc(s))
 
 describe('groups', () => {
-  it('splits the default rule set into the 29 groups the design counts', () => {
+  it('splits the default rule set into the 30 groups the design counts', () => {
     const blocks = blocksOf(defaultRulesContent())
-    expect(blocks).toHaveLength(29)
-    expect(blocks.reduce((n, b) => n + b.count, 0)).toBe(9474)
+    expect(blocks).toHaveLength(30)
+    expect(blocks.reduce((n, b) => n + b.count, 0)).toBe(9477)
     expect(blocks[0]).toMatchObject({ target: '🎯 全球直连', start: 0, end: 17, count: 17 })
     expect(blocks[1]).toMatchObject({ target: '⚡ QUIC控制', count: 1 })
     expect(blocks[blocks.length - 1]).toMatchObject({ target: '🐟 漏网之鱼', count: 1, fallback: true })

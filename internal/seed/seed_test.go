@@ -68,6 +68,7 @@ func TestRoutingDefaultMigrationSourcesExistAndChanged(t *testing.T) {
 			"caf6d32b70f2ae4a66b5879e409280caa3552a1121a8bc137164e1c32efa112d",
 			"1eab50bef8b214380cceaabacf89d1a4ec5b223193b853a53466274fac73fbe2",
 			"e97534ef1ca29916168f330ce70e422ceeecdd2c43b0be5aa76766d8608cd830",
+			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
 		},
 	}
 	for relPath, oldHashes := range checks {
@@ -213,9 +214,41 @@ func TestEnsureUpgradesPreviousIndependentRoutingDefaults(t *testing.T) {
 	}
 }
 
-func rulesBeforeClaudeCoverage(t *testing.T, body []byte) []byte {
+// stunRulesBlock is the comment and rules that send WebRTC STUN/TURN to the
+// 📡 STUN控制 selector, inserted right before the general UDP comment.
+const stunRulesBlock = "  # WebRTC STUN/TURN gets its own 📡 STUN控制 selector, default 🚀 节点选择, so\n" +
+	"  # a browser's STUN probe reports the proxy exit instead of the local IP while\n" +
+	"  # all other UDP keeps the location-neutral local exit below. 3478 and 5349 are\n" +
+	"  # the standard STUN/TURN ports (RFC 8489, RFC 8656); 19302-19309 is Google's\n" +
+	"  # published Meet media range, which its public STUN servers use. Port 3478\n" +
+	"  # also carries domestic TURN, console NAT checks and Tailscale discovery, so\n" +
+	"  # subscribers can switch the selector to follow 🎮 UDP控制, DIRECT or REJECT.\n" +
+	"  # Matched by port only: STUN/TURN on other ports (e.g. TURN over 443) is not\n" +
+	"  # covered, and an intranet TURN reached by hostname goes through this\n" +
+	"  # selector too. One port or range per rule, because sing-box cannot express\n" +
+	"  # Mihomo's \"a/b\" port lists.\n" +
+	"  - AND,((NETWORK,UDP),(DST-PORT,3478)),📡 STUN控制\n" +
+	"  - AND,((NETWORK,UDP),(DST-PORT,5349)),📡 STUN控制\n" +
+	"  - AND,((NETWORK,UDP),(DST-PORT,19302-19309)),📡 STUN控制\n"
+
+// stunGroupOrderLine is the proxy_group_order entry added with the block.
+const stunGroupOrderLine = "  - '📡 STUN控制'\n"
+
+// rulesBeforeSTUNRules returns the official rules as shipped before the STUN
+// rules were added. Only that block differs.
+func rulesBeforeSTUNRules(t *testing.T, body []byte) []byte {
 	t.Helper()
 	text := strings.ReplaceAll(string(body), "\r\n", "\n")
+	if strings.Count(text, stunRulesBlock) != 1 || strings.Count(text, stunGroupOrderLine) != 1 {
+		t.Fatal("STUN rules block or group order entry is missing")
+	}
+	text = strings.Replace(text, stunGroupOrderLine, "", 1)
+	return []byte(strings.Replace(text, stunRulesBlock, "", 1))
+}
+
+func rulesBeforeClaudeCoverage(t *testing.T, body []byte) []byte {
+	t.Helper()
+	text := string(rulesBeforeSTUNRules(t, body))
 	start := strings.Index(text, "  # Claude keeps the AI exit")
 	end := strings.Index(text, "  # All remaining non-local UDP")
 	if start < 0 || end <= start {
@@ -413,4 +446,54 @@ func assertManagedTestFile(t *testing.T, dir, relPath string, want []byte) {
 
 func testSHA256(body []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(body))
+}
+
+func TestEnsureUpgradesRulesToSTUNControl(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeSTUNRules(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9"},
+		{"CRLF", previousCRLF, "a7f0ea1a5a5016a88a7621f1bd774d240a2be64c2249e0ecb932028b23dcd5c5"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				// Customized client templates must not hold the rules upgrade back.
+				for _, name := range []string{"default-mihomo.yaml", "default-sing-box.yaml"} {
+					if err := os.WriteFile(filepath.Join(dir, "templates", name), []byte("# customized template\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
 }

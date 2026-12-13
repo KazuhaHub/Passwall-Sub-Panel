@@ -182,11 +182,11 @@ describe('the rule-set page', () => {
     await waitFor(() => expect(screen.queryByRole('row', { name: /Block/ })).toBeNull())
   })
 
-  it('shows the whole seeded rule set as 29 groups and draws only the rows near the screen of the biggest', async () => {
+  it('shows the whole seeded rule set as 30 groups and draws only the rows near the screen of the biggest', async () => {
     reads([{ ...base, content: defaultRulesContent() }])
     mountRuleSets(PAGE)
     expect((await screen.findAllByRole('row', { name: /^\d+ ·|🎯 全球直连|🚀 节点选择/ })).length).toBeGreaterThan(0)
-    expect(await screen.findByText('9,474 rules · 29 groups')).toBeTruthy()
+    expect(await screen.findByText('9,477 rules · 30 groups')).toBeTruthy()
     fireEvent.click((await screen.findAllByRole('row')).find(r => r.textContent?.includes('6,904'))!)
     expect(await screen.findByRole('heading', { name: /🚀 节点选择/ })).toBeTruthy()
     const table = await screen.findByRole('table', { name: 'Rules in 🚀 节点选择' })

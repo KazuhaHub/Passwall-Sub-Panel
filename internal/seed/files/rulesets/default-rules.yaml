@@ -6,6 +6,7 @@ proxy_group_order:
   - '🚀 节点选择'
   - '🎮 UDP控制'
   - '⚡ QUIC控制'
+  - '📡 STUN控制'
   # Pulled up under the main selector by user preference even though
   # it still defaults to DIRECT — visual proximity to 🚀 节点选择
   # matters more here than grouping strictly by default-target.
@@ -67,6 +68,20 @@ content: |
   - DOMAIN-SUFFIX,claudeusercontent.com,💬 Ai平台
   - IP-CIDR,160.79.104.0/23,💬 Ai平台,no-resolve
   - IP-CIDR6,2607:6bc0::/48,💬 Ai平台,no-resolve
+  # WebRTC STUN/TURN gets its own 📡 STUN控制 selector, default 🚀 节点选择, so
+  # a browser's STUN probe reports the proxy exit instead of the local IP while
+  # all other UDP keeps the location-neutral local exit below. 3478 and 5349 are
+  # the standard STUN/TURN ports (RFC 8489, RFC 8656); 19302-19309 is Google's
+  # published Meet media range, which its public STUN servers use. Port 3478
+  # also carries domestic TURN, console NAT checks and Tailscale discovery, so
+  # subscribers can switch the selector to follow 🎮 UDP控制, DIRECT or REJECT.
+  # Matched by port only: STUN/TURN on other ports (e.g. TURN over 443) is not
+  # covered, and an intranet TURN reached by hostname goes through this
+  # selector too. One port or range per rule, because sing-box cannot express
+  # Mihomo's "a/b" port lists.
+  - AND,((NETWORK,UDP),(DST-PORT,3478)),📡 STUN控制
+  - AND,((NETWORK,UDP),(DST-PORT,5349)),📡 STUN控制
+  - AND,((NETWORK,UDP),(DST-PORT,19302-19309)),📡 STUN控制
   # All remaining non-local UDP -> the 🎮 UDP控制 selector, default DIRECT.
   # DIRECT allows UDP without relying on the proxy node's UDP support; it
   # leaves from the local exit IP, which can differ from the TCP proxy exit.

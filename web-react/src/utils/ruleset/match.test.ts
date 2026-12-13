@@ -230,16 +230,16 @@ describe('the route through a rule list', () => {
     expect(r.first).toEqual({ line: 4, target: 'Q' })
   })
 
-  it('the seeded rule set: copilot.microsoft.com goes to Bing, and the Ai rule at line 1947 never applies, nor does the fallback', () => {
+  it('the seeded rule set: copilot.microsoft.com goes to Bing, and the Ai rule at line 1961 never applies, nor does the fallback', () => {
     const doc = parseDoc(defaultRulesContent())
     const r = routeFor(doc, probe({ address: 'copilot.microsoft.com' }), FINALS)
-    expect(r.first).toEqual({ line: 1784, target: 'Ⓜ️ 微软Bing' })
-    expect(r.later.map(l => [l.line + 1, l.target])).toEqual([[1803, 'Ⓜ️ 微软服务'], [1947, '💬 Ai平台'], [2235, '🌍 国外媒体'], [6242, '🚀 节点选择'], [9491, '🐟 漏网之鱼']])
+    expect(r.first).toEqual({ line: 1798, target: 'Ⓜ️ 微软Bing' })
+    expect(r.later.map(l => [l.line + 1, l.target])).toEqual([[1817, 'Ⓜ️ 微软服务'], [1961, '💬 Ai平台'], [2249, '🌍 国外媒体'], [6256, '🚀 节点选择'], [9505, '🐟 漏网之鱼']])
     // Two lines are not decidable in a browser (GEOSITE, GEOIP) and both come after, so the answer stands: the private-range
     // no-resolve rules at the top cannot match a connection made by name. With an address entered it stands as well.
     expect(r.certain).toBe(true)
     const withIp = routeFor(doc, probe({ address: 'copilot.microsoft.com', resolvedIp: '203.0.113.9' }), FINALS)
-    expect(withIp.first).toEqual({ line: 1784, target: 'Ⓜ️ 微软Bing' })
+    expect(withIp.first).toEqual({ line: 1798, target: 'Ⓜ️ 微软Bing' })
     expect(withIp.certain).toBe(true)
   })
 
@@ -252,7 +252,20 @@ describe('the route through a rule list', () => {
     expect(tcp.first!.line).toBeGreaterThan(23)
   })
 
-  it('evaluating all 9,474 rules for a probe is quick', () => {
+  it('the seeded rule set: STUN ports over UDP meet 📡 STUN控制 before general UDP, other UDP ports do not', () => {
+    const doc = parseDoc(defaultRulesContent())
+    for (const port of ['3478', '5349', '19302', '19309']) {
+      const r = routeFor(doc, probe({ address: '203.0.113.9', network: 'udp', port }), FINALS)
+      expect(r.first!.target).toBe('📡 STUN控制')
+      expect(r.later.some(l => l.target === '🎮 UDP控制')).toBe(true)
+    }
+    const other = routeFor(doc, probe({ address: '203.0.113.9', network: 'udp', port: '27015' }), FINALS)
+    expect(other.first!.target).toBe('🎮 UDP控制')
+    const tcp = routeFor(doc, probe({ address: '203.0.113.9', network: 'tcp', port: '3478' }), FINALS)
+    expect(tcp.first!.target).not.toBe('📡 STUN控制')
+  })
+
+  it('evaluating all 9,477 rules for a probe is quick', () => {
     const doc = parseDoc(defaultRulesContent())
     const t0 = performance.now()
     for (let i = 0; i < 20; i++) routeFor(doc, probe({ address: `host${i}.nowhere.example` }), FINALS)
