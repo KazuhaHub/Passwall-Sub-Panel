@@ -30,6 +30,11 @@ type xuiStreamSettings struct {
 	GRPCSettings    *xuiGRPCSettings    `json:"grpcSettings"`
 	// HTTPUpgradeSettings is the HTTPUpgrade transport (path + Host).
 	HTTPUpgradeSettings *xuiHTTPUpgradeSettings `json:"httpupgradeSettings"`
+	// XHTTPSettings is Xray's XHTTP transport. SplitHTTPSettings is the same
+	// transport under its pre-rename key (network "splithttp");
+	// normalizeTransport folds it into XHTTPSettings so the builders read one.
+	XHTTPSettings     *xuiXHTTPSettings `json:"xhttpSettings"`
+	SplitHTTPSettings *xuiXHTTPSettings `json:"splithttpSettings"`
 	// Finalmask is the xray-core extension where 3X-UI stores Hysteria 2
 	// salamander obfs (under .udp[] as type=salamander). Documented in
 	// frontend/src/models/inbound.js FinalMaskStreamSettings.
@@ -102,6 +107,18 @@ type xuiGRPCSettings struct {
 	Authority string `json:"authority"`
 }
 
+// xuiXHTTPSettings is the part of Xray's xhttpSettings a client needs to
+// reach the server: path, host and mode. Everything else (padding, xmux,
+// downloadSettings, ...) lives in Xray's "extra" object and is not carried:
+// the admin form does not set it, and a client left on its defaults still
+// connects to a server that is.
+type xuiXHTTPSettings struct {
+	Path string `json:"path"`
+	Host string `json:"host"`
+	// Mode is auto, packet-up, stream-up or stream-one; empty means auto.
+	Mode string `json:"mode"`
+}
+
 type xuiHTTPUpgradeSettings struct {
 	Path    string            `json:"path"`
 	Host    string            `json:"host"`
@@ -144,6 +161,29 @@ func (h xuiHTTPUpgradeSettings) host() string {
 		return strings.TrimSpace(h.Host)
 	}
 	return headerHost(h.Headers)
+}
+
+// normalizeTransport folds the legacy splithttp name into xhttp, and gives an
+// xhttp stream settings to read even when the inbound stored none (Xray then
+// serves path "/"), so a line's Host override always has somewhere to land.
+func (s *xuiStreamSettings) normalizeTransport() {
+	if s.Network == "splithttp" {
+		s.Network = "xhttp"
+		if s.XHTTPSettings == nil {
+			s.XHTTPSettings = s.SplitHTTPSettings
+		}
+	}
+	if s.Network == "xhttp" {
+		if s.XHTTPSettings == nil {
+			s.XHTTPSettings = &xuiXHTTPSettings{}
+		}
+		s.XHTTPSettings.Host = strings.TrimSpace(s.XHTTPSettings.Host)
+	}
+}
+
+// usesXHTTP reports whether the stream runs over XHTTP, under either name.
+func (s xuiStreamSettings) usesXHTTP() bool {
+	return s.Network == "xhttp" || s.Network == "splithttp"
 }
 
 // normalizeHosts settles the Host of each transport the way Xray does: the
