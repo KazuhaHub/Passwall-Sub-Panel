@@ -9,6 +9,7 @@ export const DEFAULT_PROXY_GROUP_ORDER = [
   '🚀 节点选择',
   '🎮 UDP控制',
   '⚡ QUIC控制',
+  '📡 STUN控制',
   '🇨🇳 中国大陆',
   '💬 Ai平台',
   '📹 油管视频',

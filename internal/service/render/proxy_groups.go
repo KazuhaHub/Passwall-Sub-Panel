@@ -22,6 +22,7 @@ var defaultProxyGroupOrder = []string{
 	"🚀 节点选择",
 	"🎮 UDP控制",
 	"⚡ QUIC控制",
+	"📡 STUN控制",
 	"🇨🇳 中国大陆",
 	"💬 Ai平台",
 	"📹 油管视频",
@@ -367,12 +368,29 @@ func proxyGroupChoices(name string) []string {
 		// Users can explicitly allow QUIC directly, via the node, or through
 		// the general UDP selector. PASS has no equivalent sing-box outbound.
 		return []string{"REJECT", "🎮 UDP控制", "🚀 节点选择", "DIRECT"}
+	case name == "📡 STUN控制":
+		// Exact name, unlike the older control groups: the group is new, and a
+		// substring match would silently move an existing custom group whose
+		// name happens to contain "STUN控制" off its catch-all defaults.
+		//
+		// WebRTC STUN/TURN ports (see the shipped rule set) default to the node
+		// so a browser's STUN probe reports the proxy exit, not the local IP,
+		// while other UDP keeps 🎮 UDP控制's location-neutral local exit. Port
+		// 3478 also carries domestic TURN, console NAT checks and Tailscale
+		// endpoint discovery, so subscribers can follow general UDP, go direct
+		// or reject. The node default still leaks on Mihomo when the selected
+		// node cannot carry UDP: Mihomo skips the rule and the packet falls to
+		// the next one, the general UDP selector.
+		return []string{"🚀 节点选择", "🎮 UDP控制", "DIRECT", "REJECT"}
 	case strings.Contains(name, "UDP控制"):
 		// General non-local UDP defaults to the local DIRECT exit, independently
 		// of the main node selection. This allows UDP; it neither blocks it nor
 		// depends on the selected node's UDP support, and it does not promise a
 		// proxied source IP. QUIC is rejected by default; either selector can
-		// still be overridden by subscribers.
+		// still be overridden by subscribers. The shipped rule set sends the
+		// usual WebRTC STUN/TURN ports to 📡 STUN控制 ahead of this selector, so
+		// a browser's STUN probe normally reports the proxy exit while game and
+		// voice UDP stays local wherever the subscriber is.
 		//
 		// PASS hands UDP to the service rules below (YouTube to its group,
 		// mainland IPs to 🇨🇳 中国大陆, the rest to the final MATCH), which the

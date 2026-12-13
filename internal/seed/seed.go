@@ -146,7 +146,32 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedDNSDefaults(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedClaudeDefaults(configDir)
+	if err := upgradeUnmodifiedClaudeDefaults(configDir); err != nil {
+		return err
+	}
+	return upgradeUnmodifiedSTUNDefaults(configDir)
+}
+
+// upgradeUnmodifiedSTUNDefaults adds the rules that send WebRTC STUN/TURN
+// ports to the 📡 STUN控制 selector (default 🚀 节点选择) ahead of general UDP, which otherwise leaves
+// from the local exit and lets a STUN probe report the subscriber's real IP.
+// Like the Claude upgrade it touches the ruleset alone, so customized client
+// templates do not hold it back.
+func upgradeUnmodifiedSTUNDefaults(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules before the STUN rules.
+			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
+			"a7f0ea1a5a5016a88a7621f1bd774d240a2be64c2249e0ecb932028b23dcd5c5",
+		},
+		newBody: body,
+	}})
 }
 
 type managedDefaultUpdate struct {
@@ -197,6 +222,10 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			// UDP defaults PASS and QUIC defaults REJECT, until UDP returned to DIRECT
 			// with QUIC following it.
 			"e97534ef1ca29916168f330ce70e422ceeecdd2c43b0be5aa76766d8608cd830",
+			// Claude coverage, before the STUN rules. Listed so an untouched
+			// pre-routing template beside it upgrades in the same boot instead of
+			// waiting for the STUN upgrade to rewrite the rules first.
+			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
 		}},
 	}
 	for i := range updates {
