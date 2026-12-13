@@ -1,8 +1,10 @@
 package seed
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +71,7 @@ func TestRoutingDefaultMigrationSourcesExistAndChanged(t *testing.T) {
 			"1eab50bef8b214380cceaabacf89d1a4ec5b223193b853a53466274fac73fbe2",
 			"e97534ef1ca29916168f330ce70e422ceeecdd2c43b0be5aa76766d8608cd830",
 			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
+			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
 		},
 	}
 	for relPath, oldHashes := range checks {
@@ -94,7 +97,7 @@ func TestEnsureUpgradesPreviousIndependentRoutingDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	currentRules := rules
-	rules = rulesBeforeClaudeCoverage(t, rules)
+	rules = rulesBeforeClaudeCoverage(t, rulesBeforeCleanup(t))
 	rules = []byte(strings.ReplaceAll(string(rules), "\r\n", "\n"))
 	// The REJECT-QUIC / PASS-UDP defaults were replaced by DIRECT UDP with QUIC
 	// following it. Only the explanatory comments differ in the file; the
@@ -234,6 +237,32 @@ const stunRulesBlock = "  # WebRTC STUN/TURN gets its own 📡 STUN控制 select
 // stunGroupOrderLine is the proxy_group_order entry added with the block.
 const stunGroupOrderLine = "  - '📡 STUN控制'\n"
 
+// rulesBeforeCleanup returns the official rules as shipped before dead rules
+// were pruned. Every older official version is rebuilt from it, since the
+// pruning removed about 1,500 lines that string replacements cannot restore.
+func rulesBeforeCleanup(t *testing.T) []byte {
+	t.Helper()
+	f, err := os.Open("testdata/default-rules-before-cleanup.yaml.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testSHA256(body); got != rulesBeforeCleanupSHA256 {
+		t.Fatalf("pre-cleanup fixture hash = %s", got)
+	}
+	return body
+}
+
+const rulesBeforeCleanupSHA256 = "b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342"
+
 // rulesBeforeSTUNRules returns the official rules as shipped before the STUN
 // rules were added. Only that block differs.
 func rulesBeforeSTUNRules(t *testing.T, body []byte) []byte {
@@ -269,7 +298,7 @@ func TestEnsureUpgradesClaudeRulesWithoutOverwritingCustomization(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeClaudeCoverage(t, current)
+	previousLF := rulesBeforeClaudeCoverage(t, rulesBeforeCleanup(t))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -453,7 +482,7 @@ func TestEnsureUpgradesRulesToSTUNControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeSTUNRules(t, current)
+	previousLF := rulesBeforeSTUNRules(t, rulesBeforeCleanup(t))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -473,6 +502,55 @@ func TestEnsureUpgradesRulesToSTUNControl(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Customized client templates must not hold the rules upgrade back.
+				for _, name := range []string{"default-mihomo.yaml", "default-sing-box.yaml"} {
+					if err := os.WriteFile(filepath.Join(dir, "templates", name), []byte("# customized template\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+func TestEnsureUpgradesRulesToPrunedRuleSet(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeCleanup(t)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, rulesBeforeCleanupSHA256},
+		{"CRLF", previousCRLF, "e92932191783b19cd09d6af477b834a8c2b268fa6e9de202f3235a5fc0e5faba"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
 				for _, name := range []string{"default-mihomo.yaml", "default-sing-box.yaml"} {
 					if err := os.WriteFile(filepath.Join(dir, "templates", name), []byte("# customized template\n"), 0o644); err != nil {
 						t.Fatal(err)

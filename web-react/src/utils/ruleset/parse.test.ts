@@ -7,7 +7,7 @@ const round = (s: string) => serializeDoc(parseDoc(s))
 describe('lossless round trip (invariant A)', () => {
   it('returns the seeded default rule set byte for byte', () => {
     const text = defaultRulesContent()
-    expect(text.split('\n').length).toBeGreaterThan(9000)
+    expect(text.split('\n').length).toBeGreaterThan(8000)
     expect(round(text)).toBe(text)
   })
 

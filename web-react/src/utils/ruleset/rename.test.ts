@@ -112,13 +112,13 @@ describe('planRename', () => {
     const content = defaultRulesContent()
     const seeded = baseSet({ content, mihomo_sub_rules: [], proxy_group_order: [], proxy_group_members: {}, proxy_group_options: {} })
     const plan = ok(planRename(seeded, '🚀 节点选择', '🚀 Proxy', new Map([['🚀 节点选择', [b('DIRECT'), all]]])))
-    expect(plan.rules).toBe(6904)
+    expect(plan.rules).toBe(5685)
     const before = content.split('\n')
     const after = plan.patch.content!.split('\n')
     expect(after).toHaveLength(before.length)
     let changed = 0
     before.forEach((l, i) => { if (l !== after[i]) { changed++; expect(l.includes(',🚀 节点选择')).toBe(true) } })
-    expect(changed).toBe(6904)
+    expect(changed).toBe(5685)
   })
 })
 
