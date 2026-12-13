@@ -103,16 +103,19 @@ func relayEntryName(base string, r domain.RelayLine) string {
 	return base + " " + label
 }
 
-// effectiveEndpoint resolves the server + port a proxy entry dials. For a
-// direct entry (relay == nil) it returns the landing's own address + inbound
-// port unchanged. For a relay variant it substitutes the relay's address /
-// port (port 0 → reuse the inbound port) and, when the line carries them,
-// overrides the TLS SNI (TLS serverName + Reality serverName) and WS Host on
-// the parsed stream settings IN PLACE — so every per-protocol builder picks
-// the override up without extra threading. (Hysteria2 reads SNI from its own
+// effectiveEndpoint resolves the server + port a proxy entry dials. It first
+// normalizes the stream (the legacy splithttp name becomes xhttp, and every
+// transport's Host is settled). For a direct entry (relay == nil) it then
+// returns the landing's own address + inbound port unchanged. For a relay
+// variant it substitutes the relay's address / port (port 0 → reuse the
+// inbound port) and, when the line carries them, overrides the TLS SNI (TLS
+// serverName + Reality serverName) and the transport's Host (WS / HTTPUpgrade /
+// XHTTP host, gRPC authority) on the parsed stream settings IN PLACE — so every
+// per-protocol builder picks the override up without extra threading. (Hysteria2 reads SNI from its own
 // opts struct and is overridden separately at the call site.)
 func effectiveEndpoint(relay *domain.RelayLine, server string, inboundPort int, stream *xuiStreamSettings) (string, int) {
 	if stream != nil {
+		stream.normalizeTransport()
 		stream.normalizeHosts()
 	}
 	if relay == nil {
@@ -139,7 +142,7 @@ func effectiveEndpoint(relay *domain.RelayLine, server string, inboundPort int, 
 			}
 		}
 		// The line's Host is the Host of whichever transport the landing uses: the
-		// WebSocket and HTTPUpgrade Host header, the gRPC authority.
+		// WebSocket and HTTPUpgrade Host header, the gRPC authority, the XHTTP host.
 		if relay.Host != "" {
 			if stream.WSSettings != nil {
 				stream.WSSettings.Headers = setHeaderHost(stream.WSSettings.Headers, relay.Host)
@@ -150,6 +153,9 @@ func effectiveEndpoint(relay *domain.RelayLine, server string, inboundPort int, 
 			}
 			if g := stream.GRPCSettings; g != nil {
 				g.Authority = relay.Host
+			}
+			if x := stream.XHTTPSettings; x != nil {
+				x.Host = relay.Host
 			}
 		}
 		if relay.CDN() {

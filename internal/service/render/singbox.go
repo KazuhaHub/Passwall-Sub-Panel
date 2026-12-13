@@ -127,6 +127,14 @@ func (s *Service) buildSingBoxLineOutbounds(ctx context.Context, u *domain.User,
 				"node_id", it.node.ID, "panel_id", it.node.PanelID)
 			continue
 		}
+		if inboundUsesXHTTP(inb) {
+			// sing-box has no XHTTP transport. Without this skip the outbound
+			// would go out with no transport at all, as raw TCP, and never
+			// connect.
+			log.Warn("render: skip XHTTP node, sing-box has no XHTTP transport",
+				"node_id", it.node.ID, "panel_id", it.node.PanelID)
+			continue
+		}
 		renderUser, userEmail, appliedPassword := renderIdentityForNode(u, it, emailRules, appliedCredentials)
 		block, err := emitSingBoxOutbound(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay)
 		if err != nil {
@@ -151,6 +159,16 @@ func inboundUsesReality(inbound *ports.Inbound) bool {
 	}
 	var stream xuiStreamSettings
 	return json.Unmarshal([]byte(inbound.StreamSettings), &stream) == nil && strings.EqualFold(stream.Security, "reality")
+}
+
+// inboundUsesXHTTP reports whether the inbound's transport is XHTTP (or its
+// legacy splithttp name).
+func inboundUsesXHTTP(inbound *ports.Inbound) bool {
+	if inbound == nil {
+		return false
+	}
+	var stream xuiStreamSettings
+	return json.Unmarshal([]byte(inbound.StreamSettings), &stream) == nil && stream.usesXHTTP()
 }
 
 func emitSingBoxOutbound(tag string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine) (map[string]any, error) {

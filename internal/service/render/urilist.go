@@ -224,8 +224,9 @@ func buildNaiveURI(name, host string, port int, username, password string, strea
 }
 
 // buildVLESSURI emits `vless://uuid@host:port?...#name`. Covers TCP / WS /
-// gRPC transports and TLS / REALITY security. Query-param keys mirror what
-// V2rayN and Xray itself accept — most other clients use the same names.
+// gRPC / HTTPUpgrade / XHTTP transports and TLS / REALITY security. Query-param
+// keys mirror what V2rayN and Xray itself accept — most other clients use the
+// same names.
 func buildVLESSURI(name, host string, port int, uuid string, stream xuiStreamSettings, flow string) string {
 	q := url.Values{}
 	q.Set("type", defaultStr(stream.Network, "tcp"))
@@ -343,6 +344,16 @@ func buildVMessURI(name, host string, port int, uuid string, stream xuiStreamSet
 			cfg["type"] = grpcMode(g)
 			// v2rayN-family clients read the gRPC authority from host.
 			cfg["host"] = g.Authority
+		}
+	case "xhttp":
+		if x := stream.XHTTPSettings; x != nil {
+			cfg["path"] = defaultStr(x.Path, "/")
+			cfg["host"] = x.Host
+			// V2rayN keeps the XHTTP mode in its header-type slot, which this
+			// JSON names "type".
+			if x.Mode != "" {
+				cfg["type"] = x.Mode
+			}
 		}
 	}
 	body, _ := json.Marshal(cfg)
@@ -481,6 +492,19 @@ func applyTransportQuery(q url.Values, stream xuiStreamSettings) {
 			q.Set("mode", grpcMode(stream.GRPCSettings))
 			if a := stream.GRPCSettings.Authority; a != "" {
 				q.Set("authority", a)
+			}
+		}
+	case "xhttp":
+		// Xray's share-link standard (XTLS/Xray-core discussion #716): path,
+		// host and mode; the "extra" object is not carried (see
+		// xuiXHTTPSettings).
+		if x := stream.XHTTPSettings; x != nil {
+			q.Set("path", defaultStr(x.Path, "/"))
+			if x.Host != "" {
+				q.Set("host", x.Host)
+			}
+			if x.Mode != "" {
+				q.Set("mode", x.Mode)
 			}
 		}
 	}
