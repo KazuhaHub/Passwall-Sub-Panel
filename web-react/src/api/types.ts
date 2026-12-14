@@ -7,6 +7,8 @@
  *  rule sets, templates, audit clear. The intent: bring in an
  *  assistant without handing over break-glass keys. */
 export type Role = 'admin' | 'operator' | 'user'
+/** The subscription IP version preference (ADR 0045): which address of a node with IPv4 / IPv6 addresses its entry dials. */
+export type SubAddressFamily = 'auto' | 'v4' | 'v6' | 'both'
 export type ResetPeriod = 'never' | 'monthly' | 'quarterly' | 'yearly'
 export type AccountStatus = 'active' | 'disabled' | 'pending_delete' | 'pending_approval' | 'pending_email_verify' | string
 export type ServiceStatus = 'active' | 'account_disabled' | 'expired' | 'traffic_exceeded' | 'blocked_client' | 'manual_suspended' | 'emergency_active' | string
@@ -63,6 +65,8 @@ export interface User {
   lifetime_total_bytes?: number
   traffic_reset_period: ResetPeriod
   remark?: string
+  /** The user's own IP version preference: '' follows the group / global default, else auto|v4|v6|both (ADR 0045). */
+  sub_address_family?: SubAddressFamily | ''
   enabled: boolean
   auto_disabled_reason?: string
   account_status?: AccountStatus
@@ -125,6 +129,9 @@ export interface Node {
   inbound_id: number
   display_name: string
   server_address: string
+  /** Literal public address per IP version (ADR 0045); '' = unset. What a subscriber who prefers a version dials. */
+  address_v4?: string
+  address_v6?: string
   flow?: string
   /** Compatibility alias for desired_protocol. */
   protocol?: string

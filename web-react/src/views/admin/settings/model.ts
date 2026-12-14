@@ -73,7 +73,7 @@ export const SUB_KEYS = {
   },
   subscription: {
     link: ['sub_path', 'sub_import_tutorial_url', 'sub_log_retention_days'],
-    content: ['sub_update_interval_hours', 'sub_profile_name_template', 'sub_region_flag_prefix'],
+    content: ['sub_update_interval_hours', 'sub_profile_name_template', 'sub_region_flag_prefix', 'sub_address_family'],
     protection: ['sub_block_auto_disable', 'sub_block_auto_disable_count', 'sub_block_notify_user', 'sub_block_notify_max_per_day'],
   },
   portal: {

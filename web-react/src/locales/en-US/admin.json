@@ -735,6 +735,12 @@
       "sub_profile_name_template": "Profile name template",
       "sub_profile_name_template_hint": "Server-rendered string used for the Content-Disposition / Profile-Title response headers and for the &name= deep-link param. Placeholders: {{ site_title }}, {{ app_title }}, {{ display_name }}, {{ upn }}, {{ user }} (display_name with UPN fallback). Empty falls back to {{ site_title }} - {{ user }}.",
       "sub_region_flag_prefix": "Prefix node names with the region's flag",
+      "sub_address_family": "IP version",
+      "sub_address_family_hint": "Affects only a node's direct entry; relay lines, and nodes whose direct entry is hidden, are unchanged. A node without the chosen address keeps its original entry. \"One entry for each\" splits a node only when it has both addresses and neither \"<name> IPv4\" nor \"<name> IPv6\" is already used by another entry. Precedence: the user's own choice, then the group's setting, then the global setting. Changes here reach subscriptions within about 60 seconds.",
+      "address_family_auto": "Node's main address",
+      "address_family_v4": "IPv4 only",
+      "address_family_v6": "IPv6 only",
+      "address_family_both": "One entry for each",
       "sub_region_flag_prefix_hint": "When enabled, the subscription renderer prepends the Unicode flag of each node's Region (ISO 3166-1 alpha-2 code) to the node name. If you already type a flag manually in DisplayName, enabling this will double-flag — strip the manual ones first.",
       "filter_mode": "Client filter mode",
       "filter_mode_blacklist": "Blacklist (allow by default, block disabled)",
@@ -3376,7 +3382,11 @@
       "traffic_factor": "Traffic multiplier",
       "traffic_factor_direct": "Direct line traffic multiplier",
       "region_search_placeholder": "Search a country or region",
-      "region_none": "No matching country or region"
+      "region_none": "No matching country or region",
+      "address_v4": "IPv4 address",
+      "address_v6": "IPv6 address",
+      "address_family_hint": "Optional. Only subscribers whose IP version setting is IPv4 only, IPv6 only or One entry for each dial these addresses; everyone else, and every subscriber when a field is empty, keeps using the address above.",
+      "address_candidates": "Reported by the server:"
     },
     "action": {
       "recreate_inbound": "Recreate inbound on server",
@@ -3406,6 +3416,8 @@
     },
     "validate": {
       "address_region_required": "Address and Region are required",
+      "address_v4": "Enter an IPv4 address such as 203.0.113.5 (a hostname is not accepted)",
+      "address_v6": "Enter an IPv6 address such as 2001:db8::1 (no hostname, no square brackets)",
       "traffic_factor": "Enter a multiplier between 0 and 100 (up to 3 decimals)"
     },
     "toast": {
@@ -3812,6 +3824,10 @@
       "expire_tz_hint": "Date is in panel timezone {{tz}}",
       "period_used_gb": "Period used (GB)",
       "account_enabled": "Account status",
+      "sub_address_family": "IP version",
+      "sub_address_family_auto": "Node's main address",
+      "sub_address_family_default": "Follow default",
+      "sub_address_family_hint": "With Follow default, the group's setting applies, or the global setting when the group has none. A node without the chosen address keeps its original entry. Users can also change this themselves; a change reaches their subscription at its next update.",
       "account_self_locked": "You cannot disable your own account",
       "block_violations": "Violations: {{count}}",
       "emergency_used_count": "Emergency access used {{count}} time(s)",
@@ -4197,6 +4213,11 @@
       "sub_block_count": "Auto-disable threshold (count)",
       "sub_block_notify": "Notify user on violation",
       "sub_block_notify_max": "Max notifications per day",
+      "sub_address_family": "IP version",
+      "sub_address_family_auto": "Node's main address",
+      "sub_address_family_v4": "IPv4 only",
+      "sub_address_family_v6": "IPv6 only",
+      "sub_address_family_both": "One entry for each",
       "cat_geo": "Concurrent-location detection",
       "cat_geo_ban": "Concurrent locations · auto-suspension",
       "geo_scope": "Granularity",

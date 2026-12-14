@@ -1,4 +1,4 @@
-import type { CreateUserRequest, ResetPeriod, Role, User } from '@/api/types'
+import type { CreateUserRequest, ResetPeriod, Role, SubAddressFamily, User } from '@/api/types'
 import type { UpdateUserRequest } from '@/api/users'
 import { accountEnabledForEdit } from '@/utils/userAccess'
 import { validateEmail, validateGroupId, validateName, validatePassword, validateRequired } from '@/utils/validators'
@@ -26,6 +26,8 @@ export interface UserDraft {
   device: number | undefined
   reset_period: ResetPeriod
   remark: string
+  /** Edit only. The user's own IP version preference; '' follows the group / global default (ADR 0045). */
+  sub_address_family: SubAddressFamily | ''
   /** Edit only. Seeded from the usage leaderboard; moving it pushes a synthetic baseline, so the next poll's delta starts from it. */
   period_used: number
   period_used_initial: number
@@ -40,7 +42,7 @@ export function blankDraft(groupId: number | '', expireDate: string): UserDraft 
     upn: '', display_name: '', email: '', password: '', group_id: groupId, role: 'user',
     expire_mode: 'date', expire_date: expireDate,
     traffic: undefined, ip: undefined, device: undefined,
-    reset_period: 'monthly', remark: '',
+    reset_period: 'monthly', remark: '', sub_address_family: '',
     period_used: 0, period_used_initial: 0, enabled: true,
   }
 }
@@ -57,7 +59,7 @@ export function draftOfUser(u: User, usedGB: number): UserDraft {
     traffic: u.inherits_traffic_limit ? undefined : bytesToGB(u.traffic_limit_bytes),
     ip: u.inherits_ip_limit ? undefined : u.ip_limit,
     device: u.inherits_device_limit ? undefined : u.device_limit,
-    reset_period: u.traffic_reset_period, remark: u.remark ?? '',
+    reset_period: u.traffic_reset_period, remark: u.remark ?? '', sub_address_family: u.sub_address_family ?? '',
     period_used: usedGB, period_used_initial: usedGB,
     enabled: accountEnabledForEdit(u),
   }
@@ -114,7 +116,7 @@ export function createRequest(d: UserDraft): CreateUserRequest {
  * number then shown is the GROUP's, and echoing it back would detach the user from the policy unasked. The UPN
  * is sent only when it changed, so an unrelated edit cannot rewrite a legacy non-canonical one.
  */
-export function updateRequest(d: UserDraft, user: Pick<User, 'upn'>): UpdateUserRequest {
+export function updateRequest(d: UserDraft, user: Pick<User, 'upn'>, startFamily: SubAddressFamily | ''): UpdateUserRequest {
   const req: UpdateUserRequest = {
     group_id: d.group_id as number, email: d.email,
     traffic_reset_period: d.reset_period,
@@ -125,6 +127,9 @@ export function updateRequest(d: UserDraft, user: Pick<User, 'upn'>): UpdateUser
     ...(d.device === undefined ? { inherit_device_limit: true } : { device_limit: d.device }),
   }
   if (d.upn !== user.upn) req.upn = d.upn
+  // Omitted keeps the stored preference (the server's rule). Compared with the value the form started from, not the live
+  // row: the user may have chosen one in the portal since, and an unrelated save must not wipe it.
+  if (d.sub_address_family !== startFamily) req.sub_address_family = d.sub_address_family
   if (d.expire_mode === 'permanent') req.clear_expire = true
   // The bare YYYY-MM-DD; the backend anchors it to end-of-day in the panel time zone, so the day cannot drift with the browser's.
   else if (d.expire_date) req.expire_date = d.expire_date

@@ -183,6 +183,17 @@ describe('Subscription', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledOnce())
     expect(sent()).toEqual({ ...uiSettings(), sub_path: 'feed' })
   })
+
+  it('sends the chosen IP version, worded for what it does, with the 60 second delay stated', async () => {
+    reads()
+    await open('subscription&sub=content', 'Content')
+    echoPut()
+    expect(screen.getByText(/keeps its original entry/).textContent).toMatch(/within about 60 seconds/)
+    fireEvent.change(screen.getByRole('combobox', { name: 'IP version' }), { target: { value: 'both' } })
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce())
+    expect(sent()).toEqual({ ...uiSettings(), sub_address_family: 'both' })
+  })
 })
 
 describe('User portal', () => {

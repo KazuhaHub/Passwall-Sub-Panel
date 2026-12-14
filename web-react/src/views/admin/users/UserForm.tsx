@@ -19,6 +19,7 @@ import { useAdminT } from './useAdminT'
 
 const RESET_PERIODS: ResetPeriod[] = ['never', 'monthly', 'quarterly', 'yearly']
 const ROLES: Role[] = ['user', 'operator', 'admin']
+const ADDRESS_FAMILIES = ['auto', 'v4', 'v6', 'both'] as const
 
 export interface UserFormProps {
   mode: 'create' | 'edit'
@@ -210,6 +211,15 @@ export function UserForm(p: UserFormProps) {
                 onChange={e => patch({ enabled: e.target.value === 'enabled' })}>
                 <option value="enabled">{t('users.status.account_active')}</option>
                 <option value="disabled">{t('users.status.account_disabled')}</option>
+              </NativeSelect>
+            )}
+          </Field>
+          <Field label={t('users.field.sub_address_family')} hint={t('users.field.sub_address_family_hint')}>
+            {fp => (
+              <NativeSelect id={fp.id} aria-describedby={fp['aria-describedby']} value={d.sub_address_family}
+                onChange={e => patch({ sub_address_family: e.target.value as UserDraft['sub_address_family'] })}>
+                <option value="">{t('users.field.sub_address_family_default')}</option>
+                {ADDRESS_FAMILIES.map(f => <option key={f} value={f}>{t(f === 'auto' ? 'users.field.sub_address_family_auto' : `settings.subscription.address_family_${f}`)}</option>)}
               </NativeSelect>
             )}
           </Field>

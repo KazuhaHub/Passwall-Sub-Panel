@@ -91,3 +91,17 @@ func TestEffectiveSubAddressFamily(t *testing.T) {
 		t.Fatalf("unknown default must be empty, got %q", got)
 	}
 }
+
+// "Follow default" must name what the user would get without their own
+// choice (group > global), never their own choice echoed back.
+func TestDefaultSubAddressFamily(t *testing.T) {
+	if got := defaultSubAddressFamily(ports.UISettings{SubAddressFamily: "v6"}, nil); got != "v6" {
+		t.Fatalf("scoped default: %q", got)
+	}
+	if got := defaultSubAddressFamily(ports.UISettings{}, nil); got != "auto" {
+		t.Fatalf("unset default is auto: %q", got)
+	}
+	if got := defaultSubAddressFamily(ports.UISettings{SubAddressFamily: "v6"}, context.DeadlineExceeded); got != "" {
+		t.Fatalf("unknown default must be empty, got %q", got)
+	}
+}

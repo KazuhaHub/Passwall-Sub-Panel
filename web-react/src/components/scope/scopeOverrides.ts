@@ -78,6 +78,13 @@ const GEO_SCOPE_OPTIONS: NonNullable<ScopeKeyMeta['options']> = [
   { value: 'off', labelKey: 'geo_scope_off', def: '关闭' },
 ]
 
+const ADDRESS_FAMILY_OPTIONS: NonNullable<ScopeKeyMeta['options']> = [
+  { value: 'auto', labelKey: 'sub_address_family_auto', def: '自动' },
+  { value: 'v4', labelKey: 'sub_address_family_v4', def: '仅 IPv4' },
+  { value: 'v6', labelKey: 'sub_address_family_v6', def: '仅 IPv6' },
+  { value: 'both', labelKey: 'sub_address_family_both', def: 'IPv4 和 IPv6 各一条' },
+]
+
 export const SCOPE_KEYS: ScopeKeyMeta[] = [
   { cat: '2fa', key: 'security.totp_enabled', type: 'security', name: 'totp_enabled', kind: 'bool', field: 'totp_enabled', labelKey: 'totp', def: '验证器 App (TOTP)' },
   { cat: '2fa', key: 'security.passkey_enabled', type: 'security', name: 'passkey_enabled', kind: 'bool', field: 'passkey_enabled', labelKey: 'passkey', def: '通行密钥' },
@@ -93,6 +100,7 @@ export const SCOPE_KEYS: ScopeKeyMeta[] = [
   { cat: 'sub', key: 'sub.sub_update_interval_hours', type: 'sub', name: 'sub_update_interval_hours', kind: 'int', field: 'sub_update_interval_hours', labelKey: 'sub_update_interval', def: '订阅更新间隔（小时）' },
   { cat: 'sub', key: 'sub.sub_profile_name_template', type: 'sub', name: 'sub_profile_name_template', kind: 'str', field: 'sub_profile_name_template', labelKey: 'sub_profile_name', def: '配置名模板' },
   { cat: 'sub', key: 'sub.sub_region_flag_prefix', type: 'sub', name: 'sub_region_flag_prefix', kind: 'bool', field: 'sub_region_flag_prefix', labelKey: 'sub_region_flag', def: '节点名加地区旗帜' },
+  { cat: 'sub', key: 'sub.sub_address_family', type: 'sub', name: 'sub_address_family', kind: 'enum', field: 'sub_address_family', labelKey: 'sub_address_family', def: 'IP 版本', options: ADDRESS_FAMILY_OPTIONS, enumDefault: 'auto', hintKey: 'admin:settings.subscription.sub_address_family_hint' },
   { cat: 'sub', key: 'sub.sub_block_auto_disable', type: 'sub', name: 'sub_block_auto_disable', kind: 'bool', field: 'sub_block_auto_disable', labelKey: 'sub_block_auto', def: '违规客户端自动停用' },
   { cat: 'sub', key: 'sub.sub_block_auto_disable_count', type: 'sub', name: 'sub_block_auto_disable_count', kind: 'int', field: 'sub_block_auto_disable_count', labelKey: 'sub_block_count', def: '自动停用阈值（次）' },
   { cat: 'sub', key: 'sub.sub_block_notify_user', type: 'sub', name: 'sub_block_notify_user', kind: 'bool', field: 'sub_block_notify_user', labelKey: 'sub_block_notify', def: '违规时通知用户' },

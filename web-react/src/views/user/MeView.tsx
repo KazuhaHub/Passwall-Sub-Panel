@@ -3,9 +3,11 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import {
   resetMyCredentials,
+  setMySubAddressFamily,
   useEmergencyAccess,
   type MeProfile,
 } from '@/api/me'
+import type { SubAddressFamily } from '@/api/types'
 import { confirm } from '@/components/ConfirmHost'
 import { ErrorState } from '@/components/feedback/ErrorState'
 import { PageSkeleton } from '@/components/feedback/LoadingState'
@@ -79,6 +81,19 @@ export default function MeView() {
     const r = await resetMyCredentials()
     pushSnack(t('sub.reset_ok', { uuid: r.uuid }), 'success')
     await load()
+  }
+
+  // Not load(): that re-hides the subscription link, which a preference change has no reason to do.
+  async function saveIpVersion(next: SubAddressFamily | '') {
+    try {
+      await setMySubAddressFamily(next)
+    } catch (e) {
+      pushSnack(t('sub.ip_version_failed'), 'error')
+      throw e
+    }
+    // The save is a success whatever the re-read does (refetch() reports its failure through the query, it does not throw).
+    await profileQuery.refetch().catch(() => undefined)
+    pushSnack(t('sub.ip_version_saved'), 'success')
   }
 
   async function tryEmergency() {
@@ -180,7 +195,8 @@ export default function MeView() {
           <div className="flex flex-col gap-4 sm:gap-6 md:flex-row md:items-start">
             <div className="contents md:flex md:min-w-0 md:flex-[1.5] md:flex-col md:gap-6">
               <div className="order-1 md:order-none">
-                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={() => setRulesOpen(true)} />
+                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={() => setRulesOpen(true)}
+                  ipVersion={profile.sub_address_family === undefined ? undefined : { value: profile.sub_address_family, fallback: profile.sub_address_family_default ?? '', onChange: saveIpVersion }} />
               </div>
               {quickLinks.length > 0 && <div className="order-3 md:order-none"><QuickLinks links={quickLinks} /></div>}
             </div>

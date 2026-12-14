@@ -731,6 +731,12 @@
       "sub_profile_name_template": "订阅名称模板",
       "sub_profile_name_template_hint": "服务端渲染后用于 Content-Disposition / Profile-Title 响应头，以及一键导入深链的 &name= 参数。可用占位符：{{ site_title }}、{{ app_title }}、{{ display_name }}、{{ upn }}、{{ user }}（display_name，无则回退 UPN）。留空时使用默认值 {{ site_title }} - {{ user }}。",
       "sub_region_flag_prefix": "节点名自动加地区国旗",
+      "sub_address_family": "IP 版本",
+      "sub_address_family_hint": "只影响节点的直连条目；中转线路，以及隐藏了直连的节点，不受影响。没有所选地址的节点保持原来的一条。“IPv4 和 IPv6 各一条”只会拆分同时设置了两个地址、且“节点名 IPv4”和“节点名 IPv6”未被其他条目占用的节点。优先级：用户自己的选择，其次分组设置，最后全局设置。此处的修改最多约 60 秒后进入订阅。",
+      "address_family_auto": "节点主地址",
+      "address_family_v4": "仅 IPv4",
+      "address_family_v6": "仅 IPv6",
+      "address_family_both": "IPv4 和 IPv6 各一条",
       "sub_region_flag_prefix_hint": "开启后渲染订阅时会根据节点的 Region 字段（ISO 双字母码）在节点名前自动加国旗 emoji。如果你已经在 DisplayName 里手动加了旗子，开了会重复，请先清理。",
       "filter_mode": "客户端过滤模式",
       "filter_mode_blacklist": "黑名单（默认放行，仅拦禁用项）",
@@ -3365,7 +3371,11 @@
       "traffic_factor": "流量倍率",
       "traffic_factor_direct": "直连线路流量倍率",
       "region_search_placeholder": "搜索国家或地区",
-      "region_none": "没有匹配的国家或地区"
+      "region_none": "没有匹配的国家或地区",
+      "address_v4": "IPv4 地址",
+      "address_v6": "IPv6 地址",
+      "address_family_hint": "可选。只有“IP 版本”设置为仅 IPv4、仅 IPv6 或各一条的订阅才会改连这里的地址；其他订阅，以及该地址留空时，仍使用上面的地址。",
+      "address_candidates": "服务器上报的地址："
     },
     "action": {
       "recreate_inbound": "在服务器上重建入站",
@@ -3395,6 +3405,8 @@
     },
     "validate": {
       "address_region_required": "请填写连接地址和 Region",
+      "address_v4": "请输入 IPv4 地址，例如 203.0.113.5（不能填域名）",
+      "address_v6": "请输入 IPv6 地址，例如 2001:db8::1（不能填域名，不带方括号）",
       "traffic_factor": "请输入 0 到 100 之间的倍率（最多 3 位小数）"
     },
     "toast": {
@@ -3792,6 +3804,10 @@
       "expire_tz_hint": "日期按面板时区 {{tz}} 计算",
       "period_used_gb": "本周期已用 (GB)",
       "account_enabled": "账户状态",
+      "sub_address_family": "IP 版本",
+      "sub_address_family_auto": "节点主地址",
+      "sub_address_family_default": "跟随默认",
+      "sub_address_family_hint": "跟随默认时，使用所在分组的设置；分组没有设置时使用全局设置。没有所选地址的节点保持原来的一条。用户也可以自行修改；修改后其订阅下次更新时生效。",
       "account_self_locked": "不能停用自己的账户",
       "block_violations": "违规次数：{{count}}",
       "emergency_used_count": "紧急访问已用 {{count}} 次",
@@ -4177,6 +4193,11 @@
       "sub_block_count": "自动停用阈值（次）",
       "sub_block_notify": "违规时通知用户",
       "sub_block_notify_max": "每日通知上限（封）",
+      "sub_address_family": "IP 版本",
+      "sub_address_family_auto": "节点主地址",
+      "sub_address_family_v4": "仅 IPv4",
+      "sub_address_family_v6": "仅 IPv6",
+      "sub_address_family_both": "IPv4 和 IPv6 各一条",
       "cat_geo": "异地并发检测",
       "cat_geo_ban": "异地并发 · 自动临时暂停",
       "geo_scope": "判定粒度",

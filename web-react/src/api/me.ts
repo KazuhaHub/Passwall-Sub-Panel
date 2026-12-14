@@ -6,7 +6,7 @@ import type {
 } from '@simplewebauthn/browser'
 
 import { client } from './client'
-import type { PasskeyCredential, UserAccess } from './types'
+import type { PasskeyCredential, SubAddressFamily, UserAccess } from './types'
 
 export interface SubImportClient {
   name: string
@@ -53,6 +53,11 @@ export interface MeProfile {
   upn: string
   email?: string
   sub_url: string
+  /** The person's own IP version preference ('' follows the default) and what applies to them now ('' = not known). Absent from older servers. */
+  sub_address_family?: SubAddressFamily | ''
+  sub_address_family_effective?: SubAddressFamily | ''
+  /** What following the default gives this person (group over global); '' when unknown. */
+  sub_address_family_default?: SubAddressFamily | ''
   /** Resolved subscription profile name per the admin-configured
    *  SubProfileNameTemplate. Backend renders the placeholders server-side
    *  so the deep-link &name= and the response Profile-Title header always
@@ -153,6 +158,12 @@ export async function updateMyRules(personalRules: string) {
   // Skip the global error toast: saveRules() localizes the failure itself
   // (the backend's "disabled by admin" string is hardcoded English).
   await client.put('/user/me/rules', { personal_rules: personalRules }, { _skipErrorToast: true })
+}
+
+/** The caller's own IP version preference; '' goes back to following the group / global default (ADR 0045). 204. */
+export async function setMySubAddressFamily(value: SubAddressFamily | '') {
+  // The portal words a failure itself, so the shared error toast is skipped.
+  await client.put('/user/me/sub-address-family', { sub_address_family: value }, { _skipErrorToast: true })
 }
 
 export async function resetMyCredentials() {

@@ -210,6 +210,7 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		// them (user > group > global), so the portal can say what "default" is.
 		"sub_address_family":           u.SubAddressFamily,
 		"sub_address_family_effective": effectiveSubAddressFamily(u.SubAddressFamily, suEff, suErr),
+		"sub_address_family_default":   defaultSubAddressFamily(suEff, suErr),
 		"emergency_access": gin.H{
 			"enabled":         emergencyStatus.Enabled,
 			"available":       emergencyStatus.Available,
@@ -797,6 +798,17 @@ func effectiveSubAddressFamily(own string, eff ports.UISettings, err error) stri
 	if own = domain.NormalizeUserAddressFamily(own); own != "" {
 		return own
 	}
+	if err != nil {
+		return ""
+	}
+	return domain.ResolveAddressFamily("", eff.SubAddressFamily)
+}
+
+// defaultSubAddressFamily is what the user gets when they follow the default:
+// the group's value over the global one, never their own choice. The portal
+// names it next to "follow default". "" when the scoped settings could not be
+// loaded.
+func defaultSubAddressFamily(eff ports.UISettings, err error) string {
 	if err != nil {
 		return ""
 	}

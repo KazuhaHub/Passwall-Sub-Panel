@@ -72,7 +72,17 @@
     "copy": "Copy",
     "reset": "Reset credentials",
     "reset_warn": "Resetting credentials immediately invalidates the old subscription URL and drops all connections. Afterwards every client must import the new URL. Continue?",
-    "reset_ok": "Credentials reset. New UUID: {{uuid}}"
+    "reset_ok": "Credentials reset. New UUID: {{uuid}}",
+    "ip_version": "IP version",
+    "ip_version_default": "Follow default",
+    "ip_version_default_current": "Follow default (currently: {{value}})",
+    "ip_version_auto": "Node's main address",
+    "ip_version_v4": "IPv4 only",
+    "ip_version_v6": "IPv6 only",
+    "ip_version_both": "One entry for each",
+    "ip_version_hint": "A node without the chosen address keeps its original entry. The change takes effect at your next subscription update.",
+    "ip_version_saved": "Saved",
+    "ip_version_failed": "The IP version could not be saved. Please try again."
   },
   "actions": {
     "change_password": "Change password",
