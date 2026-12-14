@@ -15,8 +15,9 @@ import (
 //
 // A domain is matched exactly (DOMAIN, not DOMAIN-SUFFIX): a node hostname is
 // often a subdomain of a site the subscriber still wants routed by the rules.
-// An IP never triggers a lookup. An address a rule cannot carry (a comma or
-// whitespace in it) is left out rather than corrupting the rule line.
+// An IP never triggers a lookup. The rule line is written into the document
+// unquoted, so anything but a parsed IP or a plain hostname (letters, digits,
+// '.', '-', '_') is left out rather than risk breaking the subscription.
 //
 // Entries a later step drops (an unsupported protocol, an unapplied line) may
 // still contribute a rule; that only sends an address the user can already see
@@ -28,8 +29,15 @@ func nodeAddressDirectRules(items []renderItem) []string {
 		if it.isSeparator || it.node == nil {
 			continue
 		}
+		// A CDN line dials a shared anycast front or a public "optimised"
+		// domain; sending that DIRECT would take unrelated sites with it.
+		if it.relay != nil && it.relay.CDN() {
+			continue
+		}
 		host := ""
-		if it.relay != nil && strings.TrimSpace(it.relay.Address) != "" {
+		// The same test effectiveEndpoint makes, so the rule names what the
+		// entry's `server` says.
+		if it.relay != nil && it.relay.Address != "" {
 			host = it.relay.Address
 		} else if listener := it.listener(); listener != nil {
 			host = listener.ServerAddress
@@ -50,7 +58,7 @@ func nodeAddressDirectRules(items []renderItem) []string {
 func directAddressRule(address string) string {
 	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(address)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	if host == "" || strings.ContainsAny(host, ", \t\r\n") {
+	if host == "" {
 		return ""
 	}
 	if ip := net.ParseIP(host); ip != nil {
@@ -58,6 +66,11 @@ func directAddressRule(address string) string {
 			return fmt.Sprintf("- IP-CIDR,%s/32,DIRECT,no-resolve", ip4.String())
 		}
 		return fmt.Sprintf("- IP-CIDR6,%s/128,DIRECT,no-resolve", ip.String())
+	}
+	for _, c := range host {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+			return ""
+		}
 	}
 	return "- DOMAIN," + host + ",DIRECT"
 }

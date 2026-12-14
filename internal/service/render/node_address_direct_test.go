@@ -29,6 +29,13 @@ func TestNodeAddressDirectRules(t *testing.T) {
 		{node: v6},
 		{node: &domain.Node{ID: 4, ServerAddress: "2001:db8::1"}},
 		{node: &domain.Node{ID: 5, ServerAddress: "bad,host"}},
+		{node: &domain.Node{ID: 9, ServerAddress: "ctl\x00host.example"}},
+		{node: &domain.Node{ID: 10, ServerAddress: "{{proxies}}"}},
+		{node: &domain.Node{ID: 11, ServerAddress: "a#b.example"}},
+		{node: &domain.Node{ID: 12, ServerAddress: "under_score.example"}},
+		// A CDN line dials a shared anycast front (or a public "optimised"
+		// domain): sending it DIRECT would take unrelated sites with it.
+		{node: node, relay: &domain.RelayLine{ID: "c1", Mode: domain.RelayModeCDN, Address: "104.16.1.1"}},
 		{node: &domain.Node{ID: 6, ServerAddress: ""}},
 		{node: &domain.Node{ID: 7, ServerAddress: "198.51.100.9"}},
 		{node: &domain.Node{ID: 8, ServerAddress: "198.51.100.9"}},
@@ -36,6 +43,7 @@ func TestNodeAddressDirectRules(t *testing.T) {
 	want := []string{
 		"- DOMAIN,node.example.com,DIRECT",
 		"- DOMAIN,relay.example,DIRECT",
+		"- DOMAIN,under_score.example,DIRECT",
 		"- IP-CIDR,198.51.100.9/32,DIRECT,no-resolve",
 		"- IP-CIDR,203.0.113.5/32,DIRECT,no-resolve",
 		"- IP-CIDR6,2001:db8::1/128,DIRECT,no-resolve",
