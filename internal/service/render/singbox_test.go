@@ -90,7 +90,7 @@ func TestEmitSingBoxSUIModernOutbounds(t *testing.T) {
 		t.Run(tc.protocol, func(t *testing.T) {
 			got, err := emitSingBoxOutbound("edge", node, user, &ports.Inbound{
 				Port: 443, Protocol: tc.protocol, Settings: tc.settings, StreamSettings: stream,
-			}, tc.email, "", nil)
+			}, tc.email, "", nil, "")
 			if err != nil {
 				t.Fatal(err)
 			}

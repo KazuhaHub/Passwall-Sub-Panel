@@ -365,3 +365,27 @@ func TestOverridableScopeKeysAreKnown(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0045: the address-family preference is overridable per group, with the
+// same four values as the global setting; anything else would be stored and
+// then read as "auto" with no word to the admin.
+func TestScopeSettingsHandler_AddressFamilyOverride(t *testing.T) {
+	put := func(value string) (int, map[string]ports.ScopeOverride) {
+		repo := newFakeScopeRepo()
+		h := NewAdminScopeSettingsHandler(fakeScopeGroups{exists: map[int64]bool{5: true}}, repo)
+		body, _ := json.Marshal(setScopeOverrideRequest{Type: "sub", Name: "sub_address_family", Value: value})
+		w := httptest.NewRecorder()
+		scopeRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/admin/groups/5/scope-settings", bytes.NewReader(body)))
+		return w.Code, repo.rows
+	}
+	for _, v := range []string{"auto", "v4", "v6", "both"} {
+		if code, rows := put(v); code != http.StatusOK || rows["sub.sub_address_family"].Value != v {
+			t.Errorf("%q: %d %+v", v, code, rows)
+		}
+	}
+	for _, v := range []string{"", "ipv6", "BOTH ", "1"} {
+		if code, rows := put(v); code != http.StatusBadRequest || len(rows) != 0 {
+			t.Errorf("%q must be refused and not stored: %d %+v", v, code, rows)
+		}
+	}
+}

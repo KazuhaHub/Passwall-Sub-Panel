@@ -1,6 +1,6 @@
 # ADR 0045：双栈节点按 IPv4 / IPv6 分开发布
 
-- 状态：提议（2026-12-14，所有者选定方向 A + C，待评审设计细节）
+- 状态：已接受（2026-12-14，所有者选定方向 A + C）；第一期（后端）已实现，前端与健康检查未做
 - 关联：[ADR 0041](0041-line-visibility-by-group-filter.md)、[ADR 0043](0043-per-line-client-identity.md)、
   [ADR 0044](0044-line-source-guard.md)、[托管中转](../transit-lines.md)
 
@@ -60,13 +60,22 @@
 - **偏好只改拨号地址，从不让节点消失。** 缺哪个族就回落原样，用户选了 `v6` 也不会因为某节点没 v6 而少一个节点。
 - **身份 ID 不变**：`lineID()` 对两个变体都返回 `direct`，于是凭据查找（`render.go` 的 `applied[LineKey]`）、
   代理组成员匹配（`proxy_group_members.go`）、ADR 0041 可见性都原样生效：引用“节点 X 直连”的规则同时选中两个变体。
-- **名称 token 必须区分族**：`line_names.go` 的 token 从 `<node>:<line>` 扩成 `<node>:<line>[@4|@6]`，否则两个变体撞名。
-  只有 `both` 下的变体带后缀；`v4` / `v6` 偏好下只有一条，名称与原来相同，用户切换偏好不会改变自己的节点名。
-- **名称后缀**：`both` 时追加全局可配的后缀，默认 ` IPv4` / ` IPv6`；地区旗帜两条共用（旗帜在展开之后加）。
+- **名称 token 只在 `both` 下区分族**：`line_names.go` 的 token、旧式名称后缀、短标识在 `both` 下从 `<node>:<line>`
+  扩成 `<node>:<line>@4|@6`，否则两个变体撞名。`v4` / `v6` 偏好下只有一条，它仍是节点唯一的直连条目，token 与
+  所有显式引用写法（`Tokyo [12:direct]`、`Tokyo [直连:12]`）都与原来相同，用户切换偏好不会让管理员写的引用失效。
+- **`both` 下的节点原名指向 IPv4 变体**：规则里写节点原名（不带后缀）时解析到 IPv4 那条，而不是报“歧义”。
+  偏好是用户自助可改的，报歧义会让整份订阅渲染失败，等于让用户一键弄坏自己的订阅；要选 v6 就写带后缀的名字。
+  拆分前的显式写法（`Tokyo [12:direct]`、`Tokyo [直连:12]`）同样解析到 IPv4 那条。
+- **后缀名已被占用就不拆**：`both` 下若“节点名 + 后缀”已是页面上另一个条目的名字（例如叫 `Osaka IPv4` 的节点，
+  或旧临时办法留下的 `Tokyo IPv6` 中转线路），该节点保持原样一条，不拆分。否则引用那个已有条目的规则会变成歧义，
+  整份订阅渲染失败。管理员删掉旧的临时中转线路后，拆分自动生效。
+- **名称后缀**：`both` 时追加固定后缀 ` IPv4` / ` IPv6`（第一期不做成可配置）；地区旗帜两条共用（旗帜在展开之后加）。
 - **保住 TLS 与 Host**：今天 `ServerAddress` 若是域名而入站没写 `serverName` / Host，客户端会隐式把域名当 SNI 和 Host。
   换成 IP 字面量后这个隐式值就没了，TLS 会失败。因此当原样地址是域名、变体拨的是字面量时，`effectiveEndpoint`
   要把原域名**显式**写入 TLS `serverName`（Reality 不受影响，它本来就带 serverNames）和传输层 Host（仅在它们为空时）。
-  这是本特性最容易漏的一点，必须有测试覆盖 mihomo / sing-box / URI 三种格式。
+  这是本特性最容易漏的一点，必须有测试覆盖 mihomo / sing-box / URI 三种格式。`security: tls` 而没有
+  `tlsSettings` 对象时补建该对象再写 SNI。已知限制：选了 ws / httpupgrade / grpc / xhttp 却没有对应 settings
+  对象的入站不补 Host（补建空对象会改变 path 的输出），这种入站的变体以 IP 作 Host。
 - **节点地址直连规则**（#484 的 `nodeAddressDirectRules`）改为读取条目的实际拨号地址（与 `effectiveEndpoint`
   共用一个函数），两个族的地址各生成一条 `IP-CIDR` / `IP-CIDR6`。
 - URI 列表已为 IPv6 字面量加方括号（`urilist.go`），三种格式都能表达字面量，不需要按格式区分。
@@ -75,13 +84,18 @@
 
 偏好值域 `auto | v4 | v6 | both`，按“用户 > 分组 > 全局”解析：
 
-- **全局**：设置 KV `sub.address_family`，默认 `auto`。
-- **分组**：把 `sub.address_family` 加入 `ports.OverridableScopeKeys`。它在 `/sub` 识别出用户之后才被读取，
+- **全局**：设置 KV `sub.sub_address_family`（字段 `SubAddressFamily`，与其他 `sub_*` 键同名风格），默认 `auto`。
+- **分组**：把 `sub.sub_address_family` 加入 `ports.OverridableScopeKeys`。它在 `/sub` 识别出用户之后才被读取，
   符合该集合“身份已知之后”的准入条件。
 - **用户**：`users` 新增 `sub_address_family`（`size:16`，空串 = 跟随分组）。用户在自助门户的订阅页自己选，
   管理员也能在用户编辑里改。用户页只显示“跟随默认 / IPv4 / IPv6 / 两条都要”，并说明“没有该地址的节点保持原样”。
 - **缓存**：渲染缓存的键是 `(userID, clientType)`，偏好属于用户，不必进键。但用户或管理员改了偏好，要立刻失效
-  该用户的缓存条目（新增按用户失效，而不是 `InvalidateAll`）；全局或分组改动走 `InvalidateAll`，与其他设置一致。
+  该用户的缓存条目（`render.InvalidateUser`，同时递增缓存版本，正在进行的旧渲染不会回填）。全局或分组改动
+  不主动失效，最长 60 秒后生效，与模板、其他设置一致。已知竞态：`/sub` 先读用户行、后读缓存版本，两步之间恰好
+  改了偏好时，旧文档可能再被缓存最多 60 秒。
+- **接口**：节点 `address_v4` / `address_v6`（省略保留、空串清除、非法 400）；管理员用户 `sub_address_family`；
+  自助 `PUT /api/user/me/sub-address-family`，`GET /api/user/me` 返回 `sub_address_family` 与
+  `sub_address_family_effective`（作用域设置读取失败时后者为空串，表示未知）。
 - **不做 `?ip=` 查询参数**（至少第一版不做），理由见“未采用的方案”。
 
 ### 5. 健康检查

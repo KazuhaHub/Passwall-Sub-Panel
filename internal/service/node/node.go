@@ -497,6 +497,9 @@ func (s *Service) ImportExisting(ctx context.Context, n *domain.Node) error {
 	if n.DisplayName == "" || n.Region == "" {
 		return fmt.Errorf("%w: display_name and region required", domain.ErrValidation)
 	}
+	if err := normalizeFamilyAddresses(n); err != nil {
+		return err
+	}
 	defer s.lockFronts(relayPanels(n)...)()
 	if err := domain.ReconcileRelayIDs(nil, n.Relays); err != nil {
 		return err
@@ -585,6 +588,9 @@ func (s *Service) ImportExisting(ctx context.Context, n *domain.Node) error {
 func (s *Service) CreateInbound(ctx context.Context, n *domain.Node, spec ports.InboundSpec) error {
 	if n.DisplayName == "" || n.Region == "" || n.PanelID == 0 {
 		return fmt.Errorf("%w: display_name, region and panel_id required", domain.ErrValidation)
+	}
+	if err := normalizeFamilyAddresses(n); err != nil {
+		return err
 	}
 	// A tunnel line needs its landing to exist: it is added to a saved node.
 	for _, line := range n.Relays {
@@ -943,6 +949,9 @@ func (s *Service) lockAndLoad(ctx context.Context, id int64, next []domain.Relay
 // updateMetadataLocked is the save of a landing's metadata for a caller that
 // holds lockAndLoad's locks and passes the node as it read it under them.
 func (s *Service) updateMetadataLocked(ctx context.Context, previous, n *domain.Node, switching map[string]bool) error {
+	if err := normalizeFamilyAddresses(n); err != nil {
+		return err
+	}
 	if err := domain.ReconcileRelayIDs(previous.Relays, n.Relays); err != nil {
 		return err
 	}
@@ -1038,6 +1047,23 @@ func (s *Service) updateTunnelListenerMetadata(ctx context.Context, previous, n 
 	next := *previous
 	next.Flow = n.Flow
 	return s.nodes.UpdateMetadata(ctx, &next)
+}
+
+// normalizeFamilyAddresses brings the node's two family addresses (ADR 0045)
+// to canonical form, or refuses them. The admin handler checks the same
+// thing for a clean 400; this is the guard for every other caller of the
+// service, so a stored address is always a public IP literal of its family.
+func normalizeFamilyAddresses(n *domain.Node) error {
+	v4, err := domain.NormalizeFamilyAddress(domain.FamilyV4, n.AddressV4)
+	if err != nil {
+		return err
+	}
+	v6, err := domain.NormalizeFamilyAddress(domain.FamilyV6, n.AddressV6)
+	if err != nil {
+		return err
+	}
+	n.AddressV4, n.AddressV6 = v4, v6
+	return nil
 }
 
 // resolveLineFactors validates the edited line factors and keeps the stored

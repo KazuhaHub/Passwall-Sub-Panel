@@ -169,6 +169,19 @@ func (c *renderCache) clear() {
 	c.version++
 }
 
+// clearUser removes every entry of one user and moves the version, like clear
+// does for all of them.
+func (c *renderCache) clearUser(userID int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, el := range c.m {
+		if key.userID == userID {
+			c.removeLocked(el)
+		}
+	}
+	c.version++
+}
+
 // renderFlightTimeout bounds one shared render. The render runs on a context
 // detached from every caller (so the first caller leaving cannot cancel it for
 // the others), which also means nothing else would stop a wedged upstream read;
@@ -311,6 +324,17 @@ func (s *Service) RenderForUserCached(ctx context.Context, u *domain.User, ct do
 		return res.Val.(*Output), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// InvalidateUser drops one user's rendered subscriptions (every client type),
+// for a change that only concerns that user: their address-family preference.
+// The cache version moves too, so a render of this user that began before the
+// change cannot put the old document back. A render in flight for another user
+// merely skips caching once, which costs one re-render and no staleness.
+func (s *Service) InvalidateUser(userID int64) {
+	if s != nil && s.cache != nil {
+		s.cache.clearUser(userID)
 	}
 }
 

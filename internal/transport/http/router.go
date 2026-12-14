@@ -473,6 +473,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 		userGroup.GET("/sync-status", userMe.SyncStatus)
 		userGroup.GET("/rules", userMe.GetRules)
 		userGroup.PUT("/rules", userMe.PutRules)
+		// The caller's own address-family preference for the subscription
+		// (ADR 0045); open to every role like the rest of /user/me.
+		userGroup.PUT("/sub-address-family", userMe.PutSubAddressFamily)
 		// Accept the current terms and privacy version (the consent prompt).
 		userGroup.POST("/legal/accept", userMe.AcceptLegal)
 		userGroup.POST("/emergency-access", userMe.EmergencyAccess)

@@ -2,6 +2,8 @@ package render
 
 import (
 	"fmt"
+	"net/netip"
+	"strings"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
@@ -65,6 +67,67 @@ func expandRelays(items []renderItem) []renderItem {
 	return out
 }
 
+// Name suffixes of the two entries a node publishes when the subscriber asks
+// for both families.
+const (
+	familySuffixV4 = " IPv4"
+	familySuffixV6 = " IPv6"
+)
+
+// expandAddressFamilies applies the subscriber's address-family preference to
+// the direct entries (ADR 0045). It runs right after expandRelays and before
+// placeLines, so a variant sits where its direct entry did and a hidden direct
+// entry (already absent) stays absent.
+//
+//	auto         the entry unchanged
+//	v4 / v6      one entry dialing that family's address when the node has it,
+//	             else the entry unchanged
+//	both         two adjacent entries, IPv4 then IPv6, only when the node has
+//	             both addresses, else the entry unchanged
+//
+// A preference only changes the dialed address and the entry count, never the
+// set of nodes a user sees. Relay lines and separators pass through: a relay
+// line has its own Address, and a family variant is not a line.
+func expandAddressFamilies(items []renderItem, pref string) []renderItem {
+	if pref == "" || pref == domain.AddressFamilyAuto {
+		return items
+	}
+	// Names already on the page. A `both` split whose suffixed name another
+	// entry carries (a node called "Osaka IPv4", or the "Tokyo IPv6" relay line
+	// the pre-ADR workaround produced) is not made: the alias would turn
+	// ambiguous and a rule naming the existing entry would fail the whole
+	// render, which a self-service preference must never cause. That node
+	// stays its one original entry.
+	taken := make(map[string]bool, len(items))
+	for _, it := range items {
+		if !it.isSeparator && it.node != nil {
+			taken[it.name] = true
+		}
+	}
+	out := make([]renderItem, 0, len(items)+len(items)/4)
+	for _, it := range items {
+		if it.isSeparator || it.node == nil || it.relay != nil {
+			out = append(out, it)
+			continue
+		}
+		v4, v6 := it.node.AddressV4 != "", it.node.AddressV6 != ""
+		switch {
+		case pref == domain.AddressFamilyV4 && v4:
+			it.family = domain.FamilyV4
+		case pref == domain.AddressFamilyV6 && v6:
+			it.family = domain.FamilyV6
+		case pref == domain.AddressFamilyBoth && v4 && v6 && !taken[it.name+familySuffixV4] && !taken[it.name+familySuffixV6]:
+			first, second := it, it
+			first.family, first.familySuffix, first.name = domain.FamilyV4, familySuffixV4, it.name+familySuffixV4
+			second.family, second.familySuffix, second.name = domain.FamilyV6, familySuffixV6, it.name+familySuffixV6
+			out = append(out, first, second)
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
 // enabledRelays returns the enabled lines in declaration order. The returned
 // slice is fresh, so &result[i] stays stable for expandRelays to reference.
 func enabledRelays(relays []domain.RelayLine) []domain.RelayLine {
@@ -103,26 +166,120 @@ func relayEntryName(base string, r domain.RelayLine) string {
 	return base + " " + label
 }
 
+// dialAddress is the host an entry dials: a relay line's own front when it
+// names one, else the listener's family address for a family variant, else the
+// listener's ServerAddress. effectiveEndpoint and nodeAddressDirectRules both
+// read it, so the DIRECT rule for an address is the one the entry's `server`
+// carries.
+func dialAddress(relay *domain.RelayLine, family string, n *domain.Node) string {
+	if relay != nil {
+		if relay.Address != "" {
+			return relay.Address
+		}
+		return n.ServerAddress
+	}
+	if a := n.FamilyAddress(family); a != "" {
+		return a
+	}
+	return n.ServerAddress
+}
+
+// implicitHostname is the name a client silently used for TLS SNI and the
+// transport Host while an entry dialed the node's hostname: that hostname, when
+// a direct family variant dials a literal instead and the original address is a
+// name. "" for every other entry, which is what keeps them byte-identical.
+// Without writing it out, the literal would become the SNI and the Host and
+// the connection would fail (ADR 0045, invariant 4).
+func implicitHostname(relay *domain.RelayLine, family string, n *domain.Node) string {
+	if relay != nil || family == "" || dialAddress(relay, family, n) == n.ServerAddress {
+		return ""
+	}
+	host := strings.TrimSpace(n.ServerAddress)
+	if host == "" {
+		return ""
+	}
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return ""
+	}
+	return host
+}
+
+// keepImplicitHostname makes the SNI and the transport Host explicit where the
+// inbound left them empty, and touches nothing the administrator set. Reality
+// is left alone: it always carries its own serverNames. A transport whose
+// settings object is absent is not created (a relay line's Host override does
+// not create one either). Known limit (ADR 0045): such an inbound sends the
+// dialed address as its Host, so a variant of it carries the IP; creating an
+// empty settings object here would also change how its path is emitted.
+func keepImplicitHostname(host string, stream *xuiStreamSettings) {
+	if host == "" || stream == nil {
+		return
+	}
+	// security "tls" with no tlsSettings object is still TLS, and its SNI was
+	// still the hostname; create the object so the variant can say so.
+	if stream.Security == "tls" {
+		if stream.TLSSettings == nil {
+			stream.TLSSettings = &xuiTLSSettings{}
+		}
+		if stream.TLSSettings.ServerName == "" {
+			stream.TLSSettings.ServerName = host
+		}
+	}
+	switch stream.Network {
+	case "ws":
+		if w := stream.WSSettings; w != nil && headerHost(w.Headers) == "" {
+			w.Headers = setHeaderHost(w.Headers, host)
+		}
+	case "httpupgrade":
+		if h := stream.HTTPUpgradeSettings; h != nil && h.host() == "" {
+			h.Host = host
+			h.Headers = setHeaderHost(h.Headers, host)
+		}
+	case "grpc":
+		if g := stream.GRPCSettings; g != nil && strings.TrimSpace(g.Authority) == "" {
+			g.Authority = host
+		}
+	case "xhttp":
+		if x := stream.XHTTPSettings; x != nil && x.Host == "" {
+			x.Host = host
+		}
+	}
+}
+
+// applyHysteria2SNI settles Hysteria2's SNI, which lives outside the stream
+// settings: a relay line's override wins, else a family variant keeps the
+// hostname the original entry implicitly used.
+func applyHysteria2SNI(opts *hysteria2Opts, relay *domain.RelayLine, family string, n *domain.Node) {
+	if sni := relaySNIOverride(relay); sni != "" {
+		opts.SNI = sni
+		return
+	}
+	if opts.SNI == "" {
+		opts.SNI = implicitHostname(relay, family, n)
+	}
+}
+
 // effectiveEndpoint resolves the server + port a proxy entry dials. It first
 // normalizes the stream (the legacy splithttp name becomes xhttp, and every
 // transport's Host is settled). For a direct entry (relay == nil) it then
-// returns the landing's own address + inbound port unchanged. For a relay
+// returns the listener's own address + inbound port, or its family address for
+// a family variant (which also writes the original hostname into an empty SNI
+// and transport Host, see implicitHostname). For a relay
 // variant it substitutes the relay's address / port (port 0 → reuse the
 // inbound port) and, when the line carries them, overrides the TLS SNI (TLS
 // serverName + Reality serverName) and the transport's Host (WS / HTTPUpgrade /
 // XHTTP host, gRPC authority) on the parsed stream settings IN PLACE — so every
 // per-protocol builder picks the override up without extra threading. (Hysteria2 reads SNI from its own
 // opts struct and is overridden separately at the call site.)
-func effectiveEndpoint(relay *domain.RelayLine, server string, inboundPort int, stream *xuiStreamSettings) (string, int) {
+func effectiveEndpoint(relay *domain.RelayLine, family string, n *domain.Node, inboundPort int, stream *xuiStreamSettings) (string, int) {
 	if stream != nil {
 		stream.normalizeTransport()
 		stream.normalizeHosts()
 	}
+	server := dialAddress(relay, family, n)
 	if relay == nil {
+		keepImplicitHostname(implicitHostname(relay, family, n), stream)
 		return server, inboundPort
-	}
-	if relay.Address != "" {
-		server = relay.Address
 	}
 	port := inboundPort
 	if relay.Port != 0 {
@@ -185,7 +342,7 @@ func applyLegacyLineNames(out []renderItem) {
 	}
 	for i := range out {
 		if counts[out[i].name] > 1 && out[i].node != nil && !out[i].isSeparator {
-			out[i].name = fmt.Sprintf("%s [%d:%s]", out[i].name, out[i].node.ID, out[i].lineID())
+			out[i].name = fmt.Sprintf("%s [%d:%s]", out[i].name, out[i].node.ID, out[i].variantID())
 		}
 	}
 }

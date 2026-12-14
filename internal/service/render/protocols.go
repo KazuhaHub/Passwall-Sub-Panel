@@ -25,7 +25,7 @@ import (
 // Returns (nil, nil) when the protocol is recognised but not yet supported;
 // returns (nil, err) on configuration errors such as a missing server
 // address. Callers skip the node on either nil return value.
-func emitProxy(displayName string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine, mihomoMLKEM bool) (map[string]any, error) {
+func emitProxy(displayName string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine, family string, mihomoMLKEM bool) (map[string]any, error) {
 	var settings xuiInboundSettings
 	_ = json.Unmarshal([]byte(inb.Settings), &settings)
 	var stream xuiStreamSettings
@@ -35,10 +35,11 @@ func emitProxy(displayName string, n *domain.Node, u *domain.User, inb *ports.In
 	if protocol == "" || !relaySupportsInbound(relay, n, inb, protocol) {
 		return nil, nil
 	}
-	// Resolve the dialed endpoint: the node's own address for a direct entry,
-	// the relay front for a transit variant (which also overrides SNI / Host
-	// on `stream` in place when the line carries them).
-	server, port := effectiveEndpoint(relay, n.ServerAddress, inb.Port, &stream)
+	// Resolve the dialed endpoint: the node's own address for a direct entry
+	// (its family address for a family variant, which keeps the original
+	// hostname as SNI / Host), the relay front for a transit variant (which
+	// also overrides SNI / Host on `stream` in place when the line carries them).
+	server, port := effectiveEndpoint(relay, family, n, inb.Port, &stream)
 	if server == "" {
 		return nil, fmt.Errorf("node %d (%s) missing server_address", n.ID, n.DisplayName)
 	}
@@ -73,9 +74,7 @@ func emitProxy(displayName string, n *domain.Node, u *domain.User, inb *ports.In
 		// Per-user password is the user's UUID (same convention as VLESS:
 		// the panel-managed credential is what 3X-UI stores per client).
 		opts := parseHysteria2Opts(inb.Settings, inb.StreamSettings)
-		if sni := relaySNIOverride(relay); sni != "" {
-			opts.SNI = sni
-		}
+		applyHysteria2SNI(&opts, relay, family, n)
 		return emitHysteria2(base, u.UUID, opts), nil
 	case domain.ProtoAnyTLS:
 		return emitAnyTLS(base, u.UUID, stream), nil

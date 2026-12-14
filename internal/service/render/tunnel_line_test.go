@@ -133,7 +133,7 @@ func TestTunnelLinesRenderInEveryClientFormat(t *testing.T) {
 		t.Fatal("the entry does not dial its listener")
 	}
 	inb := inboundFromNode(item.listener())
-	uri, err := buildURI(item.name, item.listener(), &domain.User{UUID: "tunnel-line-uuid"}, inb, "u5-lt@x", "", item.relay)
+	uri, err := buildURI(item.name, item.listener(), &domain.User{UUID: "tunnel-line-uuid"}, inb, "u5-lt@x", "", item.relay, "")
 	if err != nil || uri == "" {
 		t.Fatalf("uri = %q (%v)", uri, err)
 	}
@@ -142,7 +142,7 @@ func TestTunnelLinesRenderInEveryClientFormat(t *testing.T) {
 			t.Errorf("uri %q lacks %q", uri, want)
 		}
 	}
-	block, err := emitSingBoxOutbound(item.name, item.listener(), &domain.User{UUID: "tunnel-line-uuid"}, inb, "u5-lt@x", "", item.relay)
+	block, err := emitSingBoxOutbound(item.name, item.listener(), &domain.User{UUID: "tunnel-line-uuid"}, inb, "u5-lt@x", "", item.relay, "")
 	if err != nil || block["server"] != "hk.example.com" || block["server_port"] != 24443 {
 		t.Fatalf("sing-box outbound = %#v (%v)", block, err)
 	}

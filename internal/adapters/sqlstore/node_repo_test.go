@@ -425,3 +425,46 @@ func TestNodeRepo_UpdateHealthDoesNotWriteTheProbeTarget(t *testing.T) {
 		t.Errorf("health_state = %q, want %q — the probe verdict must still be written", got.HealthState, domain.NodeHealthUnreachable)
 	}
 }
+
+// ADR 0045: the two family addresses survive Create and are rewritten by the
+// column-scoped metadata save, and an edit that carries the stored values
+// back (what an older client that omits them produces after the handler
+// fills them in) leaves them as they were.
+func TestNodeRepo_FamilyAddressesRoundTrip(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+
+	n := &domain.Node{PanelID: 1, InboundID: 2, DisplayName: "DS", Region: "US",
+		ServerAddress: "ds.example.com", AddressV4: "8.8.8.8", AddressV6: "2001:4860:4860::8888"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := repo.GetByID(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.AddressV4 != "8.8.8.8" || got.AddressV6 != "2001:4860:4860::8888" {
+		t.Fatalf("create lost the family addresses: %q / %q", got.AddressV4, got.AddressV6)
+	}
+
+	got.AddressV4, got.AddressV6 = "", "2001:4860:4860::8844"
+	if err := repo.UpdateMetadata(ctx, got); err != nil {
+		t.Fatalf("update metadata: %v", err)
+	}
+	again, _ := repo.GetByID(ctx, n.ID)
+	if again.AddressV4 != "" || again.AddressV6 != "2001:4860:4860::8844" {
+		t.Fatalf("metadata save must write both columns: %q / %q", again.AddressV4, again.AddressV6)
+	}
+}
+
+// A legacy row (the columns just added by AutoMigrate) reads as unset.
+func TestNodeRepo_FamilyAddressesDefaultEmpty(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+	n := &domain.Node{PanelID: 1, InboundID: 3, DisplayName: "Legacy", Region: "US"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, _ := repo.GetByID(ctx, n.ID)
+	if got.AddressV4 != "" || got.AddressV6 != "" {
+		t.Fatalf("unset must be empty, got %q / %q", got.AddressV4, got.AddressV6)
+	}
+}

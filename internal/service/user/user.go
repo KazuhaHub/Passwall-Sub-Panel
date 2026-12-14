@@ -76,6 +76,10 @@ type Service struct {
 	// changes. It is wired once during router construction and is nil in tests
 	// that do not exercise HTTP authentication.
 	authInvalidator func(int64)
+	// subInvalidator drops one user's cached rendered subscriptions. Wired late
+	// (the render service is built after this one); nil in tests and before
+	// wiring. See SetSubscriptionUserInvalidator.
+	subInvalidator func(int64)
 	// bg, when set via SetBackgroundRunner, routes fire-and-forget background
 	// work (group-member resync) through the app's tracked async dispatcher so
 	// App.Shutdown drains it and it runs under a cancellable background context.
@@ -372,6 +376,58 @@ func (s *Service) SetBackgroundRunner(run func(name string, fn func(ctx context.
 // SetAuthInvalidator wires the shared HTTP authorization cache eviction hook.
 func (s *Service) SetAuthInvalidator(invalidate func(int64)) {
 	s.authInvalidator = invalidate
+}
+
+// SetSubscriptionUserInvalidator wires the per-user drop of rendered
+// subscriptions (render.Service.InvalidateUser), used when something that only
+// concerns one user's subscription changes: their address-family preference.
+// Without it the change would show up when the 60 s render cache expires.
+func (s *Service) SetSubscriptionUserInvalidator(invalidate func(int64)) {
+	s.subInvalidator = invalidate
+}
+
+func (s *Service) invalidateSubscription(userID int64) {
+	if s.subInvalidator != nil {
+		s.subInvalidator(userID)
+	}
+}
+
+// normalizeSubAddressFamily validates a user's address-family preference: ""
+// follows the group / global setting, otherwise one of auto, v4, v6, both
+// (ADR 0045). The stored form is lower case.
+func normalizeSubAddressFamily(in string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(in))
+	if v == "" {
+		return "", nil
+	}
+	if !domain.ValidAddressFamily(v) {
+		return "", fmt.Errorf("%w: sub_address_family must be auto, v4, v6, both or empty", domain.ErrValidation)
+	}
+	return v, nil
+}
+
+// SetSubAddressFamily sets the user's own address-family preference. It is
+// subscription-only, like SetPersonalRules: nothing is pushed to a panel. The
+// user's rendered subscriptions are dropped when the value changes, so the
+// new preference is what the next fetch sees.
+func (s *Service) SetSubAddressFamily(ctx context.Context, userID int64, family string) error {
+	v, err := normalizeSubAddressFamily(family)
+	if err != nil {
+		return err
+	}
+	u, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if u.SubAddressFamily == v {
+		return nil
+	}
+	u.SubAddressFamily = v
+	if err := s.updateUser(ctx, u); err != nil {
+		return err
+	}
+	s.invalidateSubscription(userID)
+	return nil
 }
 
 func (s *Service) invalidateAuth(userID int64) {
@@ -1661,6 +1717,9 @@ type UpdateInput struct {
 	TrafficResetPeriod  *domain.ResetPeriod
 	Remark              *string
 	DisplayName         *string
+	// SubAddressFamily is the user's address-family preference (ADR 0045):
+	// nil leaves it, "" goes back to following the group / global setting.
+	SubAddressFamily *string
 }
 
 type EmergencyAccessResult struct {
@@ -1844,6 +1903,15 @@ func (s *Service) UpdateProfile(ctx context.Context, userID int64, in UpdateInpu
 	if in.Email != nil {
 		u.Email = *in.Email
 	}
+	subFamilyChanged := false
+	if in.SubAddressFamily != nil {
+		v, err := normalizeSubAddressFamily(*in.SubAddressFamily)
+		if err != nil {
+			return err
+		}
+		subFamilyChanged = v != u.SubAddressFamily
+		u.SubAddressFamily = v
+	}
 	// The limit block above wrote u.Limits (what is stored); the resolved
 	// fields beside it still hold what was loaded. Everything below reads the
 	// RESOLVED quota — the traffic auto-disable check most of all — so they
@@ -1860,6 +1928,9 @@ func (s *Service) UpdateProfile(ctx context.Context, userID int64, in UpdateInpu
 	}
 	if err := s.updateUser(ctx, u); err != nil {
 		return err
+	}
+	if subFamilyChanged {
+		s.invalidateSubscription(userID)
 	}
 	now := time.Now()
 	serviceStateChanged := false

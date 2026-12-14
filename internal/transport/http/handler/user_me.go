@@ -205,6 +205,11 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		// Admins always can; for non-admins it follows the per-user effective
 		// flag (group override ⊕ global).
 		"can_edit_personal_rules": u.Role == domain.RoleAdmin || (suErr == nil && suEff.AllowUserPersonalRules),
+		// Address-family preference for the subscription (ADR 0045): the user's
+		// own choice ("" = follow the default) and what that resolves to for
+		// them (user > group > global), so the portal can say what "default" is.
+		"sub_address_family":           u.SubAddressFamily,
+		"sub_address_family_effective": effectiveSubAddressFamily(u.SubAddressFamily, suEff, suErr),
 		"emergency_access": gin.H{
 			"enabled":         emergencyStatus.Enabled,
 			"available":       emergencyStatus.Available,
@@ -587,6 +592,40 @@ func (h *UserMeHandler) PutRules(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+type updateSubAddressFamilyRequest struct {
+	// A pointer so an absent field is a bad request rather than a silent reset
+	// to "follow the default".
+	SubAddressFamily *string `json:"sub_address_family"`
+}
+
+// PutSubAddressFamily sets the caller's own subscription address-family
+// preference (ADR 0045): auto, v4, v6, both, or "" to follow the group / global
+// default. It only ever writes the caller's own row.
+func (h *UserMeHandler) PutSubAddressFamily(c *gin.Context) {
+	claims := middleware.ClaimsFrom(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No auth"})
+		return
+	}
+	var req updateSubAddressFamilyRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.SubAddressFamily == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sub_address_family is required"})
+		return
+	}
+	if err := h.user.SetSubAddressFamily(c.Request.Context(), claims.UserID, *req.SubAddressFamily); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		case errors.Is(err, domain.ErrValidation):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		default:
+			respondError(c, err)
+		}
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *UserMeHandler) ResetCredentials(c *gin.Context) {
 	claims := middleware.ClaimsFrom(c)
 	if claims == nil {
@@ -748,4 +787,18 @@ func resolveSubPathFromSettings(st ports.UISettings, token string) string {
 		subPath = "sub"
 	}
 	return "/" + subPath + "/" + token
+}
+
+// effectiveSubAddressFamily is the preference /sub renders for this user
+// (user > group > global, ADR 0045). The user's own value is known without the
+// scoped settings; the inherited one is not, so a settings load failure yields
+// "" (unknown) rather than a confident but possibly wrong "auto".
+func effectiveSubAddressFamily(own string, eff ports.UISettings, err error) string {
+	if own = domain.NormalizeUserAddressFamily(own); own != "" {
+		return own
+	}
+	if err != nil {
+		return ""
+	}
+	return domain.ResolveAddressFamily("", eff.SubAddressFamily)
 }

@@ -58,7 +58,11 @@ type User struct {
 	GroupID         int64
 	EnabledRuleSets []string
 	PersonalRules   string
-	ExpireAt        *time.Time
+	// SubAddressFamily is the user's own address-family preference for the
+	// subscription (ADR 0045): "auto" | "v4" | "v6" | "both", or "" to follow
+	// the group / global default.
+	SubAddressFamily string
+	ExpireAt         *time.Time
 	// TrafficLimitBytes / IPLimit / DeviceLimit are the RESOLVED entitlements:
 	// the user's own override if they have one, else their group's, else
 	// unlimited. 0 = unlimited throughout, matching the panel-side encoding.
@@ -619,6 +623,12 @@ type Node struct {
 	TrafficFactorMilli *int
 	// HideDirect suppresses only the standalone direct subscription entry.
 	HideDirect bool
+	// AddressV4 / AddressV6 are the node's literal public address per IP family
+	// (ADR 0045), "" when unset. ServerAddress stays what the original entry
+	// dials; these only matter once a subscriber prefers a family. Validated by
+	// NormalizeFamilyAddress.
+	AddressV4 string
+	AddressV6 string
 	// ShowRelayStatus is retained for storage compatibility only. Relay status
 	// is automatic for enabled lines. RelayHealth remains health-worker-owned.
 	ShowRelayStatus bool

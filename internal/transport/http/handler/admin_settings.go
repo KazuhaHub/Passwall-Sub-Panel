@@ -90,6 +90,7 @@ type settingsDTO struct {
 	SubUpdateIntervalHours     int                      `json:"sub_update_interval_hours"`
 	SubProfileNameTemplate     string                   `json:"sub_profile_name_template"`
 	SubRegionFlagPrefix        bool                     `json:"sub_region_flag_prefix"`
+	SubAddressFamily           string                   `json:"sub_address_family"` // auto|v4|v6|both (ADR 0045); empty on save keeps the stored value
 	QuickLinks                 []ports.QuickLink        `json:"quick_links"`
 	GlobalAnnouncement         ports.GlobalAnnouncement `json:"global_announcement"`
 	FooterText                 string                   `json:"footer_text"`
@@ -402,6 +403,7 @@ func settingsToDTO(s ports.UISettings) settingsDTO {
 		SubUpdateIntervalHours:      s.SubUpdateIntervalHours,
 		SubProfileNameTemplate:      s.SubProfileNameTemplate,
 		SubRegionFlagPrefix:         s.SubRegionFlagPrefix,
+		SubAddressFamily:            domain.NormalizeDefaultAddressFamily(s.SubAddressFamily),
 		QuickLinks:                  s.QuickLinks,
 		GlobalAnnouncement:          s.GlobalAnnouncement,
 		FooterText:                  s.FooterText,
@@ -592,6 +594,7 @@ func (h *AdminSettingsHandler) Put(c *gin.Context) {
 		SubUpdateIntervalHours:        req.SubUpdateIntervalHours,
 		SubProfileNameTemplate:        strings.TrimSpace(req.SubProfileNameTemplate),
 		SubRegionFlagPrefix:           req.SubRegionFlagPrefix,
+		SubAddressFamily:              strings.ToLower(strings.TrimSpace(req.SubAddressFamily)),
 		QuickLinks:                    normalizeQuickLinks(req.QuickLinks),
 		GlobalAnnouncement:            normalizeGlobalAnnouncement(req.GlobalAnnouncement, prev.GlobalAnnouncement),
 		FooterText:                    strings.TrimSpace(req.FooterText),
@@ -665,6 +668,16 @@ func (h *AdminSettingsHandler) Put(c *gin.Context) {
 	s.SourceGuardCloudflareFetchOff = prev.SourceGuardCloudflareFetchOff
 	if req.CloudflareIPsAutoFetch != nil {
 		s.SourceGuardCloudflareFetchOff = !*req.CloudflareIPsAutoFetch
+	}
+	// An absent value keeps what is stored; a present one must be one of the
+	// four. Group overrides are validated where they are written. A change here
+	// reaches /sub within the render cache's 60 s, like every other setting.
+	switch {
+	case s.SubAddressFamily == "":
+		s.SubAddressFamily = prev.SubAddressFamily
+	case !domain.ValidAddressFamily(s.SubAddressFamily):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sub_address_family must be auto, v4, v6 or both"})
+		return
 	}
 	var pathErr error
 	if s.PanelPath, pathErr = panelpath.Normalize(s.PanelPath); pathErr != nil {
