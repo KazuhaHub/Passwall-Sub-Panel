@@ -7,6 +7,8 @@ export interface RuleSet {
   sort: number
   enabled: boolean
   direct_subscription_domain: boolean
+  /** DIRECT rules for the addresses the user's own entries dial, ahead of every other rule. Absent on files saved before it existed. */
+  direct_node_addresses?: boolean
   proxy_group_order: string[]
   proxy_group_members?: Record<string, ProxyGroupMember[]>
   proxy_group_options?: Record<string, ProxyGroupOptions>
@@ -33,6 +35,8 @@ export interface RuleSetSummary {
   sort: number
   enabled: boolean
   direct_subscription_domain: boolean
+  /** DIRECT rules for the addresses the user's own entries dial, ahead of every other rule. Absent on files saved before it existed. */
+  direct_node_addresses?: boolean
   proxy_group_order: string[]
   revision?: string
   line_count: number
@@ -242,7 +246,7 @@ export function explainFailureOf(err: unknown): ExplainFailure {
 // ---- route explanation (POST /admin/rules/explain) --------------------------------------------------------------------------
 
 /** Where a rule of the assembled subscription came from. */
-export type ExplainSource = 'personal' | 'subscription_domain' | 'rule_set' | 'template'
+export type ExplainSource = 'personal' | 'node_addresses' | 'subscription_domain' | 'rule_set' | 'template'
 /** Why a line cannot be decided on the server either (the same reasons the browser matcher gives). */
 export type ExplainReason = 'client_data' | 'resolve' | 'input' | 'regex' | 'sub_rule' | 'unsupported'
 

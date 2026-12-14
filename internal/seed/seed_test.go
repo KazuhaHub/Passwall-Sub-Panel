@@ -72,6 +72,7 @@ func TestRoutingDefaultMigrationSourcesExistAndChanged(t *testing.T) {
 			"e97534ef1ca29916168f330ce70e422ceeecdd2c43b0be5aa76766d8608cd830",
 			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
 			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
+			"40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa",
 		},
 	}
 	for relPath, oldHashes := range checks {
@@ -541,6 +542,68 @@ func TestEnsureUpgradesRulesToPrunedRuleSet(t *testing.T) {
 	}{
 		{"LF", previousLF, rulesBeforeCleanupSHA256},
 		{"CRLF", previousCRLF, "e92932191783b19cd09d6af477b834a8c2b268fa6e9de202f3235a5fc0e5faba"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{"default-mihomo.yaml", "default-sing-box.yaml"} {
+					if err := os.WriteFile(filepath.Join(dir, "templates", name), []byte("# customized template\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+const directNodeAddressesLine = "direct_node_addresses: true\n"
+
+// rulesBeforeDirectNodeAddresses returns the official rules as shipped before
+// the shipped rule set turned on DIRECT node addresses.
+func rulesBeforeDirectNodeAddresses(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	if strings.Count(body, directNodeAddressesLine) != 1 {
+		t.Fatalf("shipped rules carry %d %q lines", strings.Count(body, directNodeAddressesLine), directNodeAddressesLine)
+	}
+	return []byte(strings.Replace(body, directNodeAddressesLine, "", 1))
+}
+
+func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeDirectNodeAddresses(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa"},
+		{"CRLF", previousCRLF, "2a57b96716a13d926cd81b2a5e7dd6bdb9606a53bca38daf1966d840aa731fa5"},
 	} {
 		if got := testSHA256(source.body); got != source.hash {
 			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)

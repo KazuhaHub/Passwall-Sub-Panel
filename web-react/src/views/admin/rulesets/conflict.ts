@@ -2,7 +2,7 @@ import type { RuleSet } from '@/api/rules'
 
 /** The fields other than `content` that a rule set carries and an editor can change (the slug is its identity). */
 export const CONFLICT_FIELDS = [
-  'name', 'sort', 'enabled', 'direct_subscription_domain', 'proxy_group_order', 'proxy_group_members', 'proxy_group_options', 'mihomo_sub_rules', 'mihomo_rematch_outbounds',
+  'name', 'sort', 'enabled', 'direct_subscription_domain', 'direct_node_addresses', 'proxy_group_order', 'proxy_group_members', 'proxy_group_options', 'mihomo_sub_rules', 'mihomo_rematch_outbounds',
 ] as const
 export type ConflictField = (typeof CONFLICT_FIELDS)[number] | 'content'
 

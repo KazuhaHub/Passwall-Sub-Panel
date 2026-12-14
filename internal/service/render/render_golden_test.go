@@ -100,14 +100,15 @@ func goldenSeedRuleSet(t testing.TB) *domain.RuleSet {
 		t.Fatal(err)
 	}
 	var file struct {
-		Slug            string   `yaml:"slug"`
-		ProxyGroupOrder []string `yaml:"proxy_group_order"`
-		Content         string   `yaml:"content"`
+		Slug                string   `yaml:"slug"`
+		DirectNodeAddresses bool     `yaml:"direct_node_addresses"`
+		ProxyGroupOrder     []string `yaml:"proxy_group_order"`
+		Content             string   `yaml:"content"`
 	}
 	if err := yaml.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	return &domain.RuleSet{Slug: file.Slug, Enabled: true, ProxyGroupOrder: file.ProxyGroupOrder, Content: file.Content}
+	return &domain.RuleSet{Slug: file.Slug, Enabled: true, DirectNodeAddresses: file.DirectNodeAddresses, ProxyGroupOrder: file.ProxyGroupOrder, Content: file.Content}
 }
 
 func goldenSeed(mutate func(s *Service, u *domain.User, rule *domain.RuleSet)) func(testing.TB) (*Service, *domain.User) {

@@ -2,6 +2,7 @@ slug: default_rules
 name: Default Rules
 sort: 10
 enabled: true
+direct_node_addresses: true
 proxy_group_order:
   - '🚀 节点选择'
   - '🎮 UDP控制'

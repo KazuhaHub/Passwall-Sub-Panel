@@ -152,7 +152,31 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedSTUNDefaults(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedPrunedRules(configDir)
+	if err := upgradeUnmodifiedPrunedRules(configDir); err != nil {
+		return err
+	}
+	return upgradeUnmodifiedDirectNodeAddresses(configDir)
+}
+
+// upgradeUnmodifiedDirectNodeAddresses turns on DIRECT rules for the user's
+// node addresses in an untouched official ruleset. They keep a second proxy
+// layer in front of the client (a router running the same subscription) from
+// sending the client's connection to its node through another node.
+func upgradeUnmodifiedDirectNodeAddresses(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF pruned rules, before direct_node_addresses.
+			"40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa",
+			"2a57b96716a13d926cd81b2a5e7dd6bdb9606a53bca38daf1966d840aa731fa5",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedPrunedRules replaces an untouched official ruleset that
@@ -255,6 +279,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"14692e1ae32d2fd4a084b3ef11c71c917fd28477cf82773444f6c9fefa71edd9",
 			// STUN selector, before the dead rules were pruned; same reason.
 			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
+			// Pruned rules, before direct_node_addresses; same reason.
+			"40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa",
 		}},
 	}
 	for i := range updates {

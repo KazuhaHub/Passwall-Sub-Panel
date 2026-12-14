@@ -42,7 +42,7 @@ export function ExplainResultView({ t, response, draftSlug, draftName, stale, on
     return (
       <span className="flex flex-wrap items-center gap-x-1.5 text-xs">
         <span className="font-medium">{sourceLabel(r)}</span>
-        {r.line > 0 && r.source !== 'subscription_domain' && (
+        {r.line > 0 && r.source !== 'subscription_domain' && r.source !== 'node_addresses' && (
           <>
             <span aria-hidden className="text-muted-foreground">·</span>
             {own(r)

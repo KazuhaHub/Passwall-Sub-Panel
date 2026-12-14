@@ -69,6 +69,16 @@ describe('the rule-set page', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: /unsaved/i })).toBeNull())
   })
 
+  it('turns on DIRECT node addresses from the General tab and saves it', async () => {
+    reads([{ ...base, direct_node_addresses: false }, seeded])
+    mountRuleSets(PAGE)
+    fireEvent.click(await tab('General'))
+    fireEvent.click(await screen.findByRole('switch', { name: 'DIRECT node addresses' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    expect(api.put.mock.calls[0][1]).toMatchObject({ direct_node_addresses: true, direct_subscription_domain: false })
+  })
+
   // The editor's document lives in the query cache under its slug, and the create route seeds a copy from the same entry. A save
   // that left the entry as it was when the page opened made Duplicate copy the version from BEFORE the save.
   it('duplicates what was just saved, not what the page opened with', async () => {
@@ -214,7 +224,7 @@ describe('creating', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
     expect(api.put).toHaveBeenCalledWith('/admin/rules/fresh', {
-      slug: 'fresh', name: 'Dup', sort: 100, enabled: true, direct_subscription_domain: false,
+      slug: 'fresh', name: 'Dup', sort: 100, enabled: true, direct_subscription_domain: false, direct_node_addresses: false,
       proxy_group_order: [], proxy_group_members: {}, proxy_group_options: {}, mihomo_sub_rules: [], mihomo_rematch_outbounds: [], content: '',
     }, expect.anything())
     await waitFor(() => expect(where()).toBe('/admin/rules/fresh'))

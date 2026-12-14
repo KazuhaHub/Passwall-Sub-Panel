@@ -25,6 +25,7 @@ var ErrExplainUnsupportedClient = errors.New("route explanation supports Mihomo 
 const (
 	ruleSourcePersonal           = "personal"
 	ruleSourceSubscriptionDomain = "subscription_domain"
+	ruleSourceNodeAddresses      = "node_addresses"
 	ruleSourceRuleSet            = "rule_set"
 	ruleSourceTemplate           = "template"
 )
@@ -161,11 +162,22 @@ func explainMarkPersonal(nonce, personal string) string {
 }
 
 func explainMarkSegments(nonce string, segments []ruleSegment) string {
-	parts := make([]string, 0, len(segments)*3)
+	return explainMarkSegmentsFrom(nonce, segments, 1)
+}
+
+// explainMarkSegmentsFrom brackets each segment with the markers of index
+// first, first+1, …: the generated node rules take index 1 when present, so the
+// rule sets after them start at 2.
+func explainMarkSegmentsFrom(nonce string, segments []ruleSegment, first int) string {
+	parts := make([]string, 0, len(segments))
 	for i, seg := range segments {
-		parts = append(parts, "- "+explainMarker(nonce, 'b', i+1), strings.TrimRight(seg.Content, "\n"), "- "+explainMarker(nonce, 'e', i+1))
+		parts = append(parts, explainMarkSegment(nonce, first+i, seg.Content))
 	}
 	return strings.Join(parts, "\n")
+}
+
+func explainMarkSegment(nonce string, index int, content string) string {
+	return "- " + explainMarker(nonce, 'b', index) + "\n" + strings.TrimRight(content, "\n") + "\n- " + explainMarker(nonce, 'e', index)
 }
 
 // ---- the finished document ---------------------------------------------------------------------------------------------
@@ -412,6 +424,9 @@ func (s *Service) ExplainRoute(ctx context.Context, req ExplainRequest) (*Explai
 			case pc.segments[current-1].Kind == ruleSourceSubscriptionDomain:
 				e.source = ruleSourceSubscriptionDomain
 				e.line = 1
+			case pc.segments[current-1].Kind == ruleSourceNodeAddresses:
+				e.source = ruleSourceNodeAddresses
+				e.line = segs[current].count
 			default:
 				e.source, e.ruleSet = ruleSourceRuleSet, pc.segments[current-1].Slug
 			}

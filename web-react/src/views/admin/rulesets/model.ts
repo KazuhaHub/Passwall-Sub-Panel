@@ -5,7 +5,7 @@ export type ProxyGroupOptionsMap = NonNullable<RuleSet['proxy_group_options']>
 
 /** What "New rule set" starts from. The same values the old editor used: they are part of what a new rule set is saved with. */
 export const EMPTY: RuleSet = {
-  slug: '', name: '', sort: 100, enabled: true, direct_subscription_domain: false, proxy_group_order: [], proxy_group_members: {}, proxy_group_options: {}, mihomo_sub_rules: [], mihomo_rematch_outbounds: [], content: '',
+  slug: '', name: '', sort: 100, enabled: true, direct_subscription_domain: false, direct_node_addresses: false, proxy_group_order: [], proxy_group_members: {}, proxy_group_options: {}, mihomo_sub_rules: [], mihomo_rematch_outbounds: [], content: '',
 }
 
 export function cloneProxyGroupMembers(members: RuleSet['proxy_group_members']): ProxyGroupMembers {

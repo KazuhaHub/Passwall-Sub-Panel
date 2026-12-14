@@ -1997,6 +1997,7 @@
       "sort": "Sort",
       "enabled": "Enabled",
       "direct_subscription_domain": "DIRECT subscription domain",
+      "direct_node_addresses": "DIRECT node addresses",
       "content": "Main rules"
     },
     "placeholder": {
@@ -2005,7 +2006,8 @@
       "content": "- DOMAIN-SUFFIX,example.com,DIRECT"
     },
     "hint": {
-      "direct_subscription_domain": "When enabled, the subscription Base URL hostname is prepended as DOMAIN-SUFFIX,<hostname>,DIRECT. Nothing is generated without a valid subscription Base URL; when disabled, subscription updates follow the other rules."
+      "direct_subscription_domain": "When enabled, the subscription Base URL hostname is prepended as DOMAIN-SUFFIX,<hostname>,DIRECT. Nothing is generated without a valid subscription Base URL; when disabled, subscription updates follow the other rules.",
+      "direct_node_addresses": "When enabled, DIRECT rules for the server addresses of each user's own subscription entries go ahead of every other rule (DOMAIN for a hostname, IP-CIDR for an IP). This keeps a second proxy in front of the client, such as a router running the same subscription, from sending the connection to the node through another node."
     },
     "tabs": {
       "rules": "Rules",
@@ -2282,6 +2284,7 @@
         "sort": "Sort order",
         "enabled": "Enabled",
         "direct_subscription_domain": "DIRECT subscription domain",
+        "direct_node_addresses": "DIRECT node addresses",
         "proxy_group_order": "Proxy group order",
         "proxy_group_members": "Proxy group members",
         "proxy_group_options": "Proxy group settings",
@@ -2609,6 +2612,7 @@
       "source": {
         "personal": "Personal rules",
         "subscription_domain": "Direct subscription domain rule",
+        "node_addresses": "DIRECT node address rule",
         "rule_set": "Rule set {{name}}",
         "template": "The template"
       },

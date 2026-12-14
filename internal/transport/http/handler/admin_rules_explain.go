@@ -79,7 +79,8 @@ func (h *AdminRuleExplainHandler) Explain(c *gin.Context) {
 		metadata := render.NormalizeProxyGroupMetadata(content, req.Draft.ProxyGroupOrder, req.Draft.ProxyGroupMembers, req.Draft.ProxyGroupOptions, advanced)
 		in.Draft = &domain.RuleSet{Slug: req.Draft.Slug, Name: req.Draft.Name, Sort: req.Draft.Sort, Enabled: req.Draft.Enabled,
 			Content: content, DirectSubscriptionDomain: req.Draft.DirectSubscriptionDomain,
-			ProxyGroupOrder: metadata.Order, ProxyGroupMembers: metadata.Members,
+			DirectNodeAddresses: req.Draft.DirectNodeAddresses,
+			ProxyGroupOrder:     metadata.Order, ProxyGroupMembers: metadata.Members,
 			ProxyGroupOptions: render.NormalizeProxyGroupOptionsMap(metadata.Options),
 			MihomoSubRules:    advanced.SubRules, MihomoRematchOutbounds: advanced.RematchOutbounds}
 	}

@@ -1987,6 +1987,7 @@
       "sort": "排序",
       "enabled": "启用",
       "direct_subscription_domain": "DIRECT 订阅域名",
+      "direct_node_addresses": "DIRECT 节点地址",
       "content": "主规则"
     },
     "placeholder": {
@@ -1995,7 +1996,8 @@
       "content": "- DOMAIN-SUFFIX,example.com,DIRECT"
     },
     "hint": {
-      "direct_subscription_domain": "开启后，会在该规则集前面自动生成 DOMAIN-SUFFIX,<订阅域名>,DIRECT。未配置有效的订阅 Base URL 时不会生成；关闭后订阅更新按其它规则处理。"
+      "direct_subscription_domain": "开启后，会在该规则集前面自动生成 DOMAIN-SUFFIX,<订阅域名>,DIRECT。未配置有效的订阅 Base URL 时不会生成；关闭后订阅更新按其它规则处理。",
+      "direct_node_addresses": "开启后，会在所有规则最前面为该用户订阅里每个节点实际连接的地址生成 DIRECT 规则（域名用 DOMAIN，IP 用 IP-CIDR）。用于防止前面还有一层代理（例如路由器上运行同一份订阅）时，把连接节点的流量再经另一个节点转发，造成双重代理。"
     },
     "tabs": {
       "rules": "规则",
@@ -2272,6 +2274,7 @@
         "sort": "排序",
         "enabled": "启用",
         "direct_subscription_domain": "DIRECT 订阅域名",
+        "direct_node_addresses": "DIRECT 节点地址",
         "proxy_group_order": "代理组顺序",
         "proxy_group_members": "代理组成员",
         "proxy_group_options": "代理组设置",
@@ -2599,6 +2602,7 @@
       "source": {
         "personal": "个人规则",
         "subscription_domain": "DIRECT 订阅域名规则",
+        "node_addresses": "DIRECT 节点地址规则",
         "rule_set": "规则集 {{name}}",
         "template": "配置方案"
       },
