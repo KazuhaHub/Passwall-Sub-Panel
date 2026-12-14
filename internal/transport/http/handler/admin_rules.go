@@ -58,6 +58,7 @@ type ruleSetDTO struct {
 	Sort                     int                                  `json:"sort"`
 	Enabled                  bool                                 `json:"enabled"`
 	DirectSubscriptionDomain bool                                 `json:"direct_subscription_domain"`
+	DirectNodeAddresses      bool                                 `json:"direct_node_addresses"`
 	ProxyGroupOrder          []string                             `json:"proxy_group_order"`
 	ProxyGroupMembers        map[string][]domain.ProxyGroupMember `json:"proxy_group_members,omitempty"`
 	ProxyGroupOptions        map[string]domain.ProxyGroupOptions  `json:"proxy_group_options,omitempty"`
@@ -80,6 +81,7 @@ func ruleSetDTOFromDomain(r *domain.RuleSet) ruleSetDTO {
 		Slug: r.Slug, Name: r.Name, Sort: r.Sort,
 		Enabled:                  r.Enabled,
 		DirectSubscriptionDomain: r.DirectSubscriptionDomain,
+		DirectNodeAddresses:      r.DirectNodeAddresses,
 		ProxyGroupOrder:          r.ProxyGroupOrder,
 		ProxyGroupMembers:        r.ProxyGroupMembers,
 		ProxyGroupOptions:        r.ProxyGroupOptions,
@@ -106,6 +108,7 @@ type ruleSetSummaryDTO struct {
 	Sort                     int      `json:"sort"`
 	Enabled                  bool     `json:"enabled"`
 	DirectSubscriptionDomain bool     `json:"direct_subscription_domain"`
+	DirectNodeAddresses      bool     `json:"direct_node_addresses"`
 	ProxyGroupOrder          []string `json:"proxy_group_order"`
 	Revision                 string   `json:"revision,omitempty"`
 	LineCount                int      `json:"line_count"`
@@ -124,6 +127,7 @@ func (h *AdminRuleSetsHandler) summaryOf(r *domain.RuleSet) ruleSetSummaryDTO {
 	return ruleSetSummaryDTO{
 		Slug: r.Slug, Name: r.Name, Sort: r.Sort, Enabled: r.Enabled,
 		DirectSubscriptionDomain: r.DirectSubscriptionDomain,
+		DirectNodeAddresses:      r.DirectNodeAddresses,
 		ProxyGroupOrder:          r.ProxyGroupOrder,
 		Revision:                 r.Revision,
 		LineCount:                d.lineCount,
@@ -233,6 +237,7 @@ func (h *AdminRuleSetsHandler) Save(c *gin.Context) {
 		Slug: req.Slug, Name: req.Name, Sort: req.Sort,
 		Enabled:                  req.Enabled,
 		DirectSubscriptionDomain: req.DirectSubscriptionDomain,
+		DirectNodeAddresses:      req.DirectNodeAddresses,
 		ProxyGroupOrder:          metadata.Order,
 		ProxyGroupMembers:        metadata.Members,
 		ProxyGroupOptions:        render.NormalizeProxyGroupOptionsMap(metadata.Options),

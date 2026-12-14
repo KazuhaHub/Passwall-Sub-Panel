@@ -42,7 +42,7 @@ export function ExplainResultView({ t, response, draftSlug, draftName, stale, on
     return (
       <span className="flex flex-wrap items-center gap-x-1.5 text-xs">
         <span className="font-medium">{sourceLabel(r)}</span>
-        {r.line > 0 && r.source !== 'subscription_domain' && (
+        {r.line > 0 && r.source !== 'subscription_domain' && r.source !== 'node_addresses' && (
           <>
             <span aria-hidden className="text-muted-foreground">·</span>
             {own(r)
@@ -101,7 +101,7 @@ export function ExplainResultView({ t, response, draftSlug, draftName, stale, on
       )}
 
       {passed.map((p, i) => (
-        <p key={`p${i}`} className="text-xs text-muted-foreground">{t('admin:rules.tester.server.passed', { rule: p.rule, where: p.line > 0 ? `${sourceLabel(p)} · ${t('admin:rules.blocks.line_single', { line: p.line.toLocaleString() })}` : sourceLabel(p) })}</p>
+        <p key={`p${i}`} className="text-xs text-muted-foreground">{t('admin:rules.tester.server.passed', { rule: p.rule, where: p.line > 0 && p.source !== 'subscription_domain' && p.source !== 'node_addresses' ? `${sourceLabel(p)} · ${t('admin:rules.blocks.line_single', { line: p.line.toLocaleString() })}` : sourceLabel(p) })}</p>
       ))}
 
       {first ? (

@@ -233,12 +233,37 @@ func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domai
 	if len(bundle.ProxyGroupOrder) == 0 {
 		bundle.ProxyGroupOrder = tpl.ProxyGroupOrder
 	}
-	if preview != nil && preview.explain {
-		preview.segments = bundle.Segments
-		bundle.SharedRules = explainMarkSegments(preview.nonce, bundle.Segments)
+	// DIRECT rules for the addresses this user's entries dial go ahead of the
+	// personal rules. They ride in the personal slot rather than in the shared
+	// rules: they differ per node set, and the shared rule text is the key the
+	// analysed rule blocks are cached under (ruleBlockCache), which would
+	// otherwise churn with every group.
+	var nodeRules string
+	if bundle.DirectNodeAddresses {
+		nodeRules = strings.Join(nodeAddressDirectRules(items), "\n")
+	}
+	switch {
+	case preview != nil && preview.explain:
+		segments := bundle.Segments
 		marked := *u
 		marked.PersonalRules = explainMarkPersonal(preview.nonce, u.PersonalRules)
+		if nodeRules != "" {
+			// Marker index 1 is the generated node rules; the rule sets follow.
+			segments = append([]ruleSegment{{Kind: ruleSourceNodeAddresses, Content: nodeRules}}, segments...)
+			marked.PersonalRules = explainMarkSegment(preview.nonce, 1, nodeRules) + "\n" + marked.PersonalRules
+			bundle.SharedRules = explainMarkSegmentsFrom(preview.nonce, bundle.Segments, 2)
+		} else {
+			bundle.SharedRules = explainMarkSegments(preview.nonce, bundle.Segments)
+		}
+		preview.segments = segments
 		u = &marked
+	case nodeRules != "":
+		withNodes := *u
+		withNodes.PersonalRules = nodeRules
+		if personal := strings.TrimRight(u.PersonalRules, "\n"); strings.TrimSpace(personal) != "" {
+			withNodes.PersonalRules += "\n" + personal
+		}
+		u = &withNodes
 	}
 	lineNames, internalItems := newLineNameCatalog(items, st.SubRegionFlagPrefix, nodes)
 	items = internalItems
@@ -749,12 +774,15 @@ recv:
 }
 
 type resolvedRuleBundle struct {
-	SharedRules       string
-	ProxyGroupOrder   []string
-	ProxyGroupMembers map[string][]domain.ProxyGroupMember
-	ProxyGroupOptions map[string]domain.ProxyGroupOptions
-	SubRules          []domain.MihomoSubRule
-	RematchOutbounds  []domain.MihomoRematchOutbound
+	SharedRules string
+	// DirectNodeAddresses: an enabled rule set asked for DIRECT rules for the
+	// user's node addresses (domain.RuleSet.DirectNodeAddresses).
+	DirectNodeAddresses bool
+	ProxyGroupOrder     []string
+	ProxyGroupMembers   map[string][]domain.ProxyGroupMember
+	ProxyGroupOptions   map[string]domain.ProxyGroupOptions
+	SubRules            []domain.MihomoSubRule
+	RematchOutbounds    []domain.MihomoRematchOutbound
 	// Segments lists, in SharedRules order, where each part of it came from.
 	Segments []ruleSegment
 }
@@ -762,7 +790,7 @@ type resolvedRuleBundle struct {
 // ruleSegment is one contiguous part of the shared rule stream: either the
 // generated subscription-domain rule or the content of one rule set.
 type ruleSegment struct {
-	Kind    string // ruleSourceSubscriptionDomain or ruleSourceRuleSet
+	Kind    string // ruleSourceSubscriptionDomain, ruleSourceNodeAddresses (explain only) or ruleSourceRuleSet
 	Slug    string // rule set slug
 	Content string
 }
@@ -777,6 +805,7 @@ func (s *Service) resolveRuleBundle(ctx context.Context, tpl *domain.Template, s
 	segments := make([]ruleSegment, 0, len(slugs))
 	directSubscriptionRule := subscriptionDirectRule(st.SubBaseURL)
 	directSubscriptionRequested := false
+	directNodeAddresses := false
 	proxyGroupOrder := []string{}
 	seenOrder := map[string]bool{}
 	proxyGroupMembers := map[string][]domain.ProxyGroupMember{}
@@ -808,6 +837,7 @@ func (s *Service) resolveRuleBundle(ctx context.Context, tpl *domain.Template, s
 		if rs.DirectSubscriptionDomain && directSubscriptionRule != "" {
 			directSubscriptionRequested = true
 		}
+		directNodeAddresses = directNodeAddresses || rs.DirectNodeAddresses
 		content := strings.TrimRight(rs.Content, "\n")
 		if content == "" && len(rs.MihomoSubRules) == 0 && len(rs.MihomoRematchOutbounds) == 0 {
 			log.Warn("render: rule_set content is empty", "slug", slug)
@@ -870,7 +900,7 @@ func (s *Service) resolveRuleBundle(ctx context.Context, tpl *domain.Template, s
 	shared := strings.Join(sharedParts, "\n")
 	log.Debug("render: rules_common resolved", "total_length", len(shared), "rule_sets", len(sharedParts))
 	return resolvedRuleBundle{
-		SharedRules:     shared,
+		SharedRules: shared, DirectNodeAddresses: directNodeAddresses,
 		ProxyGroupOrder: proxyGroupOrder, ProxyGroupMembers: proxyGroupMembers, ProxyGroupOptions: proxyGroupOptions,
 		SubRules: subRules, RematchOutbounds: rematchOutbounds, Segments: segments,
 	}, nil

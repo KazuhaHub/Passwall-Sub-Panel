@@ -46,6 +46,9 @@ export function BasicsTab({ active, form, setForm, editing, readOnly, slugError,
       <Field label={t('admin:rules.field.direct_subscription_domain')} hint={t('admin:rules.hint.direct_subscription_domain')} orientation="horizontal">
         <Switch checked={form.direct_subscription_domain} disabled={readOnly} onCheckedChange={c => setForm({ ...form, direct_subscription_domain: c })} />
       </Field>
+      <Field label={t('admin:rules.field.direct_node_addresses')} hint={t('admin:rules.hint.direct_node_addresses')} orientation="horizontal">
+        <Switch checked={!!form.direct_node_addresses} disabled={readOnly} onCheckedChange={c => setForm({ ...form, direct_node_addresses: c })} />
+      </Field>
       <dl className="grid max-w-xl grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
         <dt className="text-muted-foreground">{t('admin:rules.table.used_by')}</dt>
         <dd>{usedBy.length > 0 ? usedBy.join('、') : t('admin:rules.status.no_usage')}</dd>

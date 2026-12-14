@@ -1308,7 +1308,14 @@ type RuleSet struct {
 	// The hostname is resolved at render time so changing the public URL does
 	// not leave a stale domain in a ruleset file.
 	DirectSubscriptionDomain bool
-	ProxyGroupOrder          []string
+	// DirectNodeAddresses puts DIRECT rules for the addresses the user's own
+	// subscription entries dial ahead of every other rule, personal rules
+	// included. A client never routes its own connection to a node through its
+	// rules, but a second proxy layer in front of it (a router running the same
+	// subscription) does, and would otherwise send that connection through
+	// another node. The addresses come from the render, so nothing goes stale.
+	DirectNodeAddresses bool
+	ProxyGroupOrder     []string
 	// ProxyGroupMembers optionally overrides the generated choices for an
 	// individual policy group. A nil/empty map preserves the legacy
 	// name-based defaults in render.proxyGroupChoices.

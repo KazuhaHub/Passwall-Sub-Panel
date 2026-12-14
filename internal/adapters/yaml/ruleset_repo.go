@@ -70,6 +70,7 @@ type ruleSetFile struct {
 	Sort                     int                                  `yaml:"sort"`
 	Enabled                  bool                                 `yaml:"enabled"`
 	DirectSubscriptionDomain bool                                 `yaml:"direct_subscription_domain,omitempty"`
+	DirectNodeAddresses      bool                                 `yaml:"direct_node_addresses,omitempty"`
 	ProxyGroupOrder          []string                             `yaml:"proxy_group_order"`
 	ProxyGroupMembers        map[string][]domain.ProxyGroupMember `yaml:"proxy_group_members,omitempty"`
 	ProxyGroupOptions        map[string]domain.ProxyGroupOptions  `yaml:"proxy_group_options,omitempty"`
@@ -203,6 +204,7 @@ func (r *RuleSetRepo) save(rs *domain.RuleSet, base *string) error {
 		Sort:                     rs.Sort,
 		Enabled:                  rs.Enabled,
 		DirectSubscriptionDomain: rs.DirectSubscriptionDomain,
+		DirectNodeAddresses:      rs.DirectNodeAddresses,
 		ProxyGroupOrder:          rs.ProxyGroupOrder,
 		ProxyGroupMembers:        rs.ProxyGroupMembers,
 		ProxyGroupOptions:        rs.ProxyGroupOptions,
@@ -300,6 +302,7 @@ func (r *RuleSetRepo) readFile(path string) (*domain.RuleSet, error) {
 		Sort:                     doc.Sort,
 		Enabled:                  doc.Enabled,
 		DirectSubscriptionDomain: doc.DirectSubscriptionDomain,
+		DirectNodeAddresses:      doc.DirectNodeAddresses,
 		ProxyGroupOrder:          doc.ProxyGroupOrder,
 		ProxyGroupMembers:        doc.ProxyGroupMembers,
 		ProxyGroupOptions:        doc.ProxyGroupOptions,
