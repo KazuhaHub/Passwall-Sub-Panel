@@ -2007,7 +2007,7 @@
     },
     "hint": {
       "direct_subscription_domain": "When enabled, the subscription Base URL hostname is prepended as DOMAIN-SUFFIX,<hostname>,DIRECT. Nothing is generated without a valid subscription Base URL; when disabled, subscription updates follow the other rules.",
-      "direct_node_addresses": "When enabled, DIRECT rules for the server addresses of each user's own subscription entries go ahead of every other rule (DOMAIN for a hostname, IP-CIDR for an IP). This keeps a second proxy in front of the client, such as a router running the same subscription, from sending the connection to the node through another node."
+      "direct_node_addresses": "When enabled, DIRECT rules for the server addresses of each user's own subscription entries go ahead of every other rule (DOMAIN for a hostname, IP-CIDR for an IP). This keeps a second proxy in front of the client, such as a router running the same subscription, from sending the connection to the node through another node. CDN lines and addresses that are neither an IP nor a plain hostname are skipped."
     },
     "tabs": {
       "rules": "Rules",
