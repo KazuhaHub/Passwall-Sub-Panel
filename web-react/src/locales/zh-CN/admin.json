@@ -5080,7 +5080,7 @@
       "created": "已创建",
       "deleted": "已删除",
       "delete_failed": "无法删除该服务器",
-      "test_ok": "连接 OK，3X-UI 有 {{count}} 个 inbound",
+      "test_ok": "连接 OK，{{type}} 有 {{count}} 个 inbound",
       "batch_tested": "已检测 {{count}} 台服务器",
       "batch_deleted": "已删除 {{count}} 台服务器",
       "batch_partial": "已删除 {{ok}} 台服务器，失败 {{fail}} 台",
