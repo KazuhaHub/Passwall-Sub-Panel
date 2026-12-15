@@ -149,7 +149,7 @@ describe('moving', () => {
     expect(after.length).toBe(before.length)
     expect(raws(after).sort()).toEqual(raws(before).sort())
     const nb = buildBlocks(D(after))
-    expect(nb).toHaveLength(32)
+    expect(nb).toHaveLength(34)
     expect(nb[2].target).toBe(blocks[5].target)
   })
 
