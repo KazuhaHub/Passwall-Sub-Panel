@@ -11,6 +11,7 @@ export const DEFAULT_PROXY_GROUP_ORDER = [
   '⚡ QUIC控制',
   '📡 STUN控制',
   '🇨🇳 中国大陆',
+  '🐧 腾讯',
   '💬 Ai平台',
   '📹 油管视频',
   '🎥 奈飞视频',
