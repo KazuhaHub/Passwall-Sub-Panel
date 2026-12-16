@@ -595,7 +595,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, current)
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -618,6 +618,83 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(dir, "templates", name), []byte("# customized template\n"), 0o644); err != nil {
 						t.Fatal(err)
 					}
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// tencentGroupOrderLine and tencentRulesBlock are what the 🐧 腾讯 change added
+// to the shipped rules: one proxy_group_order entry and one commented block of
+// rules ahead of the first 📢 谷歌FCM rule.
+const tencentGroupOrderLine = "  - '🐧 腾讯'\n"
+
+// rulesBeforeTencentGroup returns the official rules as shipped before the
+// 🐧 腾讯 group: the order entry and every line from the block's first comment
+// through its last rule are removed, and vv.video.qq.com goes back to its
+// former place among the 🌏 国内媒体 rules.
+func rulesBeforeTencentGroup(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	if strings.Count(body, tencentGroupOrderLine) != 1 {
+		t.Fatalf("shipped rules carry %d %q lines", strings.Count(body, tencentGroupOrderLine), tencentGroupOrderLine)
+	}
+	body = strings.Replace(body, tencentGroupOrderLine, "", 1)
+	const first = "  # Tencent goes to 🐧 腾讯"
+	const last = "  - IP-ASN,139341,🐧 腾讯,no-resolve\n"
+	start := strings.Index(body, first)
+	end := strings.Index(body, last)
+	if start < 0 || end < start {
+		t.Fatalf("Tencent block not found: start=%d end=%d", start, end)
+	}
+	body = body[:start] + body[end+len(last):]
+	// The block also moved vv.video.qq.com up from among the 🌏 国内媒体 rules.
+	const vv = "  - DOMAIN-SUFFIX,vv.video.qq.com,🌏 国内媒体\n"
+	const before = "  - DOMAIN-SUFFIX,v.smtcdns.com,🌏 国内媒体\n"
+	if strings.Count(body, before) != 1 || strings.Contains(body, vv) {
+		t.Fatalf("cannot restore vv.video.qq.com to its former place")
+	}
+	return []byte(strings.Replace(body, before, before+vv, 1))
+}
+
+func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeTencentGroup(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "7f3b73bb21ae61a1beae3563bd6b5a37c77f3f2535d46685f6d894f289e10136"},
+		{"CRLF", previousCRLF, "9f70fd7f5ed1969ce8017a7f1a56990b9c9a2c7b7f088810b9e9430f38197777"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
 				}
 				previous := append([]byte(nil), source.body...)
 				want := current

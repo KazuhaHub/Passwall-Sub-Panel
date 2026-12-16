@@ -155,7 +155,33 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedPrunedRules(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedDirectNodeAddresses(configDir)
+	if err := upgradeUnmodifiedDirectNodeAddresses(configDir); err != nil {
+		return err
+	}
+	return upgradeUnmodifiedTencentGroup(configDir)
+}
+
+// upgradeUnmodifiedTencentGroup adds the 🐧 腾讯 selector (default DIRECT) and
+// its GEOSITE/IP-ASN rules to an untouched official ruleset. Connections made
+// straight to a Tencent IP outside GEOIP CN, such as the Singapore servers
+// WeChat accounts registered abroad use, otherwise fall through to 🐟 漏网之鱼
+// and the proxy. The rules sit after the ad-blocking and app-cleanup rules, so
+// no rejected host changes.
+func upgradeUnmodifiedTencentGroup(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with direct_node_addresses, before 🐧 腾讯.
+			"7f3b73bb21ae61a1beae3563bd6b5a37c77f3f2535d46685f6d894f289e10136",
+			"9f70fd7f5ed1969ce8017a7f1a56990b9c9a2c7b7f088810b9e9430f38197777",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedDirectNodeAddresses turns on DIRECT rules for the user's
@@ -281,6 +307,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"b7b10358378847a2f3d5e7f37d0a4d1d43fa9724e07a659b7646afec10859342",
 			// Pruned rules, before direct_node_addresses; same reason.
 			"40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa",
+			// direct_node_addresses, before the 🐧 腾讯 group; same reason.
+			"7f3b73bb21ae61a1beae3563bd6b5a37c77f3f2535d46685f6d894f289e10136",
 		}},
 	}
 	for i := range updates {
