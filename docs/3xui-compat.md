@@ -26,7 +26,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 S-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.6.10** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.6.10（2026-12-04 UTC，官方 linux/amd64 容器）分别实机验证；未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
+| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.6.11** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.6.11（2026-12-16 UTC，上游源码构建，linux/amd64）分别实机验证；未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
 
 > S-UI 侧没有 `min_sui`：上限验过了，但「支持到多旧」从来没有人确立过，而 `CheckSUI` 只对**显式发布过的** floor 报 too_old。
 
@@ -75,6 +75,30 @@ Ubuntu 26.04 主机，端口只绑 127.0.0.1）经 `third-party.sh` 启动。PSP
 
 未验证：历史 PSP 二进制（不含此修复的构建不应搭配 3.12.0）、已有数据库升级、完整代理
 流量。
+
+### 2026-12-16 UTC / S-UI 1.6.11 → V4 已测上限 1.6.11
+
+[S-UI v1.6.11](https://github.com/alireza0/s-ui/releases/tag/v1.6.11)（tag 提交
+`6c0724a2`，sing-box 1.14.9，Go 1.27.5）。`v1.6.10..v1.6.11`（29 个文件）的源码审阅中，
+`database/model/`、`api/apiV2Handler.go` 与 `middleware/` 未动，PSP 使用的路由、Token 认证和
+Client/Inbound 模型未变。两处改动挨着 PSP 的调用路径但碰不到它：
+
+- `/apiv2/save` 新增 `configBase`：从过期页面保存全局 `config` 对象会被拒绝（#1374）。只对
+  `config` 对象生效，且不带 `configBase` 时照常接受；PSP 只保存 `clients`、`inbounds`、`tls`。
+  `load` 的返回多了一个附加的 `configStamp` 键，PSP 不读。
+- `X-Forwarded-*` 只信任新设置项 `trustedProxies`，默认只有本机回环。影响登录日志、登录限流和
+  Cookie 的 Secure 判断，不影响 Token 请求；反向代理不在同一主机的部署需要自己把代理地址加进去
+  （已写进 1.6.11 advisory）。
+
+其余是 S-UI 自身功能：交互式管理员重置、命令行设置证书/私钥、Hysteria2 外部链接保留
+Gecko/BBR、Naive 分享链接保留 UDP over TCP。
+
+上游 v1.6.11 源码构建（upstream `test` 构建标签、占位前端、全新 SQLite、内核 running）上，
+`third-party-sui-live` 的 `TestLive_SUISurface` 通过，无需修改 S-UI 适配器。官方镜像的层下载在
+审阅主机上不可达，所以没有本地执行容器；CI 默认镜像固定到
+`ghcr.io/alireza0/s-ui:v1.6.11`（`sha256:471d10ce…`），由每周的 third-party 任务实跑。证据见
+[s-ui-1.6.11.json](compat/evidence/s-ui-1.6.11.json)。V3 线未重测，`docs/compat/v3.json` 仍保持
+1.6.7。未验证：反向代理后的 trustedProxies 行为、订阅链接改动、已有数据库升级与完整代理流量。
 
 ### 2026-12-04 UTC / S-UI 1.6.10 → V4 已测上限 1.6.10
 

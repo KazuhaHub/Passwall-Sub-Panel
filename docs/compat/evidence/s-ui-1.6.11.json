@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-16T05:15:00Z",
+  "scope": "current V4 source adapter against an isolated upstream source build of S-UI v1.6.11",
+  "psp_commit_note": "fix/xui-3.12-disable-reenable at 56f15fe5 (PR #467); its S-UI adapter is identical to origin/main, which also passed the same test against the same panel.",
+  "upstream": {
+    "version": "1.6.11",
+    "commit": "6c0724a2115c018aba905899acd70ad0f6bf03ad",
+    "release_url": "https://github.com/alireza0/s-ui/releases/tag/v1.6.11",
+    "sing_box_version": "1.14.9",
+    "core_state": "running"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "database": "fresh isolated SQLite (SUI_DB_FOLDER), sequential tests clean up their objects",
+    "authentication": "Token header; token row inserted the same way deploy/compat/backends/third-party.sh does, then the panel restarted",
+    "build_profile": "upstream build-tags.sh 'test' profile and ldflags, no Naive outbound",
+    "web_content": "placeholder web/html/index.html; production API and core unchanged"
+  },
+  "ci_image": "ghcr.io/alireza0/s-ui:v1.6.11@sha256:471d10ced4600a158cac86c057ef108410137219939b59838303744008e6db74",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The review host could resolve the image index digest from ghcr.io but could not download its layers, so the same upstream tag was built from source instead. The pinned tag@digest is exercised by the weekly third-party job.",
+  "command": "go test -json -count=1 ./internal/adapters/sui -run '^TestLive_SUI'",
+  "log_sha256": "97b7b4c51e05d27d02da641a93057e83d06b61ab291aae9e0f791dfd785b4332",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-sui-live",
+  "result": {
+    "profile": "third-party-sui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_SUISurface"
+    ],
+    "passed": [
+      "TestLive_SUISurface"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [],
+    "notApplicable": []
+  },
+  "surface_review": {
+    "method": "git diff v1.6.10..v1.6.11 (29 files)",
+    "unchanged_for_psp": [
+      "api/apiV2Handler.go",
+      "database/model/",
+      "middleware/"
+    ],
+    "touched": [
+      "api/apiService.go, service/config.go, service/setting.go: /apiv2/save accepts configBase and refuses a stale save of the 'config' object only; an empty configBase is accepted. load adds an additive configStamp key (#1374)",
+      "api/session.go, api/trusted_proxies.go, service/trusted_proxies.go, web/web.go: X-Forwarded-* believed only from the trustedProxies setting, loopback by default",
+      "cmd/, s-ui.sh, service/user.go: interactive admin reset with password confirmation, CLI cert/key paths, password strength warning",
+      "sub/clashService.go, util/genLink.go, util/linkToJson.go: Hysteria2 Gecko/BBR and Naive UDP-over-TCP kept in share links",
+      "go.mod/go.sum, config/version: sing-box 1.14.9, Go 1.27.5, dependency bumps"
+    ],
+    "conclusion": "every /apiv2 route, Token header handling, Client/Inbound model and request field used by PSP is unchanged between 1.6.10 and 1.6.11; PSP only saves clients, inbounds and tls objects"
+  },
+  "limits": [
+    "Adapter-surface evidence only; no historical PSP binary verification.",
+    "The official container image was not executed locally.",
+    "No existing database upgrade verification.",
+    "No full proxy dataplane or quota enforcement verification.",
+    "trustedProxies behaviour behind a reverse proxy, the admin reset CLI and subscription link changes were not exercised.",
+    "Only linux/amd64 was run."
+  ]
+}

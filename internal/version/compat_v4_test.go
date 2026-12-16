@@ -244,7 +244,7 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if err := fetchAndApplyAll(context.Background(), sources); err != nil {
 		t.Fatal(err)
 	}
-	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.12.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.6.10" {
+	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.12.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.6.11" {
 		t.Fatal("runtime did not apply the V4 XUI/SUI bounds")
 	}
 	if a, ok := LookupXUIAdvisory("v3.7.0"); !ok || a.AffectsXray || a.Text == "" {
@@ -288,19 +288,19 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if a, ok := LookupSUIAdvisory("v1.6.7"); !ok || a.AffectsXray || a.Severity != "info" || a.Text == "" {
 		t.Fatal("runtime lost the SUI 1.6.7 unchanged-core advisory")
 	}
-	for _, v := range []string{"1.6.8", "1.6.9", "1.6.10"} {
+	for _, v := range []string{"1.6.8", "1.6.9", "1.6.10", "1.6.11"} {
 		wantXray := v != "1.6.8"
 		if a, ok := LookupSUIAdvisory("v" + v); !ok || a.AffectsXray != wantXray || a.Severity != "info" || a.Text == "" {
 			t.Fatalf("runtime lost the SUI %s advisory", v)
 		}
 	}
-	for _, v := range []string{"1.6.7", "1.6.10"} {
+	for _, v := range []string{"1.6.7", "1.6.10", "1.6.11"} {
 		if got := CheckSUI(v); got != CompatSupported {
 			t.Fatalf("reviewed SUI %s status=%v, want supported", v, got)
 		}
 	}
-	if got := CheckSUI("1.6.11"); got != CompatUntested {
-		t.Fatalf("unreviewed SUI 1.6.11 status=%v, want untested", got)
+	if got := CheckSUI("1.6.12"); got != CompatUntested {
+		t.Fatalf("unreviewed SUI 1.6.12 status=%v, want untested", got)
 	}
 
 	// The snapshot stores the VALIDATED DOCUMENTS and their digests, not bare
