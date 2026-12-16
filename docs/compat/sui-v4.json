@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "product": "sui",
-  "revision": 6,
-  "issued_at": "2026-11-03T22:15:00Z",
-  "expires_at": "2027-11-03T22:15:00Z",
+  "revision": 7,
+  "issued_at": "2026-12-04T10:51:00Z",
+  "expires_at": "2027-12-04T10:51:00Z",
   "applies_to_psp": {
     "min": "4.0.0",
     "max": "4.99.99"
@@ -13,8 +13,8 @@
     {
       "psp_min": "4.0.0",
       "psp_max": "4.99.99",
-      "max_tested_sui": "1.6.7",
-      "notes": "S-UI 1.6.7 LIVE-PANEL VERIFIED (2026-11-03 UTC) using PSP source 36c4c7a7959070ab0fbd0dcbf88c6a1fc1156a0b (V4) and release/v3 source 43cd70ebcf6955ad8debfa1dcae29d42d2b2971e against upstream tag 3c38b80172d4a6cbfcce9fd224a899d8b126d440 / sing-box 1.14.4. Both lines passed TestLive_SUISurface; V3 also passed TestLive_SUIBulkSetEnabled with UUID preservation, idempotency and missing-client handling. Fresh isolated SQLite on darwin/arm64, Go 1.27.3, upstream test build profile; placeholder SPA only, no Naive outbound. The /apiv2 routes, Token header handling, Client/Inbound models and request fields used by PSP are unchanged between 1.6.6 and 1.6.7. The touched service paths rebuild S-UI's stored subscription links, bind initUsers ids as query parameters, emit the new Hysteria2 realm subscription fields and implement panel self-update; no adapter change, S-UI minimum or additional optional capability is claimed. Hysteria2 realm and panel self-update were not verified as PSP features. Historical binaries, existing database upgrades, full proxy traffic and quota enforcement were not tested. Evidence: docs/compat/evidence/s-ui-1.6.7.json."
+      "max_tested_sui": "1.6.10",
+      "notes": "S-UI 1.6.10 LIVE-PANEL VERIFIED (2026-12-04 UTC) using PSP source origin/main 35190371 plus the 3X-UI disable read-back fix on branch fix/xui-3.12-disable-reenable (the S-UI adapter is untouched) against upstream tag 1a25db5f0c103ab8411bc601efcffea16d2a242c / sing-box 1.14.7. TestLive_SUISurface passed through third-party-sui-live. Official container ghcr.io/alireza0/s-ui:v1.6.10 (sha256:f83daee60412465a3d2c39502ab4e01a153caa8d9c4fe40136ac1da73ccd7dc6) on linux/amd64, Go 1.27.4, fresh isolated SQLite, Token header authentication, driven by deploy/compat/backends/third-party.sh. Source review of v1.6.7..v1.6.10 (79 files): the /apiv2 routes, Token header handling and Client model used by PSP are unchanged. The one model change is 1.6.8's Inbound.enable (database/model/inbounds.go), whose UnmarshalJSON treats a missing enable as true; PSP never sends it, so a PSP edit of an inbound re-enables one an operator disabled in S-UI (recorded in the 1.6.8 advisory, no adapter change claimed). 1.6.8 adds an additive Inbound enable field that PSP neither sends nor reads (PSP still reports every S-UI inbound as enabled and rejects enable=false); 1.6.9 upgrades sing-box to 1.14.6 and Go to 1.27.4, bumps dependencies for security fixes, adds Clash ws headers, validates TLS certificate/key pairs when settings are saved and runs quick_check on database import; 1.6.10 upgrades sing-box to 1.14.7, makes backup restore clear TLS paths the server cannot load and report the panel address, fixes IP-literal SNI and bracketed IPv6 domain matching and makes s-ui.sh start/stop wait. No adapter change, S-UI minimum or additional optional capability is claimed. Subscription features, backup restore, panel self-update and per-inbound disable were not verified as PSP features. Historical binaries, existing database upgrades, full proxy traffic and quota enforcement were not tested. Evidence: docs/compat/evidence/s-ui-1.6.10.json."
     }
   ],
   "sui_advisories": {
@@ -57,6 +57,21 @@
       "severity": "info",
       "affects_xray": false,
       "text": "S-UI 1.6.7 保持内置 sing-box 1.14.4，没有内核版本升级。新增 Hysteria2 realm（NAT traversal）/hysteria-realm 服务、订阅节点名移除客户端 remark 前缀的开关，以及面板内检查和执行 S-UI 自更新；安全修复包括 initUsers 查询参数绑定、订阅标题控制字符过滤、HTTP 安全头与发布 URL 校验。PSP 自行渲染订阅，不消费 S-UI 的节点名前缀设置；Hysteria2 realm 和面板自更新不在 PSP 已支持范围内。PSP 已在 v1.6.7 的真实临时面板上验证 Token、状态、入站及客户端完整读写，V3 批量启停与 UUID 保留也通过，无需修改适配器。本次未验证已有数据库升级、历史发布二进制、完整代理流量或配额执法。"
+    },
+    "1.6.8": {
+      "severity": "info",
+      "affects_xray": false,
+      "text": "S-UI 1.6.8 保持内置 sing-box 1.14.4，没有内核版本升级。新增入站启用/停用开关：停用的入站会从运行中的内核移除并断开已有会话，入站列表同时返回 enable 字段（缺省视为启用）。PSP 既不发送也不读取该字段，仍把所有 S-UI 入站显示为启用，且仍拒绝 enable=false。由于缺省视为启用，PSP 每次保存该入站都会把在 S-UI 里停用的入站重新启用；请勿在 S-UI 面板里停用由 PSP 管理的入站。/apiv2、Token 认证和 Client 模型未变。其余变更为 SQLite JSON 函数对 BLOB 列先转 TEXT、HTTP/HTTPS/SOCKS5 分享链接、订阅中的 ECH 与 Hysteria2 gecko、按 User-Agent 选择订阅格式、域名校验及系统信息新增 coreVersion，均属 S-UI 自身或附加项；PSP 自行渲染订阅。已随 1.6.10 的源码审阅与官方容器实测一并覆盖，无需修改适配器。本次未验证已有数据库升级、历史发布二进制、完整代理流量或配额执法。"
+    },
+    "1.6.9": {
+      "severity": "info",
+      "affects_xray": true,
+      "text": "S-UI 1.6.9 将 sing-box 升到 1.14.6、Go 升到 1.27.4，并包含依赖安全更新。新增 Clash 订阅的 ws 请求头；保存设置时校验 TLS 证书与私钥是否成对；导入数据库时执行 quick_check。这些都属于 S-UI 自身的订阅与设置实现，PSP 自行渲染订阅，/apiv2 路由、Token 认证和 Client/Inbound 模型未变。升级会重启 sing-box，请按维护窗口操作。已随 1.6.10 的源码审阅与官方容器实测一并覆盖，无需修改适配器；本次未验证已有数据库升级、历史发布二进制、完整代理流量或配额执法。"
+    },
+    "1.6.10": {
+      "severity": "info",
+      "affects_xray": true,
+      "text": "S-UI 1.6.10 将 sing-box 升到 1.14.7。备份恢复现在会清除服务器无法加载的 TLS 路径并提示面板地址；修复域名为 IP 字面量（含带方括号的 IPv6）时的 SNI 与域名匹配，s-ui.sh 的 start/stop 改为等待完成。这些均为 S-UI 自身行为，v1.6.7..v1.6.10 的源码审阅中，PSP 使用的 /apiv2 路由、Token 认证及 Client 模型未变；唯一的模型变化是 1.6.8 新增的入站 enable 字段（见 1.6.8 说明）。PSP 已在官方 v1.6.10 容器的真实临时面板上验证 Token、状态、入站及客户端读写，无需修改适配器。升级会重启 sing-box；本次未验证已有数据库升级、历史发布二进制、备份恢复、完整代理流量或配额执法。"
     }
   }
 }

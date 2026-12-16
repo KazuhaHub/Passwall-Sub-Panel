@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "product": "3x-ui",
-  "revision": 6,
-  "issued_at": "2026-10-25T23:50:00Z",
-  "expires_at": "2027-10-25T23:50:00Z",
+  "revision": 7,
+  "issued_at": "2026-12-04T10:51:00Z",
+  "expires_at": "2027-12-04T10:51:00Z",
   "applies_to_psp": {
     "min": "4.0.0",
     "max": "4.99.99"
@@ -14,8 +14,8 @@
       "psp_min": "4.0.0",
       "psp_max": "4.99.99",
       "min_xui": "3.4.2",
-      "max_tested_xui": "3.11.0",
-      "notes": "3X-UI 3.11.0 verification used PSP source e809f871 (origin/main) against an upstream source build of tag v3.11.0 (commit c621ba90) on darwin/arm64 with a fresh isolated SQLite panel and Go 1.27.3. All nine required adapter tests passed; the two fail2ban probes remain N/A. The panel reported panelVersion=3.11.0 and answered every PSP route; the bundled Xray 26.10.21 binary has no darwin build, so core state was 'error' for the whole run and no test depended on it — the compat claim is about the adapter surface, which is what PSP talks to. Supplementary probes confirmed the 3.10.0 Shadowsocks-2022 validators are unchanged (chacha20 and wrong-length keys still refused) and that a PSP client update survives the new KeepAliveValue type plus the new clientHostRuleIds column without losing the UUID or the enable flag. Source review of v3.10.2..v3.11.0 (640 files) found no route PSP calls added, removed or renamed: /inbounds/*, /clients/*, /server/* and /xray/* are untouched, and the new routes (clients/get/subId, inbounds/amneziawgKernelReadiness) are additive. The new validators cover XDRIVE, TUIC relay emails and AmneziaWG keepalive ranges, none of which PSP builds. The CI image is pinned to the reviewed 3.11.0 multi-arch digest. Evidence: docs/compat/evidence/3x-ui-3.11.0.json. This is adapter-surface evidence, not historical PSP binary, existing-database upgrade or full proxy dataplane verification."
+      "max_tested_xui": "3.12.0",
+      "notes": "3X-UI 3.12.0 LIVE-PANEL VERIFIED (2026-12-04 UTC) using PSP source origin/main 35190371 plus the UpdateClient disable read-back fix on branch fix/xui-3.12-disable-reenable against the official container ghcr.io/mhsanaei/3x-ui:v3.12.0 (sha256:5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5, linux/amd64, upstream tag v3.12.0 commit 0ed4e0355cf1fe94a396d60cb637745a2ded28ec, Xray 26.11.9) with a fresh isolated SQLite panel, driven by deploy/compat/backends/third-party.sh. third-party-3xui-live passed all ten required adapter tests (the nine earlier ones plus TestLive_XUIDisableSurvivesQuotaSweep); the two fail2ban probes remain N/A. ADAPTER CHANGE REQUIRED: 3.12.0 (upstream #6987, renewalReenables) makes /clients/update re-enable a client the quota sweep disabled whenever totalGB/expiryTime leave a usable window, regardless of enable=false in the request body. PSP's pushed cap always leaves such a window, so without the fix a PSP disable (an exhausted user, or an admin disable with quota headroom) came back enabled on 3.12.0 while 3.11.0 held. UpdateClient now reads the client back after a disable and resends once when the panel re-enabled it; this holds on 3.12.0 and on 3.11.0. The confirmation never fails an update that applied: a failed read-back or a disable that still does not hold is logged and left to the next traffic poll. PSP builds without this fix must not be paired with 3X-UI 3.12.0. Source review of v3.11.0..v3.12.0 (957 files, 580 Go) found every route PSP calls unchanged in method and auth; the new routes (clients/get and update/del by query, attachCandidates, usageHistory, HWID block, trafficSnapshot, overviewHistory, networkInterfaces, realityWatch, the MCP endpoint which is off by default) are additive. /clients/update is now a partial update (an omitted key keeps the stored value); PSP sends the full field set, an empty flow keeps the stored per-inbound flow and an omitted comment is preserved. New validators (email '.' and '..', reset period capped at a century, env: references and TLS certificate files on inbound save, an inbound may not bind the panel web or subscription port) do not match PSP payloads. Models are additive (Inbound.preserveClientTraffic, snapshot_revision triggers, wireguardDevices and wgDeviceLimit, ClientHwid.blocked, new tables); login now clears the session on success and applies a per-IP limiter, and first-user seeding is unchanged. The CI image is pinned to the reviewed 3.12.0 multi-arch digest. Evidence: docs/compat/evidence/3x-ui-3.12.0.json. This is adapter-surface evidence, not historical PSP binary, existing-database upgrade or full proxy dataplane verification."
     }
   ],
   "xui_advisories": {
@@ -63,6 +63,11 @@
       "severity": "warning",
       "affects_xray": true,
       "text": "3X-UI 3.11.0 升级内置 Xray-core 到 26.10.21 并重启内核，新增 XDRIVE、Lua 噪声脚本、finalmask 源 IP 过滤与 XDNS over DoH；AMNEZIAWG 入站可选择 Linux 内核态数据面。PSP 使用的 /panel/api 路由、客户端字段和 Token 认证均未变，当前 v4 适配器已在真实 3.11.0 面板上通过全部九项必需测试，无需修改适配器。升级时请注意：新建数据库的首个面板用户改为随机账号密码并只打印一次到日志（不再是固定默认对），请从启动日志获取；反向代理后的客户端地址改由 X-Forwarded-For 的代理端决定，客户端自带的 X-Real-IP 不再被信任，PSP 的 Token 请求不受影响，但若你在 3X-UI 前用自建代理且日志里的来源地址变了，属预期；客户端新增 clientHostRuleIds（按 host 绑定）与 keepAlive 范围值（仅 AmneziaWG），PSP 不发送这两个字段，面板会保留原值。XDRIVE、AmneziaWG 内核态、TUIC relay 与 Per-Client Hosts 不属于 PSP 已支持的 3X-UI 功能。已测上限仅覆盖当前 v4 适配器与全新隔离面板，不代表历史发布二进制、已有数据库升级或完整代理链路验证。"
+    },
+    "3.12.0": {
+      "severity": "warning",
+      "affects_xray": true,
+      "text": "3X-UI 3.12.0 升级内置 Xray-core 到 26.11.9 并重启内核。**重要**：3.12.0 新增的续期重启逻辑（上游 #6987）会在 /clients/update 里把被配额扫描停用的客户端重新启用，只要请求里的 totalGB / expiryTime 留有可用窗口，即使请求体带 enable:false 也一样；PSP 推送的流量上限始终留有余量，因此旧版 PSP 对 3.12.0 面板执行的停用（用户流量耗尽，或管理员在仍有余量时停用）会被面板改回启用，直到下一次流量轮询（默认 5 分钟）再次推送才生效。当前 PSP 适配器在停用后读回并必要时重发一次，已在真实 3.12.0 与 3.11.0 面板上验证有效；请勿把不含此修复的 PSP 构建配合 3X-UI 3.12.0 使用。PSP 使用的 /panel/api 路由、字段与 Token 认证未变，当前 v4 适配器已在官方 3.12.0 容器上通过全部十项必需测试。升级时请注意：/clients/update 改为部分更新，省略的字段保留面板原值，PSP 发送完整字段不受影响；新增入站校验（环境变量引用与 TLS 证书文件存在性、入站不得绑定面板 Web/订阅端口）、重置周期上限一个世纪、面板登录按来源地址限流且成功登录后会话重建；新增的 MCP 端点默认关闭，新增 HWID 封禁、使用历史、网络接口等接口对 PSP 都是附加项。已测上限仅覆盖当前 v4 适配器与全新隔离面板，不代表历史发布二进制、已有数据库升级或完整代理链路验证。"
     }
   }
 }

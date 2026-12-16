@@ -15,10 +15,10 @@ deploy/compat/backends/third-party.sh down   # removes only this case's containe
 Measured on `ghcr.io/mhsanaei/3x-ui:3.8.5` (Xray 26.9.9) and
 `ghcr.io/alireza0/s-ui:v1.6.6`, from an empty host:
 
-The current S-UI review is **1.6.7**. It used an upstream source build because no
-local container runtime was available; the Linux/amd64 image pinned in CI carries
-the same release tag and is exercised by the weekly `third-party` job. See
-[S-UI 1.6.7 evidence](../../../docs/compat/evidence/s-ui-1.6.7.json).
+The current S-UI review is **1.6.10**. It was run from the official
+`ghcr.io/alireza0/s-ui:v1.6.10` container (linux/amd64), the same image pinned in CI
+and exercised by `third-party-isolated`. See
+[S-UI 1.6.10 evidence](../../../docs/compat/evidence/s-ui-1.6.10.json).
 
 `env` prints `export` statements, because the documented way to consume it is
 `eval` and the consumer is a **child** process: `go test` inherits the exported
@@ -31,7 +31,7 @@ workflow re-checks them with `printenv`, which is a child too.
 
 | Suite | Pass | N/A | Fail |
 | --- | --- | --- | --- |
-| 3X-UI adapter | 9 | 2 | 0 |
+| 3X-UI adapter | 10 | 2 | 0 |
 | S-UI adapter | 1 | 0 | 0 |
 
 CI pins the current tested ceilings recorded separately in
@@ -52,6 +52,14 @@ container pin (which does carry a working core) moves with the ceiling. CI did
 not actually exercise it at first: the job was skipped on the #302 PR and then
 failed on every main commit (see the random-first-user item below). The first
 passing run against the pinned digest was workflow run 43377699643. See [3.11.0 evidence](../../../docs/compat/evidence/3x-ui-3.11.0.json).
+
+The current **3.12.0** review ran the official `ghcr.io/mhsanaei/3x-ui:v3.12.0`
+container (linux/amd64, Xray 26.11.9) through this launcher, with ports bound to
+127.0.0.1 and the data directory chowned through `docker exec` rather than sudo
+because the host is shared. All ten required adapter tests passed — the nine earlier
+ones plus `TestLive_XUIDisableSurvivesQuotaSweep`, which guards the 3.12.0 behaviour
+where `/clients/update` re-enables a quota-disabled client despite `enable:false` —
+and the two fail2ban probes are N/A. See [3.12.0 evidence](../../../docs/compat/evidence/3x-ui-3.12.0.json).
 
 ## The two probes that skip, and why a waiver has to be REQUIRED to count
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/keyedmutex"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/safehttp"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/version"
@@ -911,7 +912,70 @@ func (c *Client) UpdateClient(ctx context.Context, spec ports.ClientSpec) error 
 		return err
 	}
 	path := "/panel/api/clients/update/" + url.PathEscape(spec.Email)
-	return c.mutateWithRetry(ctx, path, json.RawMessage(clientJSON))
+	if err := c.mutateWithRetry(ctx, path, json.RawMessage(clientJSON)); err != nil {
+		return err
+	}
+	if spec.Enable {
+		return nil
+	}
+	c.confirmDisabled(ctx, spec.Email, path, json.RawMessage(clientJSON))
+	return nil
+}
+
+// confirmDisabled makes a disable stick on 3X-UI 3.12.0+, which can turn it
+// straight back on.
+//
+// 3.12.0 (upstream #6987, renewalReenables in client_renewal_reenable.go)
+// re-enables a client on /clients/update when the panel's own quota sweep had
+// switched it off and the body's totalGB/expiryTime leave a usable window —
+// whatever the body says about enable. PSP always pushes a window: the cap is
+// panel counter + headroom, and even an exhausted user gets the one-byte
+// sentinel above the counter (domain.PanelQuotaCap, user.TrafficFloorBytes). So
+// a user PSP suspends, or an admin disables while quota remains, came back on
+// after a single push and stayed on until the next traffic poll noticed the
+// drift. Measured against the official 3.12.0 image; 3.11.0 keeps the disable.
+//
+// The re-enable fires only while the panel's traffic row is itself off, so an
+// identical second push lands on an enabled row and holds. That is the whole
+// remedy: read back, and resend once if the panel flipped it. A panel that
+// never flips it (every version before 3.12.0) costs one extra read per
+// disable, which is rare next to enabled pushes.
+//
+// IT NEVER FAILS THE UPDATE. By the time it runs the update has applied — a
+// UUID rotation, a new cap — and an error here would read to the caller as
+// "nothing changed" (RotateClientUUID, for one, would then keep the old UUID
+// in ownership). A read-back that fails, or a disable that still does not
+// hold, is logged and left to the traffic poll, whose lifecycle comparison
+// sees enable drift and pushes again — the behaviour before this existed.
+//
+// It cannot tell the panel's re-enable from another writer (an operator in the
+// 3X-UI UI, a second PSP instance) enabling the client between the push and
+// the read; the per-process email lock does not cover those. It then re-asserts
+// PSP's disable, which is what the next poll would do anyway.
+func (c *Client) confirmDisabled(ctx context.Context, email, path string, body json.RawMessage) {
+	for attempt := 0; ; attempt++ {
+		cur, err := c.GetClient(ctx, email)
+		if err != nil {
+			log.Warn("xui: could not read back a disabled client; the next traffic poll re-checks it",
+				"email", email, "err", err)
+			return
+		}
+		if cur == nil || !cur.Enable {
+			return
+		}
+		if attempt == 1 {
+			log.Warn("xui: panel kept a client enabled after two disable pushes; the next traffic poll re-checks it",
+				"email", email)
+			return
+		}
+		log.Warn("xui: panel re-enabled a client PSP disabled; pushing the disable again",
+			"email", email)
+		if err := c.mutateWithRetry(ctx, path, body); err != nil {
+			log.Warn("xui: resending a disable failed; the next traffic poll re-checks it",
+				"email", email, "err", err)
+			return
+		}
+	}
 }
 
 // DelClientByEmail deletes the client by its panel-wide email key (POST

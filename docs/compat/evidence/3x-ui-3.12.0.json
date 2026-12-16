@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-04T10:51:00Z",
+  "scope": "current PSP source adapter plus the UpdateClient disable read-back fix against the official 3X-UI v3.12.0 Linux container",
+  "psp_commit_note": "fix/xui-3.12-disable-reenable (this change) on 35190371 (origin/main) plus the working tree of the commit that adds this file: the UpdateClient disable confirmation and TestLive_XUIDisableSurvivesQuotaSweep.",
+  "upstream": {
+    "version": "3.12.0",
+    "commit": "0ed4e0355cf1fe94a396d60cb637745a2ded28ec",
+    "release_url": "https://github.com/MHSanaei/3x-ui/releases/tag/v3.12.0",
+    "build": "official release container",
+    "xray_core_module": "v1.260327.1-0.20261109052709-676eaf66f8f0",
+    "xray_version": "26.11.9"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.4",
+    "host": "Ubuntu 26.04",
+    "runtime": "official container run through deploy/compat/backends/third-party.sh, ports published on 127.0.0.1 only; file ownership fixed with docker exec instead of sudo because the host is shared",
+    "database": "fresh isolated SQLite",
+    "authentication": "Bearer API token created through the launcher"
+  },
+  "ci_image": "ghcr.io/mhsanaei/3x-ui:v3.12.0@sha256:5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5",
+  "ci_image_locally_executed": true,
+  "ci_image_execution_method": "Pulled and executed locally by deploy/compat/backends/third-party.sh from the exact tag@digest pinned in CI; the launcher also started the pinned S-UI 1.6.10 image.",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/xui -run '^TestLive_'",
+  "log_sha256": "0a29a5f1f1c21b647158c13c5d8e8107b78b01dce7003c01044a4b67d8bdbb60",
+  "checker": "deploy/compat/check-go-results.mjs --profile third-party-3xui-live",
+  "result": {
+    "profile": "third-party-3xui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/xui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "passed": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_XUIConnectionLimits/an_unrelated_update_does_not_wipe_the_device_cap",
+      "TestLive_XUIConnectionLimits/create_carries_both_caps",
+      "TestLive_XUIConnectionLimits/update_carries_both_caps",
+      "TestLive_XUIConnectionLimits/zero_clears_both_caps",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_admin_disable_holds_while_quota_remains",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_exhausted_user_stays_suspended",
+      "TestLive_XUITrafficFloorMatrix/an_exhausted_user_is_cut_the_moment_they_move_traffic",
+      "TestLive_XUITrafficFloorMatrix/first_period,_deep_into_quota",
+      "TestLive_XUITrafficFloorMatrix/first_period,_past_half_quota",
+      "TestLive_XUITrafficFloorMatrix/fresh_period,_zero_used,_aged_client",
+      "TestLive_XUITrafficFloorMatrix/the_pushed_cap_does_not_move_as_traffic_accrues"
+    ],
+    "notApplicable": [
+      {
+        "test": "TestLive_Fail2banStatus",
+        "reason": "needs a fail2ban endpoint the 3X-UI image does not run; not part of the panel-backed surface"
+      },
+      {
+        "test": "TestLive_Fail2banStatusUnknownRouteIsUnsupported",
+        "reason": "same fail2ban endpoint as TestLive_Fail2banStatus"
+      }
+    ]
+  },
+  "behaviour_finding": {
+    "summary": "3.12.0 re-enables a quota-disabled client on /clients/update even when the body says enable:false; PSP's disable did not stick before the fix.",
+    "upstream_change": "commit dbb621298 (#6987) added renewalReenables in internal/web/service/client_renewal_reenable.go, called from client_crud.go:799: /clients/update re-enables a client the quota sweep disabled whenever totalGB/expiryTime leave a usable window, regardless of enable:false in the request body.",
+    "psp_impact": "PSP's pushed cap (panel counter plus headroom, a 1-byte sentinel when exhausted) always leaves such a window, so before the fix a PSP disable (an exhausted user, or an admin disable with quota headroom) came back enabled on 3.12.0. Measured with a probe on the official 3.12.0 image (both cases re-enabled) and on 3.11.0 (both held). A second identical push holds.",
+    "fix": "UpdateClient in internal/adapters/xui/client.go reads the client back after a disable and resends once (confirmDisabled).",
+    "negative_check": "With confirmDisabled bypassed, TestLive_XUIDisableSurvivesQuotaSweep failed on 3.12.0 for both cases; with it, the test passes on 3.12.0 and on 3.11.0."
+  },
+  "source_review": {
+    "method": "git diff v3.11.0..v3.12.0 on the official tagged source",
+    "changed_files": 957,
+    "changed_go_files": 580,
+    "findings": [
+      "Every route PSP calls is unchanged in method and auth",
+      "Additive routes unused by PSP: clients/get and clients update/del by query, attachCandidates, usageHistory, HWID block, trafficSnapshot, overviewHistory, networkInterfaces, realityWatch, and an MCP endpoint that is off by default",
+      "/clients/update is now a partial update (an omitted key keeps the stored value); PSP sends the full field set so it is unaffected; an empty flow keeps the stored per-inbound flow and an omitted comment is preserved",
+      "New validators (email '.' and '..', reset period capped at a century, env: references and TLS certificate files on inbound save, an inbound may not bind the panel web or subscription port) do not match PSP payloads",
+      "Models are additive: Inbound.preserveClientTraffic, snapshot_revision triggers on inbounds and clients, wireguardDevices and wgDeviceLimit, ClientHwid.blocked, new tables",
+      "Login clears the session on success (the launcher refetches the CSRF token, which is fine) and adds a per-IP login limiter; first-user seeding is unchanged from 3.11.0",
+      "renewalReenables changes the /clients/update contract for disabled clients; see behaviour_finding"
+    ]
+  },
+  "limits": [
+    "Adapter-surface evidence only.",
+    "No historical PSP binary verification (PSP builds without the disable read-back fix must not be paired with 3.12.0).",
+    "No existing-database upgrade verification.",
+    "No full proxy dataplane verification.",
+    "3X-UI native XDRIVE, AmneziaWG kernel datapath, TUIC relay, MTProto, per-client host binding, HWID blocking and the MCP endpoint are outside this PSP adapter certification."
+  ]
+}
