@@ -1,6 +1,6 @@
 import { client } from './client'
 import type { ReadOptions } from './requestOptions'
-import type { LoginMode } from './types'
+import type { LoginMode, SubAddressFamily } from './types'
 
 export type SubPlatform = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'other'
 export type SubRenderFormat = 'mihomo' | 'sing-box' | 'uri-list'
@@ -147,6 +147,8 @@ export interface UISettings {
   /** When true, prepend the Unicode flag of the node's Region (ISO 3166-1
    *  alpha-2) to the rendered node name in subscriptions. Off by default. */
   sub_region_flag_prefix: boolean
+  /** auto|v4|v6|both; a save that omits it keeps the stored value. Older servers do not send it. */
+  sub_address_family?: SubAddressFamily
   quick_links: QuickLink[]
   global_announcement: GlobalAnnouncement
   footer_text: string

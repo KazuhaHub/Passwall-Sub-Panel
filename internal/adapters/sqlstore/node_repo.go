@@ -84,6 +84,8 @@ func (r *nodeRepo) UpdateMetadata(ctx context.Context, n *domain.Node) error {
 			Updates(map[string]any{
 				"display_name":      n.DisplayName,
 				"server_address":    n.ServerAddress,
+				"address_v4":        n.AddressV4,
+				"address_v6":        n.AddressV6,
 				"flow":              n.Flow,
 				"region":            n.Region,
 				"tags":              jsonStrings(n.Tags),
@@ -196,6 +198,7 @@ func (r *nodeRepo) UpdateHealth(ctx context.Context, n *domain.Node) error {
 			"health_detail":     n.HealthDetail,
 			"health_checked_at": n.HealthCheckedAt,
 			"relay_health":      jsonRelayHealth(n.RelayHealth),
+			"family_health":     jsonFamilyHealth(n.FamilyHealth),
 		}).Error
 }
 

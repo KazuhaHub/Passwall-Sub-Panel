@@ -410,3 +410,42 @@ func TestListSearchIsCaseInsensitive(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0045: the user's own address-family preference round-trips through
+// Create and the full-row Update, and an unset one stays empty ("inherit").
+func TestUserRepo_SubAddressFamilyRoundTrip(t *testing.T) {
+	db, err := openTestDB(t)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() {
+		sqlDB, _ := db.DB()
+		if sqlDB != nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := ensureTestSchema(db); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	repo := NewRepos(db).User
+	ctx := context.Background()
+	u := &domain.User{
+		UPN: "fam@example.test", PasswordHash: "h", Role: domain.RoleUser, SubToken: "tok-fam",
+		UUID: "00000000-0000-0000-0000-0000000000aa", GroupID: 1, TrafficResetPeriod: domain.ResetMonthly, Enabled: true,
+	}
+	if err := repo.Create(ctx, u); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, _ := repo.GetByID(ctx, u.ID)
+	if got.SubAddressFamily != "" {
+		t.Fatalf("a new user inherits, got %q", got.SubAddressFamily)
+	}
+	got.SubAddressFamily = "both"
+	if err := repo.Update(ctx, got); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	again, _ := repo.GetByID(ctx, u.ID)
+	if again.SubAddressFamily != "both" {
+		t.Fatalf("update lost the preference, got %q", again.SubAddressFamily)
+	}
+}

@@ -65,3 +65,46 @@ func TestRenderCache_ClearRejectsInFlightPut(t *testing.T) {
 		t.Fatalf("stale put repopulated cache: size=%d", c.size())
 	}
 }
+
+// ADR 0045: a user changing their address-family preference drops that user's
+// cached documents (every client type) and nobody else's.
+func TestRenderCache_InvalidateUserDropsOnlyThatUser(t *testing.T) {
+	s := &Service{cache: newRenderCache(60 * time.Second)}
+	t0 := time.Unix(1_700_000_000, 0)
+	put := func(id int64, ct domain.ClientType) renderCacheKey {
+		k := renderCacheKey{userID: id, ct: ct}
+		s.cache.putIfVersion(k, &Output{Body: []byte("x")}, t0, s.cache.currentVersion())
+		return k
+	}
+	a1, a2, b := put(1, domain.ClientMihomo), put(1, domain.ClientSingBox), put(2, domain.ClientMihomo)
+
+	s.InvalidateUser(1)
+
+	if _, ok := s.cache.get(a1, t0); ok {
+		t.Error("user 1 mihomo entry must be dropped")
+	}
+	if _, ok := s.cache.get(a2, t0); ok {
+		t.Error("user 1 sing-box entry must be dropped")
+	}
+	if _, ok := s.cache.get(b, t0); !ok {
+		t.Error("another user's entry must survive")
+	}
+	if s.cache.bytesUsed() != 1 {
+		t.Errorf("byte accounting after the drop = %d, want 1", s.cache.bytesUsed())
+	}
+}
+
+// A render that began before the invalidation must not put its (old
+// preference) document back.
+func TestRenderCache_InvalidateUserRejectsInFlightPut(t *testing.T) {
+	s := &Service{cache: newRenderCache(60 * time.Second)}
+	t0 := time.Unix(1_700_000_000, 0)
+	key := renderCacheKey{userID: 1, ct: domain.ClientMihomo}
+	version := s.cache.currentVersion()
+	s.InvalidateUser(1)
+	if s.cache.putIfVersion(key, &Output{Body: []byte("stale")}, t0, version) {
+		t.Fatal("a render started before the invalidation repopulated the cache")
+	}
+	var nilSvc *Service
+	nilSvc.InvalidateUser(1) // nil-tolerant, like InvalidateAll
+}

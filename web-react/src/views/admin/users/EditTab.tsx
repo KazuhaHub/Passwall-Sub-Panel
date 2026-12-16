@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { User } from '@/api/types'
+import type { SubAddressFamily, User } from '@/api/types'
 import { getLimitEnforcement } from '@/api/limitEnforcement'
 import { setUserTraffic } from '@/api/traffic'
 import { previewGroupChange, setEnabled, updateUser, type GroupChangePreview } from '@/api/users'
@@ -62,6 +62,8 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
   // The stored row as it was when the first edit began: compared with the live row so the form can say "this
   // changed" instead of silently leaving the admin editing a stale snapshot. Surfaced, never acted on.
   const [seen, setSeen] = useState<string | null>(null)
+  // The user's own IP version as it was when the first edit began (see updateRequest).
+  const [startFamily, setStartFamily] = useState<SubAddressFamily | '' | null>(null)
   const moved = form.edited && seen !== null && rowFingerprint(user) !== seen
 
   useEffect(() => { onDirtyChange(form.dirty) }, [form.dirty, onDirtyChange])
@@ -92,7 +94,7 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
     }
     setPending(true)
     try {
-      let saved = await updateUser(user.id, updateRequest(d, user))
+      let saved = await updateUser(user.id, updateRequest(d, user, startFamily ?? user.sub_address_family ?? ''))
       // Only when the admin actually moved the usage box.
       if (periodUsedMoved(d)) {
         await setUserTraffic(user.id, d.period_used)
@@ -107,7 +109,7 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
       patchRow(saved)
       if (user.id === selfId) { auth.setDisplayName(d.display_name || ''); auth.setUPN(saved.upn) }
       pushSnack(t('users.toast.saved'), 'success')
-      form.reset(); setSeen(null)
+      form.reset(); setSeen(null); setStartFamily(null)
     } catch {
       // The request layer already toasted it; re-read so the list shows the true post-failure state, and keep the draft.
       await reload()
@@ -115,7 +117,7 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
   }
 
   const patch: typeof form.patch = p => {
-    if (!form.edited) setSeen(rowFingerprint(user))
+    if (!form.edited) { setSeen(rowFingerprint(user)); setStartFamily(user.sub_address_family ?? '') }
     form.patch(p)
   }
 
@@ -126,7 +128,7 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
           <Alert>
             <AlertDescription>{t('users.edit.row_changed')}</AlertDescription>
             <AlertAction>
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => { form.reset(); setSeen(null) }}>{t('users.edit.reload_saved')}</Button>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => { form.reset(); setSeen(null); setStartFamily(null) }}>{t('users.edit.reload_saved')}</Button>
             </AlertAction>
           </Alert>
         )}
@@ -153,7 +155,7 @@ export function EditTab({ user, onDirtyChange }: { user: User; onDirtyChange: (d
           disabledReason={user.auto_disabled_reason}
           emergency={<EmergencyBlock user={user} />}
         />
-        <SaveBar dirty={form.dirty} pending={pending} onSave={() => void save()} onDiscard={() => { form.reset(); setSeen(null) }} />
+        <SaveBar dirty={form.dirty} pending={pending} onSave={() => void save()} onDiscard={() => { form.reset(); setSeen(null); setStartFamily(null) }} />
       </GuardedForm>
     </FormValidityProvider>
   )

@@ -135,3 +135,72 @@ describe('emergency access', () => {
     expect((screen.getByRole('button', { name: 'Use emergency access' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+describe('the IP version preference', () => {
+  const picker = () => screen.findByRole('combobox', { name: 'IP version' }) as Promise<HTMLSelectElement>
+
+  it('says what following the default means for this person, and lists the four choices', async () => {
+    serve({}, { sub_address_family: '', sub_address_family_effective: 'v6', sub_address_family_default: 'v6' })
+    mountMe(<MeView />)
+    const select = await picker()
+    expect(select.value).toBe('')
+    expect([...select.options].map(o => o.textContent)).toEqual(['Follow default (currently: IPv6 only)', "Node's main address", 'IPv4 only', 'IPv6 only', 'One entry for each'])
+    expect(screen.getByText(/keeps its original entry/).textContent).toMatch(/next subscription update/)
+  })
+
+  it('names the default the person would get, not their own choice', async () => {
+    serve({}, { sub_address_family: 'both', sub_address_family_effective: 'both', sub_address_family_default: 'v6' })
+    mountMe(<MeView />)
+    expect([...(await picker()).options][0].textContent).toBe('Follow default (currently: IPv6 only)')
+  })
+
+  it('leaves out the "currently" part when the effective value is unknown', async () => {
+    serve({}, { sub_address_family: '', sub_address_family_effective: '', sub_address_family_default: '' })
+    mountMe(<MeView />)
+    expect([...(await picker()).options][0].textContent).toBe('Follow default')
+  })
+
+  it('shows the person\'s own choice', async () => {
+    serve({}, { sub_address_family: 'v4', sub_address_family_effective: 'v4' })
+    mountMe(<MeView />)
+    expect((await picker()).value).toBe('v4')
+  })
+
+  it('saves a choice with the self-service endpoint, confirms it and reads the profile again', async () => {
+    serve({}, { sub_address_family: '', sub_address_family_effective: 'auto' })
+    mountMe(<MeView />)
+    const select = await picker()
+    const reads = () => api.get.mock.calls.filter(([u]) => u === '/user/me').length
+    const before = reads()
+    fireEvent.change(select, { target: { value: 'both' } })
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/sub-address-family', { sub_address_family: 'both' }, { _skipErrorToast: true }))
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Saved', 'success'))
+    await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  })
+
+  it('still reports success when the profile read after the save fails, and only after that read is done', async () => {
+    serve({}, { sub_address_family: '', sub_address_family_default: 'auto' })
+    mountMe(<MeView />)
+    const select = await picker()
+    api.get.mockImplementation(async () => { throw new Error('offline') })
+    fireEvent.change(select, { target: { value: 'v6' } })
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Saved', 'success'))
+    expect(snack).not.toHaveBeenCalledWith(expect.anything(), 'error')
+  })
+
+  it('says so when the save fails, and keeps showing the saved choice', async () => {
+    serve({}, { sub_address_family: 'v4', sub_address_family_effective: 'v4' })
+    api.put.mockRejectedValue({ response: { status: 500 } })
+    mountMe(<MeView />)
+    const select = await picker()
+    fireEvent.change(select, { target: { value: 'v6' } })
+    await waitFor(() => expect(snack).toHaveBeenCalledWith(expect.stringMatching(/could not be saved/i), 'error'))
+    await waitFor(() => expect(select.value).toBe('v4'))
+  })
+
+  it('is not offered by a server that does not send the preference', async () => {
+    mountMe(<MeView />)
+    await screen.findByText('Subscription URL')
+    expect(screen.queryByRole('combobox', { name: 'IP version' })).toBeNull()
+  })
+})

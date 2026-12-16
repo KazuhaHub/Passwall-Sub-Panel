@@ -10,8 +10,9 @@ import (
 // nodeAddressDirectRules returns one DIRECT rule per distinct address the
 // rendered entries dial, sorted so the same node set always yields the same
 // text. The address is what emitProxy / emitSingBoxOutbound put in `server`:
-// the relay's front when a line names one, otherwise the listener's own
-// server (the node, or the hidden listener of a tunnel line).
+// the relay's front when a line names one, the node's family address for a
+// family variant, otherwise the listener's own server (the node, or the hidden
+// listener of a tunnel line).
 //
 // A domain is matched exactly (DOMAIN, not DOMAIN-SUFFIX): a node hostname is
 // often a subdomain of a site the subscriber still wants routed by the rules.
@@ -34,13 +35,12 @@ func nodeAddressDirectRules(items []renderItem) []string {
 		if it.relay != nil && it.relay.CDN() {
 			continue
 		}
+		// The same resolution effectiveEndpoint makes (dialAddress), so the rule
+		// names what the entry's `server` says: for a family variant that is its
+		// IP literal, and a node published in both families gets one rule each.
 		host := ""
-		// The same test effectiveEndpoint makes, so the rule names what the
-		// entry's `server` says.
-		if it.relay != nil && it.relay.Address != "" {
-			host = it.relay.Address
-		} else if listener := it.listener(); listener != nil {
-			host = listener.ServerAddress
+		if listener := it.listener(); listener != nil {
+			host = dialAddress(it.relay, it.family, listener)
 		}
 		rule := directAddressRule(host)
 		if rule == "" || seen[rule] {

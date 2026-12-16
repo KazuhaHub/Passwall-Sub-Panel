@@ -1975,6 +1975,11 @@ type UISettings struct {
 	// default to avoid double-flagging existing display names that already
 	// embed a flag manually.
 	SubRegionFlagPrefix bool `yaml:"sub_region_flag_prefix" json:"sub_region_flag_prefix"`
+	// SubAddressFamily is the default address-family preference of the
+	// subscription (ADR 0045): "auto" (one entry per node, ServerAddress),
+	// "v4", "v6" or "both". Group-overridable; a user's own preference
+	// (users.sub_address_family) wins over both. Empty loads as "auto".
+	SubAddressFamily string `yaml:"sub_address_family" json:"sub_address_family"`
 	// Deprecated: superseded by SubClients (v3.3.0). See SubClientRules.
 	SubImportClients []SubImportClient `yaml:"sub_import_clients" json:"sub_import_clients"`
 	// SubImportTutorialURL is an optional documentation/tutorial link shown
@@ -2251,6 +2256,7 @@ var OverridableScopeKeys = map[string]bool{
 	"sub.sub_update_interval_hours":    true,
 	"sub.sub_profile_name_template":    true,
 	"sub.sub_region_flag_prefix":       true,
+	"sub.sub_address_family":           true,
 	"sub.sub_block_auto_disable":       true,
 	"sub.sub_block_auto_disable_count": true,
 	"sub.sub_block_notify_user":        true,

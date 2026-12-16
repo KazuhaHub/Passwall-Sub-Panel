@@ -39,6 +39,9 @@ export interface ImportNodeRequest {
 export interface UpdateNodeMetadataRequest {
   display_name?: string
   server_address?: string
+  /** IP literal per version. Omit to keep the saved value; "" clears it; a bad value is a 400 naming the field. */
+  address_v4?: string
+  address_v6?: string
   flow?: string
   region?: string
   tags?: string[]

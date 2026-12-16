@@ -185,6 +185,7 @@ func TestScopedSettings_SubscriptionPolicyOverridable(t *testing.T) {
 	base.SubRegionFlagPrefix = false
 	base.SubBlockAutoDisableCount = 3
 	base.SubProfileNameTemplate = "global-{{name}}"
+	base.SubAddressFamily = "v4"
 	if err := global.Save(ctx, base); err != nil {
 		t.Fatalf("save global: %v", err)
 	}
@@ -192,6 +193,7 @@ func TestScopedSettings_SubscriptionPolicyOverridable(t *testing.T) {
 		{Type: "sub", Name: "sub_region_flag_prefix", Value: "1"},
 		{Type: "sub", Name: "sub_block_auto_disable_count", Value: "7"},
 		{Type: "sub", Name: "sub_profile_name_template", Value: "vip-{{name}}"},
+		{Type: "sub", Name: "sub_address_family", Value: "both"},
 	} {
 		if err := scope.SetOverride(ctx, "group", 1, o); err != nil {
 			t.Fatalf("set override %s: %v", o.Name, err)
@@ -208,7 +210,13 @@ func TestScopedSettings_SubscriptionPolicyOverridable(t *testing.T) {
 	if g.SubProfileNameTemplate != "vip-{{name}}" {
 		t.Errorf("group override sub_profile_name_template must apply, got %q", g.SubProfileNameTemplate)
 	}
+	if g.SubAddressFamily != "both" {
+		t.Errorf("group override sub_address_family=both must apply, got %q", g.SubAddressFamily)
+	}
 	gl, _ := resolver.Load(ctx, ports.UISettings{})
+	if gl.SubAddressFamily != "v4" {
+		t.Errorf("global sub_address_family must be unaffected by a group override, got %q", gl.SubAddressFamily)
+	}
 	if gl.SubRegionFlagPrefix || gl.SubBlockAutoDisableCount != 3 || gl.SubProfileNameTemplate != "global-{{name}}" {
 		t.Error("global subscription policy must be unaffected by a group override")
 	}

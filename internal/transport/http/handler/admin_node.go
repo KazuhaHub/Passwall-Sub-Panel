@@ -88,7 +88,11 @@ type nodeDTO struct {
 	InboundID     int    `json:"inbound_id"`
 	DisplayName   string `json:"display_name"`
 	ServerAddress string `json:"server_address"`
-	Flow          string `json:"flow,omitempty"`
+	// AddressV4 / AddressV6 are the node's literal public address per IP family
+	// ("" unset), what a subscriber who prefers a family dials (ADR 0045).
+	AddressV4 string `json:"address_v4"`
+	AddressV6 string `json:"address_v6"`
+	Flow      string `json:"flow,omitempty"`
 	// Protocol remains a compatibility alias for DesiredProtocol. New clients
 	// should render desired and observed explicitly so rollout drift is visible.
 	Protocol         string   `json:"protocol,omitempty"`
@@ -112,6 +116,10 @@ type nodeDTO struct {
 	HealthState     string     `json:"health_state,omitempty"`
 	HealthCheckedAt *time.Time `json:"health_checked_at,omitempty"`
 	HealthDetail    string     `json:"health_detail,omitempty"`
+	// FamilyHealth is the per-address-family probe snapshot (ADR 0045 §5):
+	// display-only, one entry per configured address_v4 / address_v6. Admins
+	// get the detail (e.g. why a v6 address was not probed).
+	FamilyHealth []familyHealthDTO `json:"family_health,omitempty"`
 	// ConfigSyncState surfaces whether the local inbound-config snapshot (the
 	// render truth source since v3.5) matches 3X-UI: "" (never captured — render
 	// falls back to a live fetch for this node), "synced", "drift" (reconcile will
@@ -244,6 +252,8 @@ type importNodeRequest struct {
 	InboundID     int              `json:"inbound_id" binding:"required"`
 	DisplayName   string           `json:"display_name" binding:"required"`
 	ServerAddress string           `json:"server_address" binding:"required"`
+	AddressV4     string           `json:"address_v4"`
+	AddressV6     string           `json:"address_v6"`
 	Flow          string           `json:"flow"`
 	// Protocol of the source inbound (lowercased), cached on the node so the
 	// UI can gate protocol-specific fields. Optional for backward compat.
@@ -266,6 +276,8 @@ type createNodeRequest struct {
 	PanelID       int64          `json:"panel_id" binding:"required"`
 	DisplayName   string         `json:"display_name" binding:"required"`
 	ServerAddress string         `json:"server_address" binding:"required"`
+	AddressV4     string         `json:"address_v4"`
+	AddressV6     string         `json:"address_v6"`
 	Flow          string         `json:"flow"`
 	Region        string         `json:"region" binding:"required"`
 	Tags          []string       `json:"tags"`
@@ -299,11 +311,16 @@ type inboundSpecDTO struct {
 }
 
 type updateMetadataRequest struct {
-	DisplayName   string   `json:"display_name"`
-	ServerAddress string   `json:"server_address"`
-	Flow          string   `json:"flow"`
-	Region        string   `json:"region"`
-	Tags          []string `json:"tags"`
+	DisplayName   string `json:"display_name"`
+	ServerAddress string `json:"server_address"`
+	// AddressV4 / AddressV6 (ADR 0045): nil (field absent) keeps the stored
+	// address, so an editor that does not know them never clears them; an
+	// explicit "" clears one; otherwise it must be an IP literal of that family.
+	AddressV4 *string  `json:"address_v4"`
+	AddressV6 *string  `json:"address_v6"`
+	Flow      string   `json:"flow"`
+	Region    string   `json:"region"`
+	Tags      []string `json:"tags"`
 	// SortOrder nil (field absent) keeps the stored position. The edit dialog
 	// used to send it with every save, so a dialog opened before a drag and
 	// saved after it put the node back where it was, and a client that left it
@@ -665,6 +682,10 @@ func (h *AdminNodeHandler) ImportExisting(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": trafficFactorError})
 		return
 	}
+	if err := applyFamilyAddresses(n, &req.AddressV4, &req.AddressV6); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	ctx, conf := frontContext(c, req.FrontConfirm, false)
 	// Audited whatever happens next: a join or leave that was done stays done.
 	err = h.node.ImportExisting(ctx, n)
@@ -711,6 +732,10 @@ func (h *AdminNodeHandler) createInbound(c *gin.Context, preview bool) {
 	}
 	if req.TrafficFactorMilli != nil && domain.ValidateTrafficFactor(*req.TrafficFactorMilli) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": trafficFactorError})
+		return
+	}
+	if err := applyFamilyAddresses(n, &req.AddressV4, &req.AddressV6); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	spec := ports.InboundSpec{
@@ -814,6 +839,10 @@ func (h *AdminNodeHandler) UpdateMetadata(c *gin.Context) {
 	}
 	if req.ServerAddress != "" {
 		n.ServerAddress = req.ServerAddress
+	}
+	if err := applyFamilyAddresses(n, req.AddressV4, req.AddressV6); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 	n.Flow = req.Flow
 	if req.Region != "" {
@@ -1440,6 +1469,31 @@ func sourceCIDRsOf(r domain.RelayLine) *[]string {
 	return &cidrs
 }
 
+// applyFamilyAddresses validates a node edit's family addresses and writes them
+// to n. A nil pointer is "field absent" and keeps what n holds; an error leaves
+// n untouched (both are checked before either is written).
+func applyFamilyAddresses(n *domain.Node, v4, v6 *string) error {
+	var a4, a6 string
+	var err error
+	if v4 != nil {
+		if a4, err = domain.NormalizeFamilyAddress(domain.FamilyV4, *v4); err != nil {
+			return err
+		}
+	}
+	if v6 != nil {
+		if a6, err = domain.NormalizeFamilyAddress(domain.FamilyV6, *v6); err != nil {
+			return err
+		}
+	}
+	if v4 != nil {
+		n.AddressV4 = a4
+	}
+	if v6 != nil {
+		n.AddressV6 = a6
+	}
+	return nil
+}
+
 func (h *AdminNodeHandler) toNodeDTO(n *domain.Node, panelNames map[int64]string) nodeDTO {
 	// Panel name is resolved from the in-memory pool snapshot (panelNames map)
 	// rather than from the DB row — the v3 schema dropped the redundant
@@ -1453,6 +1507,8 @@ func (h *AdminNodeHandler) toNodeDTO(n *domain.Node, panelNames map[int64]string
 		InboundID:          n.InboundID,
 		DisplayName:        n.DisplayName,
 		ServerAddress:      n.ServerAddress,
+		AddressV4:          n.AddressV4,
+		AddressV6:          n.AddressV6,
 		Flow:               n.Flow,
 		Protocol:           n.DesiredProtocol,
 		DesiredProtocol:    n.DesiredProtocol,
@@ -1467,6 +1523,7 @@ func (h *AdminNodeHandler) toNodeDTO(n *domain.Node, panelNames map[int64]string
 		HealthState:        string(n.HealthState),
 		HealthCheckedAt:    n.HealthCheckedAt,
 		HealthDetail:       n.HealthDetail,
+		FamilyHealth:       familyHealthDTOs(n.CurrentFamilyHealth()),
 		ConfigSyncState:    n.ConfigSyncState,
 		ConfigSyncedAt:     n.ConfigSyncedAt,
 		ConfigPendingSince: n.ConfigPendingSince,
@@ -1707,3 +1764,27 @@ func (h *AdminNodeHandler) PreviewSeparatorGroups(c *gin.Context) {
 }
 
 func ptrInt(v int) *int { return &v }
+
+// familyHealthDTO is one address family's probe result for the admin node list.
+type familyHealthDTO struct {
+	Family    string     `json:"family"`
+	Address   string     `json:"address"`
+	Port      int        `json:"port"`
+	State     string     `json:"state"`
+	Detail    string     `json:"detail,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+}
+
+// familyHealthDTOs maps the snapshot; nil in, nil out so a node without family
+// addresses serializes exactly as before.
+func familyHealthDTOs(in []domain.AddressFamilyHealth) []familyHealthDTO {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]familyHealthDTO, 0, len(in))
+	for _, h := range in {
+		out = append(out, familyHealthDTO{Family: h.Family, Address: h.Address, Port: h.Port,
+			State: healthStateOrUnknown(string(h.State)), Detail: h.Detail, CheckedAt: h.CheckedAt})
+	}
+	return out
+}

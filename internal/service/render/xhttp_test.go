@@ -29,7 +29,7 @@ const (
 func TestMihomoEmitsXHTTPOptions(t *testing.T) {
 	n := &domain.Node{ID: 1, DisplayName: "L", ServerAddress: "origin.example.com"}
 	u := &domain.User{UUID: "uuid-1"}
-	got, err := emitProxy("x", n, u, cdnInbound("vless", xhttpReality), "", "", nil, false)
+	got, err := emitProxy("x", n, u, cdnInbound("vless", xhttpReality), "", "", nil, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestMihomoEmitsXHTTPOptions(t *testing.T) {
 	}
 
 	// Unset fields: path defaults to "/", no host, no mode (the client's auto).
-	got, _ = emitProxy("x", n, u, cdnInbound("vless", xhttpBare), "", "", nil, false)
+	got, _ = emitProxy("x", n, u, cdnInbound("vless", xhttpBare), "", "", nil, "", false)
 	opts = got["xhttp-opts"].(map[string]any)
 	if opts["path"] != "/" {
 		t.Errorf("default path = %v, want /", opts["path"])
@@ -61,7 +61,7 @@ func TestMihomoEmitsXHTTPOptions(t *testing.T) {
 	}
 
 	// The legacy splithttp name renders as xhttp.
-	got, _ = emitProxy("x", n, u, cdnInbound("vless", splitHTTPTLS), "", "", nil, false)
+	got, _ = emitProxy("x", n, u, cdnInbound("vless", splitHTTPTLS), "", "", nil, "", false)
 	if got["network"] != "xhttp" || got["xhttp-opts"].(map[string]any)["path"] != "/sh" {
 		t.Errorf("splithttp: %#v", got)
 	}
@@ -71,7 +71,7 @@ func TestMihomoEmitsXHTTPOptions(t *testing.T) {
 func TestURIEmitsXHTTPQuery(t *testing.T) {
 	n := &domain.Node{ID: 1, DisplayName: "L", ServerAddress: "origin.example.com"}
 	u := &domain.User{UUID: "uuid-1"}
-	raw, err := buildURI("x", n, u, cdnInbound("vless", xhttpReality), "", "", nil)
+	raw, err := buildURI("x", n, u, cdnInbound("vless", xhttpReality), "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +87,14 @@ func TestURIEmitsXHTTPQuery(t *testing.T) {
 		t.Errorf("REALITY params lost: %v", q)
 	}
 
-	raw, _ = buildURI("x", n, u, cdnInbound("vless", xhttpBare), "", "", nil)
+	raw, _ = buildURI("x", n, u, cdnInbound("vless", xhttpBare), "", "", nil, "")
 	parsed, _ = url.Parse(raw)
 	q = parsed.Query()
 	if q.Get("path") != "/" || q.Has("host") || q.Has("mode") {
 		t.Errorf("bare query = %v", q)
 	}
 
-	raw, _ = buildURI("x", n, u, cdnInbound("vless", splitHTTPTLS), "", "", nil)
+	raw, _ = buildURI("x", n, u, cdnInbound("vless", splitHTTPTLS), "", "", nil, "")
 	parsed, _ = url.Parse(raw)
 	if q := parsed.Query(); q.Get("type") != "xhttp" || q.Get("path") != "/sh" {
 		t.Errorf("splithttp query = %v", q)
@@ -106,11 +106,11 @@ func TestRelayHostOverrideAppliesToXHTTP(t *testing.T) {
 	n := &domain.Node{ID: 1, DisplayName: "L", ServerAddress: "origin.example.com"}
 	u := &domain.User{UUID: "uuid-1"}
 	ext := &domain.RelayLine{Address: "gz.relay.cn", Port: 20001, Host: "front.example.net", Enabled: true}
-	got, _ := emitProxy("x", n, u, cdnInbound("vless", xhttpReality), "", "", ext, false)
+	got, _ := emitProxy("x", n, u, cdnInbound("vless", xhttpReality), "", "", ext, "", false)
 	if got["xhttp-opts"].(map[string]any)["host"] != "front.example.net" {
 		t.Errorf("mihomo host: %#v", got["xhttp-opts"])
 	}
-	raw, _ := buildURI("x", n, u, cdnInbound("vless", xhttpReality), "", "", ext)
+	raw, _ := buildURI("x", n, u, cdnInbound("vless", xhttpReality), "", "", ext, "")
 	if !strings.Contains(raw, "host=front.example.net") {
 		t.Errorf("uri host: %s", raw)
 	}
@@ -144,7 +144,7 @@ func TestVMessURIEmitsXHTTP(t *testing.T) {
 	u := &domain.User{UUID: "uuid-1"}
 	stream := `{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"origin.example.com"},` +
 		`"xhttpSettings":{"path":"/xh","host":"origin.example.com","mode":"stream-up"}}`
-	raw, err := buildURI("x", n, u, cdnInbound("vmess", stream), "", "", nil)
+	raw, err := buildURI("x", n, u, cdnInbound("vmess", stream), "", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestMihomoOmitsNonVLESSXHTTP(t *testing.T) {
 	u := &domain.User{UUID: "uuid-1"}
 	stream := `{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"origin.example.com"},"xhttpSettings":{"path":"/xh"}}`
 	for _, proto := range []string{"vmess", "trojan"} {
-		got, err := emitProxy("x", n, u, cdnInbound(proto, stream), "", "", nil, false)
+		got, err := emitProxy("x", n, u, cdnInbound(proto, stream), "", "", nil, "", false)
 		if err != nil || got != nil {
 			t.Errorf("%s over xhttp emitted %#v (err %v), want skipped", proto, got, err)
 		}

@@ -68,7 +68,7 @@ func (s *Service) renderURIListWithCredentials(ctx context.Context, u *domain.Us
 		// it.name (not DisplayName) carries the layout-applied name — the
 		// region-flag prefix and, for relay variants, the per-line suffix —
 		// so each transit entry gets a distinct fragment.
-		uri, err := buildURI(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay)
+		uri, err := buildURI(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay, it.family)
 		if err != nil {
 			log.Warn("uri-list: skip node, build uri failed", "node_id", it.node.ID, "err", err)
 			continue
@@ -112,7 +112,7 @@ func (s *Service) renderURIListWithCredentials(ctx context.Context, u *domain.Us
 // userEmail is unused for URI builds today (WireGuard has no standard URI
 // form) but kept in the signature so adding it in the future is a one-line
 // switch case.
-func buildURI(name string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine) (string, error) {
+func buildURI(name string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine, family string) (string, error) {
 	var settings xuiInboundSettings
 	_ = json.Unmarshal([]byte(inb.Settings), &settings)
 	var stream xuiStreamSettings
@@ -125,7 +125,7 @@ func buildURI(name string, n *domain.Node, u *domain.User, inb *ports.Inbound, u
 	// Resolve the dialed endpoint (relay front for a transit variant, the
 	// node's own address for a direct entry) — also applies the line's SNI /
 	// Host override onto `stream` so the per-protocol builders below emit it.
-	host, port := effectiveEndpoint(relay, n.ServerAddress, inb.Port, &stream)
+	host, port := effectiveEndpoint(relay, family, n, inb.Port, &stream)
 	if host == "" {
 		return "", fmt.Errorf("node %d (%s) missing server_address", n.ID, n.DisplayName)
 	}
@@ -146,9 +146,7 @@ func buildURI(name string, n *domain.Node, u *domain.User, inb *ports.Inbound, u
 			settings.Password, renderPassword(u.UUID, appliedPassword, protocol, settings.Method)), nil
 	case domain.ProtoHysteria2:
 		opts := parseHysteria2Opts(inb.Settings, inb.StreamSettings)
-		if sni := relaySNIOverride(relay); sni != "" {
-			opts.SNI = sni
-		}
+		applyHysteria2SNI(&opts, relay, family, n)
 		return buildHysteria2URI(name, host, port, u.UUID, opts), nil
 	case domain.ProtoAnyTLS:
 		return buildAnyTLSURI(name, host, port, renderPassword(u.UUID, appliedPassword, protocol, settings.Method), stream), nil

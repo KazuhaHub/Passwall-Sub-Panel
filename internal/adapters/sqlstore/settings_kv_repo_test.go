@@ -152,6 +152,7 @@ func TestKVSettingsRoundtrip(t *testing.T) {
 		SubPath:                    "subscribe",
 		SubUpdateIntervalHours:     12,
 		SubRegionFlagPrefix:        true,
+		SubAddressFamily:           "both",
 		SubBlockAutoDisable:        true,
 		SubBlockAutoDisableCount:   5,
 		SubLogRetentionDays:        14,
@@ -264,6 +265,10 @@ func TestKVSettingsDefaultsOnEmpty(t *testing.T) {
 	out, err := repo.Load(context.Background(), ports.UISettings{})
 	if err != nil {
 		t.Fatalf("Load empty: %v", err)
+	}
+
+	if out.SubAddressFamily != "auto" {
+		t.Errorf("SubAddressFamily default = %q, want auto (ADR 0045: no change until chosen)", out.SubAddressFamily)
 	}
 
 	// Spot-check the most critical defaults — tickers panic on zero/negative

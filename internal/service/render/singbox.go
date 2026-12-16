@@ -136,7 +136,7 @@ func (s *Service) buildSingBoxLineOutbounds(ctx context.Context, u *domain.User,
 			continue
 		}
 		renderUser, userEmail, appliedPassword := renderIdentityForNode(u, it, emailRules, appliedCredentials)
-		block, err := emitSingBoxOutbound(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay)
+		block, err := emitSingBoxOutbound(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay, it.family)
 		if err != nil {
 			log.Warn("render: skip node, emit sing-box failed", "node_id", it.node.ID, "err", err)
 			continue
@@ -171,7 +171,7 @@ func inboundUsesXHTTP(inbound *ports.Inbound) bool {
 	return json.Unmarshal([]byte(inbound.StreamSettings), &stream) == nil && stream.usesXHTTP()
 }
 
-func emitSingBoxOutbound(tag string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine) (map[string]any, error) {
+func emitSingBoxOutbound(tag string, n *domain.Node, u *domain.User, inb *ports.Inbound, userEmail, appliedPassword string, relay *domain.RelayLine, family string) (map[string]any, error) {
 	var settings xuiInboundSettings
 	_ = json.Unmarshal([]byte(inb.Settings), &settings)
 	var stream xuiStreamSettings
@@ -183,7 +183,7 @@ func emitSingBoxOutbound(tag string, n *domain.Node, u *domain.User, inb *ports.
 	}
 	// Relay variant dials the transit front (and overrides SNI / Host on
 	// `stream` in place); direct entry uses the node's own address + port.
-	server, port := effectiveEndpoint(relay, n.ServerAddress, inb.Port, &stream)
+	server, port := effectiveEndpoint(relay, family, n, inb.Port, &stream)
 	if server == "" {
 		return nil, fmt.Errorf("node %d (%s) missing server_address", n.ID, n.DisplayName)
 	}
@@ -233,9 +233,7 @@ func emitSingBoxOutbound(tag string, n *domain.Node, u *domain.User, inb *ports.
 		// we hand it the (relay-resolved) tag/server/port directly rather
 		// than mutating the shared base map.
 		opts := parseHysteria2Opts(inb.Settings, inb.StreamSettings)
-		if sni := relaySNIOverride(relay); sni != "" {
-			opts.SNI = sni
-		}
+		applyHysteria2SNI(&opts, relay, family, n)
 		return buildSingBoxHysteria2Outbound(tag, server, port, u.UUID, opts), nil
 	case domain.ProtoAnyTLS:
 		base["type"] = "anytls"

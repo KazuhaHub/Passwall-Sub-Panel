@@ -7,6 +7,7 @@ import type {
   PasskeyCredential,
   ResetPeriod,
   Role,
+  SubAddressFamily,
   User,
 } from './types'
 
@@ -30,6 +31,8 @@ export interface UpdateUserRequest {
   remark?: string
   display_name?: string
   email?: string
+  /** Omit to keep; '' goes back to following the default (ADR 0045). */
+  sub_address_family?: SubAddressFamily | ''
 }
 
 export interface UserListParams {

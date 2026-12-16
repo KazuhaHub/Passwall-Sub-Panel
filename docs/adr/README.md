@@ -31,6 +31,8 @@
 | [0041](0041-line-visibility-by-group-filter.md) | 线路按分组筛选条件决定订阅可见性 | 已接受，已实现（2026-11-16；修订 ADR 0040 决策 2 与不变量 1；已同步手测环境，浏览器宽度检查未完成） |
 | [0042](0042-edit-time-effect-previews.md) | 在编辑处显示匹配结果的预览 | 已接受，已实现（2026-11-16；已同步手测环境，浏览器宽度检查未完成） |
 | [0043](0043-per-line-client-identity.md) | 每条线路一个客户端身份（按线路计费倍率） | 已接受（2026-11-16；4.3 开发分支，4.2.0 正式版后合入） |
+| [0044](0044-line-source-guard.md) | 按来源校验线路身份（堵住按线路倍率的绕过） | 已接受并已实现（2026-11-18） |
+| [0045](0045-dual-stack-address-lines.md) | 双栈节点按 IPv4 / IPv6 分开发布 | 提议（2026-12-14） |
 
 > 编号从 0023 起始：更早的设计决策分散记录在 [ARCHITECTURE.md](../ARCHITECTURE.md)、各专题文档（如 [3xui-compat.md](../3xui-compat.md)、[panel-adapters.md](../panel-adapters.md)）以及提交历史中，尚未回溯整理为 ADR。新增决策请沿用此处的递增编号。
 

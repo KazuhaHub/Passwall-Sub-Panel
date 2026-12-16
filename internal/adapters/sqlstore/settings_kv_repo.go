@@ -358,6 +358,7 @@ func settingDescriptors(s *ports.UISettings) []settingDescriptor {
 		intField("sub", "sub_update_interval_hours", &s.SubUpdateIntervalHours),
 		strField("sub", "sub_profile_name_template", &s.SubProfileNameTemplate),
 		boolField("sub", "sub_region_flag_prefix", &s.SubRegionFlagPrefix),
+		strField("sub", "sub_address_family", &s.SubAddressFamily),
 		boolField("sub", "sub_block_auto_disable", &s.SubBlockAutoDisable),
 		intField("sub", "sub_block_auto_disable_count", &s.SubBlockAutoDisableCount),
 		boolField("sub", "sub_block_notify_user", &s.SubBlockNotifyUser),
@@ -851,6 +852,9 @@ func applyUISettingsDefaults(out, defaults ports.UISettings) ports.UISettings {
 	if out.SubUpdateIntervalHours <= 0 {
 		out.SubUpdateIntervalHours = 24
 	}
+	// An unset or unrecognised value is "auto": the subscription stays what it
+	// was before address-family preferences existed (ADR 0045).
+	out.SubAddressFamily = domain.NormalizeDefaultAddressFamily(out.SubAddressFamily)
 	if out.FooterText == "" {
 		out.FooterText = "© Kazuha Hub Passwall"
 	}

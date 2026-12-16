@@ -613,6 +613,9 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 		groupSvc.InvalidateNodeCache()
 		renderSvc.InvalidateAll()
 	}
+	// A user changing their own address-family preference drops only that user's
+	// cached documents (ADR 0045); global and group changes ride the 60 s TTL.
+	userSvc.SetSubscriptionUserInvalidator(renderSvc.InvalidateUser)
 	nativeSync.SetRenderInvalidator(invalidateSubscriptions)
 	nodeSvc.SetSubscriptionInvalidator(invalidateSubscriptions)
 	sharedClientSvc.SetSubscriptionInvalidator(invalidateSubscriptions)

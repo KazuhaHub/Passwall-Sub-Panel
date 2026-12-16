@@ -95,6 +95,12 @@ func (h *AdminScopeSettingsHandler) SetOverride(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "setting " + req.Type + "." + req.Name + " is not overridable per group"})
 		return
 	}
+	// The address-family preference has a closed value set; the resolver would
+	// silently read anything else as "auto".
+	if req.Type == "sub" && req.Name == "sub_address_family" && !domain.ValidAddressFamily(req.Value) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sub_address_family must be auto, v4, v6 or both"})
+		return
+	}
 	if err := h.scope.SetOverride(c.Request.Context(), "group", id, ports.ScopeOverride{Type: req.Type, Name: req.Name, Value: req.Value}); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

@@ -205,6 +205,12 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		// Admins always can; for non-admins it follows the per-user effective
 		// flag (group override ⊕ global).
 		"can_edit_personal_rules": u.Role == domain.RoleAdmin || (suErr == nil && suEff.AllowUserPersonalRules),
+		// Address-family preference for the subscription (ADR 0045): the user's
+		// own choice ("" = follow the default) and what that resolves to for
+		// them (user > group > global), so the portal can say what "default" is.
+		"sub_address_family":           u.SubAddressFamily,
+		"sub_address_family_effective": effectiveSubAddressFamily(u.SubAddressFamily, suEff, suErr),
+		"sub_address_family_default":   defaultSubAddressFamily(suEff, suErr),
 		"emergency_access": gin.H{
 			"enabled":         emergencyStatus.Enabled,
 			"available":       emergencyStatus.Available,
@@ -250,6 +256,15 @@ type userRelayStatus struct {
 	RTTMS   int    `json:"rtt_ms,omitempty"`
 }
 
+// userFamilyStatus is the coarse, per-address-family status of a node's direct
+// line (ADR 0045 §5). Deliberately just family + bucket + time: the literal
+// address and the probe detail never cross to a subscriber.
+type userFamilyStatus struct {
+	Family    string     `json:"family"` // "v4" | "v6"
+	Status    string     `json:"status"` // "ok" | "down" | "unknown" | "not_probed"
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+}
+
 type userNodeStatus struct {
 	Name          string            `json:"name"`
 	Region        string            `json:"region"`
@@ -257,6 +272,9 @@ type userNodeStatus struct {
 	CheckedAt     *time.Time        `json:"checked_at,omitempty"`
 	ShowDirect    bool              `json:"show_direct"`
 	RelayStatuses []userRelayStatus `json:"relay_statuses,omitempty"`
+	// Families is the direct line's per-IP-family status; absent when the node
+	// has no family addresses or its direct line is hidden from the user.
+	Families []userFamilyStatus `json:"families,omitempty"`
 	// TrafficFactorMilli is the multiplier of the node's direct line, in
 	// thousandths (1000 = one-for-one): the portal shows a badge otherwise.
 	// Each relay line carries its own.
@@ -274,6 +292,13 @@ func userStatusForNode(n *domain.Node) userNodeStatus {
 		Status: coarseNodeStatus(n.HealthState), CheckedAt: n.HealthCheckedAt,
 		ShowDirect:         !n.EffectiveHideDirect(),
 		TrafficFactorMilli: direct,
+	}
+	if out.ShowDirect {
+		for _, fh := range n.CurrentFamilyHealth() {
+			out.Families = append(out.Families, userFamilyStatus{
+				Family: fh.Family, Status: coarseNodeStatus(fh.State), CheckedAt: fh.CheckedAt,
+			})
+		}
 	}
 	for relayIndex, relay := range n.Relays {
 		if !relay.Publishable() {
@@ -360,7 +385,7 @@ func (h *UserMeHandler) ServerStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"nodes": out})
 }
 
-// coarseNodeStatus collapses the internal NodeHealthState into the three
+// coarseNodeStatus collapses the internal NodeHealthState into the user-facing
 // user-facing buckets, so the response doesn't reveal WHERE a failure is
 // (panel vs inbound) — only that the node is up, down, or not yet probed.
 func coarseNodeStatus(s domain.NodeHealthState) string {
@@ -369,6 +394,11 @@ func coarseNodeStatus(s domain.NodeHealthState) string {
 		return "ok"
 	case domain.NodeHealthPanelUnreachable, domain.NodeHealthInboundMissing, domain.NodeHealthInboundDisabled, domain.NodeHealthUnreachable:
 		return "down"
+	case domain.NodeHealthNotProbed:
+		// The probe deliberately did not run (the PSP host lacks IPv6 egress).
+		// Its own bucket, so the portal can say "not checked" instead of
+		// implying either health or failure.
+		return "not_probed"
 	case domain.NodeHealthInconclusive:
 		// Explicit rather than left to default: a subscriber must not be told
 		// a working node is down because our probe cannot see it, and must not
@@ -587,6 +617,40 @@ func (h *UserMeHandler) PutRules(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+type updateSubAddressFamilyRequest struct {
+	// A pointer so an absent field is a bad request rather than a silent reset
+	// to "follow the default".
+	SubAddressFamily *string `json:"sub_address_family"`
+}
+
+// PutSubAddressFamily sets the caller's own subscription address-family
+// preference (ADR 0045): auto, v4, v6, both, or "" to follow the group / global
+// default. It only ever writes the caller's own row.
+func (h *UserMeHandler) PutSubAddressFamily(c *gin.Context) {
+	claims := middleware.ClaimsFrom(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No auth"})
+		return
+	}
+	var req updateSubAddressFamilyRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.SubAddressFamily == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sub_address_family is required"})
+		return
+	}
+	if err := h.user.SetSubAddressFamily(c.Request.Context(), claims.UserID, *req.SubAddressFamily); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		case errors.Is(err, domain.ErrValidation):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		default:
+			respondError(c, err)
+		}
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *UserMeHandler) ResetCredentials(c *gin.Context) {
 	claims := middleware.ClaimsFrom(c)
 	if claims == nil {
@@ -748,4 +812,29 @@ func resolveSubPathFromSettings(st ports.UISettings, token string) string {
 		subPath = "sub"
 	}
 	return "/" + subPath + "/" + token
+}
+
+// effectiveSubAddressFamily is the preference /sub renders for this user
+// (user > group > global, ADR 0045). The user's own value is known without the
+// scoped settings; the inherited one is not, so a settings load failure yields
+// "" (unknown) rather than a confident but possibly wrong "auto".
+func effectiveSubAddressFamily(own string, eff ports.UISettings, err error) string {
+	if own = domain.NormalizeUserAddressFamily(own); own != "" {
+		return own
+	}
+	if err != nil {
+		return ""
+	}
+	return domain.ResolveAddressFamily("", eff.SubAddressFamily)
+}
+
+// defaultSubAddressFamily is what the user gets when they follow the default:
+// the group's value over the global one, never their own choice. The portal
+// names it next to "follow default". "" when the scoped settings could not be
+// loaded.
+func defaultSubAddressFamily(eff ports.UISettings, err error) string {
+	if err != nil {
+		return ""
+	}
+	return domain.ResolveAddressFamily("", eff.SubAddressFamily)
 }

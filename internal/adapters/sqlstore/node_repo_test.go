@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 )
@@ -423,5 +424,87 @@ func TestNodeRepo_UpdateHealthDoesNotWriteTheProbeTarget(t *testing.T) {
 	// by disabling the writer.
 	if got.HealthState != domain.NodeHealthUnreachable {
 		t.Errorf("health_state = %q, want %q — the probe verdict must still be written", got.HealthState, domain.NodeHealthUnreachable)
+	}
+}
+
+// ADR 0045: the two family addresses survive Create and are rewritten by the
+// column-scoped metadata save, and an edit that carries the stored values
+// back (what an older client that omits them produces after the handler
+// fills them in) leaves them as they were.
+func TestNodeRepo_FamilyAddressesRoundTrip(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+
+	n := &domain.Node{PanelID: 1, InboundID: 2, DisplayName: "DS", Region: "US",
+		ServerAddress: "ds.example.com", AddressV4: "8.8.8.8", AddressV6: "2001:4860:4860::8888"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := repo.GetByID(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.AddressV4 != "8.8.8.8" || got.AddressV6 != "2001:4860:4860::8888" {
+		t.Fatalf("create lost the family addresses: %q / %q", got.AddressV4, got.AddressV6)
+	}
+
+	got.AddressV4, got.AddressV6 = "", "2001:4860:4860::8844"
+	if err := repo.UpdateMetadata(ctx, got); err != nil {
+		t.Fatalf("update metadata: %v", err)
+	}
+	again, _ := repo.GetByID(ctx, n.ID)
+	if again.AddressV4 != "" || again.AddressV6 != "2001:4860:4860::8844" {
+		t.Fatalf("metadata save must write both columns: %q / %q", again.AddressV4, again.AddressV6)
+	}
+}
+
+// A legacy row (the columns just added by AutoMigrate) reads as unset.
+func TestNodeRepo_FamilyAddressesDefaultEmpty(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+	n := &domain.Node{PanelID: 1, InboundID: 3, DisplayName: "Legacy", Region: "US"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, _ := repo.GetByID(ctx, n.ID)
+	if got.AddressV4 != "" || got.AddressV6 != "" {
+		t.Fatalf("unset must be empty, got %q / %q", got.AddressV4, got.AddressV6)
+	}
+}
+
+// TestNodeRepo_FamilyHealthIsOwnedByUpdateHealth pins ADR 0045 §5: the per-family
+// probe snapshot is written only by UpdateHealth, round-trips through JSON, and
+// is NOT wiped by the admin metadata edit (whose stale snapshot carries none).
+func TestNodeRepo_FamilyHealthIsOwnedByUpdateHealth(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+	n := &domain.Node{PanelID: 1, InboundID: 3, DisplayName: "dual"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	n.FamilyHealth = []domain.AddressFamilyHealth{
+		{Family: "v4", Address: "203.0.113.5", Port: 443, State: domain.NodeHealthOK, CheckedAt: &at},
+		{Family: "v6", Address: "2001:db8::5", Port: 443, State: domain.NodeHealthNotProbed, Detail: "no egress", CheckedAt: &at},
+	}
+	if err := repo.UpdateHealth(ctx, n); err != nil {
+		t.Fatalf("health: %v", err)
+	}
+	if err := repo.UpdateMetadata(ctx, &domain.Node{ID: n.ID, PanelID: 1, InboundID: 3, DisplayName: "renamed"}); err != nil {
+		t.Fatalf("metadata: %v", err)
+	}
+	got, err := repo.GetByID(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if len(got.FamilyHealth) != 2 || got.FamilyHealth[1].State != domain.NodeHealthNotProbed ||
+		got.FamilyHealth[0].Address != "203.0.113.5" || got.FamilyHealth[1].Detail != "no egress" {
+		t.Fatalf("family health not persisted / clobbered: %#v", got.FamilyHealth)
+	}
+	// A later pass with no family entries clears the snapshot.
+	n.FamilyHealth = nil
+	if err := repo.UpdateHealth(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = repo.GetByID(ctx, n.ID)
+	if len(got.FamilyHealth) != 0 {
+		t.Fatalf("family health not cleared: %#v", got.FamilyHealth)
 	}
 }

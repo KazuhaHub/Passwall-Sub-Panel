@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { User } from '@/api/types'
 import { blankDraft, createRequest, draftOfUser, draftProblems, isDirty, periodUsedMoved, updateRequest } from './draft'
-import { canManageUser, canQuickRenew, canResumeService, canSuspendService, parseSort, renewedExpireAt } from './model'
+import { canManageUser, canQuickRenew, canResumeService, canSuspendService, parseSort, renewedExpireAt, rowFingerprint } from './model'
 
 const GB = 1024 ** 3
 const u = (extra: Partial<User> = {}): User => ({
@@ -27,20 +27,20 @@ describe('the create request', () => {
 describe('the update request', () => {
   it('sends a limit as its value or as the inherit flag, never both', () => {
     const own = draftOfUser(u({ traffic_limit_bytes: 5 * GB, ip_limit: 3 }), 0)
-    expect(updateRequest(own, u())).toMatchObject({ traffic_limit_gb: 5, ip_limit: 3, device_limit: 0 })
+    expect(updateRequest(own, u(), '')).toMatchObject({ traffic_limit_gb: 5, ip_limit: 3, device_limit: 0 })
     const followed = draftOfUser(u({ inherits_traffic_limit: true, inherits_ip_limit: true, inherits_device_limit: true, traffic_limit_bytes: 50 * GB }), 0)
-    const req = updateRequest(followed, u())
+    const req = updateRequest(followed, u(), '')
     expect(req).toMatchObject({ inherit_traffic_limit: true, inherit_ip_limit: true, inherit_device_limit: true })
     expect(req).not.toHaveProperty('traffic_limit_gb')
   })
 
   it('clears the expiry for a permanent user and otherwise sends the day, and sends the UPN only when it changed', () => {
-    expect(updateRequest(draftOfUser(u(), 0), u())).toMatchObject({ clear_expire: true })
-    expect(updateRequest(draftOfUser(u(), 0), u())).not.toHaveProperty('upn')
+    expect(updateRequest(draftOfUser(u(), 0), u(), '')).toMatchObject({ clear_expire: true })
+    expect(updateRequest(draftOfUser(u(), 0), u(), '')).not.toHaveProperty('upn')
     const dated = draftOfUser(u({ expire_at: '2026-05-30T15:59:59Z', expire_date: '2026-05-30' }), 0)
-    expect(updateRequest(dated, u())).toMatchObject({ expire_date: '2026-05-30' })
-    expect(updateRequest(dated, u())).not.toHaveProperty('clear_expire')
-    expect(updateRequest({ ...dated, upn: 'b@x.test' }, u())).toMatchObject({ upn: 'b@x.test' })
+    expect(updateRequest(dated, u(), '')).toMatchObject({ expire_date: '2026-05-30' })
+    expect(updateRequest(dated, u(), '')).not.toHaveProperty('clear_expire')
+    expect(updateRequest({ ...dated, upn: 'b@x.test' }, u(), '')).toMatchObject({ upn: 'b@x.test' })
   })
 })
 
@@ -94,4 +94,40 @@ it('reads the address\'s sort, and anything unknown as the default', () => {
   expect(parseSort('last_online_at-desc')).toEqual({ by: 'last_online_at', dir: 'desc' })
   expect(parseSort('password-asc')).toEqual({ by: 'id', dir: 'desc' })
   expect(parseSort('')).toEqual({ by: 'id', dir: 'desc' })
+})
+
+describe('the IP version preference (ADR 0045)', () => {
+  it('is seeded from the row, "" meaning follow the default', () => {
+    expect(draftOfUser(u(), 0).sub_address_family).toBe('')
+    expect(draftOfUser(u({ sub_address_family: 'v6' }), 0).sub_address_family).toBe('v6')
+  })
+
+  it('is left out of the save while it is as it was when editing began', () => {
+    const user = u({ sub_address_family: 'v6' })
+    expect(updateRequest(draftOfUser(user, 0), user, 'v6')).not.toHaveProperty('sub_address_family')
+  })
+
+  it('is left out when only the live row moved: the user chose v6 while the admin edited something else', () => {
+    const began = u({ sub_address_family: '' })
+    const draft = { ...draftOfUser(began, 0), remark: 'x' }
+    const live = u({ sub_address_family: 'v6' }) // a different object, refetched mid-edit
+    expect(updateRequest(draft, live, '')).not.toHaveProperty('sub_address_family')
+  })
+
+  it('is sent when the admin changed it from where editing began, and "" goes back to following the default', () => {
+    const user = u({ sub_address_family: 'v6' })
+    expect(updateRequest({ ...draftOfUser(user, 0), sub_address_family: 'both' }, user, 'v6')).toMatchObject({ sub_address_family: 'both' })
+    expect(updateRequest({ ...draftOfUser(user, 0), sub_address_family: '' }, user, 'v6')).toMatchObject({ sub_address_family: '' })
+  })
+
+  it('counts as an edit', () => {
+    const base = draftOfUser(u(), 0)
+    expect(isDirty({ ...base, sub_address_family: 'v4' }, base)).toBe(true)
+  })
+})
+
+describe('the row fingerprint', () => {
+  it('changes when the user\'s IP version preference does', () => {
+    expect(rowFingerprint(u({ sub_address_family: 'v6' }))).not.toBe(rowFingerprint(u({ sub_address_family: '' })))
+  })
 })

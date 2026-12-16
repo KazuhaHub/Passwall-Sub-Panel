@@ -188,6 +188,12 @@ func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domai
 	// flagged by its own Region (ADR 0040). Lines the group may not see were
 	// already removed by SubscriptionNodesFor (ADR 0041).
 	items = expandRelays(items)
+	// The subscriber's address-family preference (user > group > global; the
+	// settings loaded above are already group-over-global) turns each direct
+	// entry into its IPv4 / IPv6 spelling(s). Before placeLines so a variant
+	// stays where its direct entry was, and before the flag prefix so both
+	// variants carry the same flag (ADR 0045).
+	items = expandAddressFamilies(items, domain.ResolveAddressFamily(u.SubAddressFamily, st.SubAddressFamily))
 	// Lines an administrator dragged elsewhere move to their stored place; with
 	// none stored this is a no-op (see placeLines).
 	items = placeLines(items)
@@ -441,7 +447,7 @@ func (s *Service) buildProxiesForContext(ctx context.Context, u *domain.User, it
 			}
 		}
 		renderUser, userEmail, appliedPassword := renderIdentityForNode(u, it, emailRules, appliedCredentials)
-		block, err := emitProxy(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay,
+		block, err := emitProxy(it.name, it.listener(), renderUser, inb, userEmail, appliedPassword, it.relay, it.family,
 			mlkemFirstRealityByPanel[it.listener().PanelID])
 		if err != nil {
 			log.Warn("render: skip node, emit failed", "node_id", it.node.ID, "err", err)

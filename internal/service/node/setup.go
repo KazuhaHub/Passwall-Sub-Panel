@@ -87,6 +87,9 @@ func (s *Service) SetSetupRouter(router SetupRouter) { s.setupRouter = router }
 // SetupInbound previews a new node or applies the confirmed plan. All port
 // ownership checks are rerun under the same server locks as ordinary saves.
 func (s *Service) SetupInbound(ctx context.Context, n *domain.Node, spec ports.InboundSpec, opts SetupOptions, preview bool) (SetupPlan, error) {
+	if err := normalizeFamilyAddresses(n); err != nil {
+		return SetupPlan{}, err
+	}
 	panels := append(relayPanels(n), n.EgressPanelID)
 	if len(opts.Routes) > 0 {
 		defer s.lockRoutes(n.PanelID)()

@@ -17,6 +17,17 @@ type renderItem struct {
 	// Host override) instead of the node's own ServerAddress. nil = direct.
 	// Populated by expandRelays.
 	relay *domain.RelayLine
+	// family, on a direct entry (relay == nil), is the IP family this entry
+	// dials: "" the original ServerAddress, domain.FamilyV4 / FamilyV6 the
+	// node's address for that family (ADR 0045). It is a spelling of the
+	// direct line, not a line: lineID() stays "direct", so credentials,
+	// proxy-group membership and visibility treat a variant as the direct
+	// line. Populated by expandAddressFamilies.
+	family string
+	// familySuffix is the " IPv4" / " IPv6" that expandAddressFamilies
+	// appended to name when it published both families of one node, so the
+	// name catalog can still answer to the node's plain name. Empty otherwise.
+	familySuffix string
 	// slot is where the entry sits on the shared sort scale, for the line
 	// placement rule (domain.PlaceFloatingLines). Set by applyLayout for nodes
 	// and standalone separators and by expandRelays for lines; positional group
@@ -64,6 +75,20 @@ func (it renderItem) lineID() string {
 		return it.relay.ID
 	}
 	return domain.DirectLineID
+}
+
+// variantID is the line's identity plus its family spelling: what must be
+// unique per rendered entry (name tokens, legacy name suffixes), where lineID
+// deliberately is not, because both family entries are the same line. Only an
+// entry published next to its sibling (familySuffix set, the `both`
+// preference) carries the spelling: under v4 or v6 the entry is still the
+// node's one direct entry, and every reference written against it
+// ("Tokyo [12:direct]", "Tokyo [直连:12]") must keep resolving.
+func (it renderItem) variantID() string {
+	if it.familySuffix != "" {
+		return it.lineID() + "@" + it.family
+	}
+	return it.lineID()
 }
 
 // applyLayout returns the ordered list of items to emit, applying:

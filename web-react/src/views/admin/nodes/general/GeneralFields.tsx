@@ -1,5 +1,6 @@
 import { Field } from '@/components/form/Field'
 import { TagsField } from '@/components/form/TagsField'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +10,7 @@ import type { PreviewHint } from '@/hooks/useDraftPreview'
 import { validateHost, validateName } from '@/utils/validators'
 import { useNodesT } from '../shared/useNodesT'
 import { PreviewNote } from '../lines/fieldKit'
+import type { AddressFamily, FamilyAddresses } from './familyAddress'
 
 /** What the General tab and the create page's basics edit of a node. Tags are a list here, a comma text in the inbound form's state. */
 export interface GeneralDraft {
@@ -45,10 +47,59 @@ export function regionOptionsOf(nodes: readonly { region?: string }[]): string[]
 }
 
 /**
+ * The two optional IP-version addresses (ADR 0045). Absent on the create page, which does not set them.
+ * `candidates` are what the node's server reported for its own interfaces, offered and never filled in on their own.
+ */
+export interface FamilyAddressProps {
+  draft: FamilyAddresses
+  patch: (p: Partial<FamilyAddresses>) => void
+  /** A key of the admin namespace for a value that is wrong here, or the server's own refusal text. */
+  error: (f: AddressFamily) => { message: string; refusal: boolean } | undefined
+  blur: (f: AddressFamily) => void
+  candidates: Record<AddressFamily, readonly string[]>
+}
+
+const FAMILIES: readonly AddressFamily[] = ['v4', 'v6']
+
+function FamilyAddressFields({ family: p }: { family: FamilyAddressProps }) {
+  const t = useNodesT()
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {FAMILIES.map(f => {
+          const key = f === 'v4' ? 'address_v4' : 'address_v6'
+          const err = p.error(f)
+          // A refusal that came back from the server is a message to read, not a reason Save stays off: editing the field clears it.
+          return (
+            <Field key={f} label={t(`nodes.field.${key}`)} error={err && (err.refusal ? err.message : t(err.message))} errorBlocksSave={err?.refusal ? false : undefined}>
+              {fp => (
+                <div className="flex flex-col gap-1.5">
+                  <Input id={fp.id} aria-describedby={fp['aria-describedby']} aria-invalid={fp['aria-invalid']} inputMode="text" autoComplete="off" spellCheck={false}
+                    className="font-mono" value={p.draft[key]} onChange={e => p.patch({ [key]: e.target.value })} onBlur={() => p.blur(f)} />
+                  {p.candidates[f].length > 0 && (
+                    <div data-testid={`address-candidates-${f}`} className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                      <span>{t('nodes.field.address_candidates')}</span>
+                      {p.candidates[f].map(a => (
+                        <Button key={a} type="button" variant="outline" size="xs" className="font-mono" onClick={() => p.patch({ [key]: a })}>{a}</Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </Field>
+          )
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('nodes.field.address_family_hint')}</p>
+    </div>
+  )
+}
+
+/**
  * Name, address, region and tags, with the groups that would receive the node (ADR 0041) under the last two.
  * Controlled by the caller; it knows nothing about saving, so the General tab and the create page share it.
  */
-export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOptions = [], visible, removed }: {
+export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOptions = [], visible, removed, family }: {
   draft: GeneralDraft
   patch: (p: Partial<GeneralDraft>) => void
   error: (f: GeneralField) => string | undefined
@@ -59,6 +110,8 @@ export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOpt
   /** The groups that would see the node with these values; absent on the create page (nothing is saved yet to compare with). */
   visible?: PreviewHint
   removed?: string[]
+  /** The IPv4 / IPv6 address fields, under the address; the create page leaves them out. */
+  family?: FamilyAddressProps
 }) {
   const t = useNodesT()
   const { i18n } = useTranslation()
@@ -76,6 +129,7 @@ export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOpt
       <Field label={t('nodes.field.server_address')} required error={error('server_address') && t(error('server_address')!)}>
         <Input id={GENERAL_ID.server_address} value={draft.server_address} onChange={e => set({ server_address: e.target.value })} onBlur={() => blur('server_address')} />
       </Field>
+      {family && <FamilyAddressFields family={family} />}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[18rem_minmax(0,1fr)]">
         <Field label={t('nodes.field.region')} required error={error('region') && t(error('region')!)}>
           <OptionCombobox id={GENERAL_ID.region} options={regions} value={regionValue(draft.region)}

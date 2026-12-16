@@ -50,11 +50,62 @@ type Service struct {
 	// probe reports whether the proxy port is open. network is "tcp" or "udp".
 	// Injectable so tests drive the up/down branches without real sockets.
 	probe func(ctx context.Context, network, host string, port int) error
+	// v6Egress reports whether the PSP host itself can reach the IPv6 internet
+	// and, when it cannot, a human-readable reason. Injectable so tests never
+	// touch the network; evaluated at most once per CheckOnce and only when some
+	// node carries an AddressV6 (ADR 0045 §5).
+	v6Egress func(ctx context.Context) (bool, string)
 }
 
 func New(nodes ports.NodeRepo) *Service {
-	return &Service{nodes: nodes, probe: portOpen}
+	return &Service{nodes: nodes, probe: portOpen, v6Egress: defaultV6Egress}
 }
+
+// v6EgressAnchors are well-known, long-lived public IPv6 endpoints (Cloudflare
+// and Google public DNS, TCP/443) used only to learn whether THIS host has a
+// working IPv6 route. Any one answering is enough.
+var v6EgressAnchors = []string{"[2606:4700:4700::1111]:443", "[2001:4860:4860::8888]:443"}
+
+// v6EgressDialTimeout is short on purpose: a host with no v6 route usually fails
+// instantly (ENETUNREACH), and a black-holed one must not stall the whole pass.
+const v6EgressDialTimeout = 3 * time.Second
+
+// detectV6Egress tries each anchor through dial and reports whether any
+// connected. Why this exists at all: a container, or a host on a v4-only
+// network, commonly has no IPv6 route. Without this check every node v6 address
+// would probe as unreachable for a reason that lies on the PSP side, and the
+// admin would chase a fault on a healthy node.
+func detectV6Egress(ctx context.Context, dial func(ctx context.Context, addr string) error) (bool, string) {
+	var last error
+	for _, anchor := range v6EgressAnchors {
+		err := dial(ctx, anchor)
+		if err == nil {
+			return true, ""
+		}
+		last = err
+	}
+	return false, fmt.Sprintf("no IPv6 connection to public anchors (last error: %v)", last)
+}
+
+func defaultV6Egress(ctx context.Context) (bool, string) {
+	return detectV6Egress(ctx, func(ctx context.Context, addr string) error {
+		dctx, cancel := context.WithTimeout(ctx, v6EgressDialTimeout)
+		defer cancel()
+		var d net.Dialer
+		conn, err := d.DialContext(dctx, "tcp6", addr)
+		if err != nil {
+			return err
+		}
+		return conn.Close()
+	})
+}
+
+// inconclusiveQUICHint explains a silent UDP probe to the admin, on the direct
+// endpoint and on each family address alike.
+const inconclusiveQUICHint = " (no QUIC version-negotiation reply: a filtered port, a dead host, or a server with obfuscation enabled — this probe cannot distinguish them)"
+
+// familyNotProbedDetail is what an admin sees on a v6 address that was skipped.
+const familyNotProbedDetail = "PSP host has no IPv6 egress; this address was not probed"
 
 // isUDPProtocol reports whether a proxy protocol carries its traffic over UDP
 // (so the port must be probed with a UDP, not TCP, check). Currently just the
@@ -203,16 +254,32 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 		directState domain.NodeHealthState
 		directError string
 		relays      []domain.RelayHealth
+		families    []domain.AddressFamilyHealth
 	}
 	type target struct {
 		owner     *nodeProbe
 		relaySlot int // -1 = landing/direct endpoint
-		host      string
-		port      int
-		network   string
+		// familySlot >= 0 marks a literal-address family probe (ADR 0045 §5);
+		// -1 for direct/relay targets. Family targets are display-only.
+		familySlot int
+		host       string
+		port       int
+		network    string
 	}
 	var states []*nodeProbe
 	var targets []target
+
+	// IPv6 egress is decided at most once per pass, and only if some node
+	// actually has a v6 address to probe.
+	var v6Known, v6OK bool
+	var v6Reason string
+	hasV6Egress := func() (bool, string) {
+		if !v6Known {
+			v6OK, v6Reason = s.v6Egress(ctx)
+			v6Known = true
+		}
+		return v6OK, v6Reason
+	}
 
 	for _, n := range allNodes {
 		if !n.Enabled || n.IsSeparator() {
@@ -234,7 +301,33 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 			state.directState = domain.NodeHealthUnreachable
 			state.directError = "no known port to probe (awaiting inbound config capture)"
 		} else {
-			targets = append(targets, target{owner: state, relaySlot: -1, host: n.ServerAddress, port: n.DesiredPort, network: network})
+			targets = append(targets, target{owner: state, relaySlot: -1, familySlot: -1, host: n.ServerAddress, port: n.DesiredPort, network: network})
+		}
+
+		// Literal v4 / v6 addresses (ADR 0045). They are probed with the same
+		// network choice as the direct endpoint but only ever fill
+		// FamilyHealth: they never touch the node's own verdict and nothing
+		// here removes a variant from a subscription.
+		if n.DesiredPort > 0 {
+			for _, fam := range []struct{ family, addr string }{{"v4", n.AddressV4}, {"v6", n.AddressV6}} {
+				if fam.addr == "" {
+					continue
+				}
+				state.families = append(state.families, domain.AddressFamilyHealth{
+					Family: fam.family, Address: fam.addr, Port: n.DesiredPort, CheckedAt: &now,
+				})
+				slot := len(state.families) - 1
+				if fam.family == "v6" {
+					if ok, _ := hasV6Egress(); !ok {
+						// The observer, not the node, is what is broken: record
+						// that honestly instead of a red dot the admin cannot fix.
+						state.families[slot].State = domain.NodeHealthNotProbed
+						state.families[slot].Detail = familyNotProbedDetail
+						continue
+					}
+				}
+				targets = append(targets, target{owner: state, relaySlot: -1, familySlot: slot, host: fam.addr, port: n.DesiredPort, network: network})
+			}
 		}
 
 		// Every enabled relay is automatically user-visible/probed. Disabled
@@ -263,7 +356,7 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 					state.relays[slot].State = domain.NodeHealthUnreachable
 					continue
 				}
-				targets = append(targets, target{owner: state, relaySlot: slot, host: relay.Address, port: port, network: network})
+				targets = append(targets, target{owner: state, relaySlot: slot, familySlot: -1, host: relay.Address, port: port, network: network})
 			}
 		}
 	}
@@ -291,6 +384,17 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 			case err != nil:
 				state = domain.NodeHealthUnreachable
 			}
+			if tg.familySlot >= 0 {
+				fh := &tg.owner.families[tg.familySlot]
+				fh.State = state
+				if err != nil {
+					fh.Detail = fmt.Sprintf("%s %s: %v", tg.network, addr, err)
+					if errors.Is(err, errProbeInconclusive) {
+						fh.Detail += inconclusiveQUICHint
+					}
+				}
+				return
+			}
 			if tg.relaySlot >= 0 {
 				tg.owner.relays[tg.relaySlot].State = state
 				return
@@ -301,7 +405,7 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 				if errors.Is(err, errProbeInconclusive) {
 					// Without this the admin sees a non-green dot and no way to
 					// tell an unprobeable-by-design node from a broken one.
-					detail += " (no QUIC version-negotiation reply: a filtered port, a dead host, or a server with obfuscation enabled — this probe cannot distinguish them)"
+					detail += inconclusiveQUICHint
 				}
 				tg.owner.directError = detail
 			}
@@ -310,6 +414,7 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 	wg.Wait()
 	for _, state := range states {
 		state.node.RelayHealth = state.relays
+		state.node.FamilyHealth = state.families
 		s.persist(ctx, state.node, state.directState, state.directError, now)
 	}
 	return nil

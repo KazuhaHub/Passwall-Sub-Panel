@@ -17,9 +17,30 @@ import (
 type subscriptionLineName struct {
 	nodeID int64
 	lineID string
-	base   string
-	kind   string
-	token  string
+	// family is the IP family spelling of a direct entry ("", "4" or "6",
+	// ADR 0045). It is not part of the line's identity (lineID stays "direct"
+	// for both variants); it keeps the two entries of one line apart in the
+	// catalog's token, allocation order and short identity.
+	family string
+	// plain is the node's name without the " IPv4" / " IPv6" suffix, set only
+	// when both families of a node are published. Only the IPv4 variant
+	// registers it, so a rule naming the node keeps resolving (to the IPv4
+	// entry, the one listed first) after a user switches to `both`: the
+	// preference is self-service, and refusing the name as ambiguous would let
+	// a user break their own subscription over a rule the administrator wrote.
+	plain string
+	base  string
+	kind  string
+	token string
+}
+
+// variantID is lineID plus the family spelling, the unit that is unique per
+// rendered entry.
+func (line subscriptionLineName) variantID() string {
+	if line.family != "" {
+		return line.lineID + "@" + line.family
+	}
+	return line.lineID
 }
 
 // A catalog is request-local. Public names are aliases, never identities.
@@ -34,16 +55,34 @@ type lineNameCatalog struct {
 func newLineNameCatalog(items []renderItem, flags bool, nodes ...[]*domain.Node) (*lineNameCatalog, []renderItem) {
 	catalog := &lineNameCatalog{lines: map[string]subscriptionLineName{}, aliases: map[string][]string{}}
 	internal := append([]renderItem(nil), items...)
+	// Lines that have a live entry, by identity: a family variant's token
+	// differs from the direct definition's, so the tombstone below must not be
+	// registered next to it (it would share the node's name and make a plain
+	// reference ambiguous).
+	type liveLine struct {
+		node int64
+		line string
+	}
+	live := map[liveLine]bool{}
 	prefix := "psp-line-" + uuid.NewString() + "-"
 	catalog.probe = prefix + "probe"
 	for i, item := range items {
 		if item.node == nil || item.isSeparator {
 			continue
 		}
-		token := fmt.Sprintf("%s%d:%s", prefix, item.node.ID, item.lineID())
+		token := fmt.Sprintf("%s%d:%s", prefix, item.node.ID, item.variantID())
 		line := subscriptionLineName{nodeID: item.node.ID, lineID: item.lineID(), base: item.name, kind: subscriptionLineKind(item), token: token}
+		// Only a variant published beside its sibling is a separate name; a
+		// single-family entry keeps the direct line's identity (variantID).
+		if item.familySuffix != "" {
+			line.family = item.family
+			if item.family == domain.FamilyV4 {
+				line.plain = strings.TrimSuffix(item.name, item.familySuffix)
+			}
+		}
 		catalog.add(line)
 		internal[i].name = token
+		live[liveLine{item.node.ID, item.lineID()}] = true
 	}
 	// Register current but unavailable definitions as tombstone aliases. An
 	// explicit reference to a stopped/deleted line must never select a sibling.
@@ -64,7 +103,7 @@ func newLineNameCatalog(items []renderItem, flags bool, nodes ...[]*domain.Node)
 			}
 			for _, definition := range definitions {
 				token := fmt.Sprintf("%s%d:%s", prefix, node.ID, definition.lineID())
-				if _, exists := catalog.lines[token]; !exists {
+				if _, exists := catalog.lines[token]; !exists && !live[liveLine{node.ID, definition.lineID()}] {
 					catalog.add(subscriptionLineName{nodeID: node.ID, lineID: definition.lineID(), base: definition.name, kind: subscriptionLineKind(definition), token: token})
 				}
 			}
@@ -88,6 +127,9 @@ func (line subscriptionLineName) typedName() string {
 
 func (line subscriptionLineName) shortIdentity() string {
 	if line.lineID == "direct" {
+		if line.family != "" {
+			return fmt.Sprintf("%d@%s", line.nodeID, line.family)
+		}
 		return fmt.Sprint(line.nodeID)
 	}
 	return line.lineID
@@ -98,16 +140,31 @@ func (line subscriptionLineName) shortName(length int) string {
 	return fmt.Sprintf("%s [%s:%s]", line.base, line.kind, id[:min(length, len(id))])
 }
 
-func (c *lineNameCatalog) add(line subscriptionLineName) {
-	c.lines[line.token] = line
-	aliases := []string{line.base, fmt.Sprintf("%s [%d:%s]", line.base, line.nodeID, line.lineID), line.typedName()}
+// aliasForms are every spelling a reference to this line may use: its name,
+// the explicit "[node:line]" and typed forms, and the public names allocation
+// can produce.
+func (line subscriptionLineName) aliasForms() []string {
+	aliases := []string{line.base, fmt.Sprintf("%s [%d:%s]", line.base, line.nodeID, line.variantID()), line.typedName()}
 	// Reconstruct new public names as aliases too, even when the current final
 	// set no longer needs a suffix. Ambiguous aliases still fail closed.
 	id := line.shortIdentity()
 	for length := min(8, len(id)); length <= len(id); length++ {
 		aliases = append(aliases, line.shortName(length))
 	}
-	aliases = append(aliases, fmt.Sprintf("%s [%s:%s:%d]", line.base, line.kind, id, line.nodeID))
+	return append(aliases, fmt.Sprintf("%s [%s:%s:%d]", line.base, line.kind, id, line.nodeID))
+}
+
+func (c *lineNameCatalog) add(line subscriptionLineName) {
+	c.lines[line.token] = line
+	aliases := line.aliasForms()
+	if line.plain != "" {
+		// The IPv4 entry of a split node also answers to every form the
+		// unsplit direct entry did ("Tokyo", "Tokyo [12:direct]",
+		// "Tokyo [直连:12]"), so references written before the user chose
+		// `both` keep resolving.
+		before := subscriptionLineName{nodeID: line.nodeID, lineID: line.lineID, base: line.plain, kind: line.kind}
+		aliases = append(aliases, before.aliasForms()...)
+	}
 	for _, alias := range aliases {
 		found := false
 		for _, existing := range c.aliases[alias] {
@@ -134,7 +191,7 @@ func (c *lineNameCatalog) resolve(name string, fixed, available map[string]bool)
 		identities := make([]string, 0, len(aliases))
 		for _, token := range aliases {
 			line := c.lines[token]
-			identities = append(identities, fmt.Sprintf("%d:%s", line.nodeID, line.lineID))
+			identities = append(identities, fmt.Sprintf("%d:%s", line.nodeID, line.variantID()))
 		}
 		sort.Strings(identities)
 		return "", fmt.Errorf("ambiguous subscription line %q (%s); use an explicit line reference", name, strings.Join(identities, ", "))
@@ -161,7 +218,10 @@ func (c *lineNameCatalog) allocate(kept, fixed map[string]bool) map[string]strin
 		if lines[i].nodeID != lines[j].nodeID {
 			return lines[i].nodeID < lines[j].nodeID
 		}
-		return lines[i].lineID < lines[j].lineID
+		if lines[i].lineID != lines[j].lineID {
+			return lines[i].lineID < lines[j].lineID
+		}
+		return lines[i].family < lines[j].family
 	})
 	reserved := map[string]bool{}
 	for name := range fixed {
@@ -552,7 +612,7 @@ func (c *lineNameCatalog) finalizeSingBox(config map[string]any) error {
 func (c *lineNameCatalog) validateBases(kept map[string]bool) error {
 	for token := range kept {
 		if line := c.lines[token]; line.base == "" {
-			return fmt.Errorf("empty subscription line name for %d:%s", line.nodeID, line.lineID)
+			return fmt.Errorf("empty subscription line name for %d:%s", line.nodeID, line.variantID())
 		}
 	}
 	return nil

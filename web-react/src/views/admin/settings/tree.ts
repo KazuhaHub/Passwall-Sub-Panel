@@ -47,7 +47,7 @@ export const TREE = {
     { id: 'link', label: L('subscription', 'link'), keys: SUB_KEYS.subscription.link },
     {
       id: 'content', label: L('subscription', 'content'), keys: SUB_KEYS.subscription.content,
-      scope: { categories: ['sub'], keys: ['sub.sub_update_interval_hours', 'sub.sub_profile_name_template', 'sub.sub_region_flag_prefix'] },
+      scope: { categories: ['sub'], keys: ['sub.sub_update_interval_hours', 'sub.sub_profile_name_template', 'sub.sub_region_flag_prefix', 'sub.sub_address_family'] },
     },
     {
       id: 'protection', label: L('subscription', 'protection'), keys: SUB_KEYS.subscription.protection,

@@ -6,6 +6,8 @@ import { CopyButton } from '@/components/common/CopyButton'
 import { IconButton } from '@/components/common/IconButton'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import type { SubAddressFamily } from '@/api/types'
+import { AddressFamilyPicker } from './AddressFamilyPicker'
 import { maskUrl } from './format'
 import { useMeT } from './useMeT'
 
@@ -30,12 +32,14 @@ const DECOY = 'https://subscription.example.invalid/0123456789abcdef0123456789ab
  * `maskSignal` changes whenever the profile is reloaded, which re-hides the link: after a credential reset the link is a
  * different one, and leaving the "shown" flag on would display the new secret the moment it arrives.
  */
-export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules }: {
+export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, ipVersion }: {
   subUrl: string
   maskSignal: number
   /** Confirms, resets and reloads; the returned promise keeps the button busy until it is all done. */
   onReset: () => Promise<void>
   onOpenRules: () => void
+  /** The IP version preference; absent when the server does not offer it, and the picker is then left out. */
+  ipVersion?: { value: SubAddressFamily | ''; fallback: SubAddressFamily | ''; onChange: (next: SubAddressFamily | '') => Promise<void> }
 }) {
   const { t } = useMeT()
   // "Shown" is remembered FOR the link and reload it was shown for, not as a bare flag reset by an effect: an effect runs
@@ -89,6 +93,11 @@ export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules }: {
             <AsyncButton variant="ghost" size="sm" className="text-destructive hover:text-destructive" icon={<IconKey />} onClick={onReset}>{t('sub.reset')}</AsyncButton>
           </div>
         </div>
+        {ipVersion && (
+          <div className="border-t pt-4 sm:col-span-2">
+            <div className="max-w-sm"><AddressFamilyPicker {...ipVersion} /></div>
+          </div>
+        )}
       </CardContent>
     </Card>
   )

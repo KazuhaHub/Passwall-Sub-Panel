@@ -46,7 +46,12 @@ type userRow struct {
 	GroupID         int64  `gorm:"index;not null"`
 	EnabledRuleSets jsonStrings
 	PersonalRules   string `gorm:"type:text"`
-	ExpireAt        *time.Time
+	// SubAddressFamily: the user's own address-family preference (ADR 0045).
+	// size:16 varchar with a '' default so the ADDed column backfills on all
+	// three dialects (a text column could not carry the default). '' = follow
+	// the group / global setting.
+	SubAddressFamily string `gorm:"size:16;not null;default:''"`
+	ExpireAt         *time.Time
 	// The three entitlement columns are NULLABLE, and the null is load-bearing:
 	// NULL = inherit from the group, 0 = explicitly unlimited, N = explicitly N.
 	// Without the third state 0 would be ambiguous the moment groups gained a
@@ -131,19 +136,20 @@ func (userRow) TableName() string { return "users" }
 
 func (r *userRow) toDomain() *domain.User {
 	return &domain.User{
-		ID:              r.ID,
-		UPN:             r.UPN,
-		SSOProvider:     r.SSOProvider,
-		SSOSubject:      r.SSOSubject,
-		Email:           r.Email,
-		PasswordHash:    r.PasswordHash,
-		Role:            domain.Role(r.Role),
-		SubToken:        r.SubToken,
-		UUID:            r.UUID,
-		GroupID:         r.GroupID,
-		EnabledRuleSets: []string(r.EnabledRuleSets),
-		PersonalRules:   r.PersonalRules,
-		ExpireAt:        r.ExpireAt,
+		ID:               r.ID,
+		UPN:              r.UPN,
+		SSOProvider:      r.SSOProvider,
+		SSOSubject:       r.SSOSubject,
+		Email:            r.Email,
+		PasswordHash:     r.PasswordHash,
+		Role:             domain.Role(r.Role),
+		SubToken:         r.SubToken,
+		UUID:             r.UUID,
+		GroupID:          r.GroupID,
+		EnabledRuleSets:  []string(r.EnabledRuleSets),
+		PersonalRules:    r.PersonalRules,
+		SubAddressFamily: r.SubAddressFamily,
+		ExpireAt:         r.ExpireAt,
 		Limits: domain.LimitOverrides{
 			TrafficLimitBytes: r.TrafficLimitBytes,
 			IPLimit:           r.IPLimit,
@@ -183,19 +189,20 @@ func (r *userRow) toDomain() *domain.User {
 
 func userFromDomain(u *domain.User) *userRow {
 	return &userRow{
-		ID:              u.ID,
-		UPN:             u.UPN,
-		SSOProvider:     u.SSOProvider,
-		SSOSubject:      u.SSOSubject,
-		Email:           u.Email,
-		PasswordHash:    u.PasswordHash,
-		Role:            string(u.Role),
-		SubToken:        u.SubToken,
-		UUID:            u.UUID,
-		GroupID:         u.GroupID,
-		EnabledRuleSets: jsonStrings(u.EnabledRuleSets),
-		PersonalRules:   u.PersonalRules,
-		ExpireAt:        u.ExpireAt,
+		ID:               u.ID,
+		UPN:              u.UPN,
+		SSOProvider:      u.SSOProvider,
+		SSOSubject:       u.SSOSubject,
+		Email:            u.Email,
+		PasswordHash:     u.PasswordHash,
+		Role:             string(u.Role),
+		SubToken:         u.SubToken,
+		UUID:             u.UUID,
+		GroupID:          u.GroupID,
+		EnabledRuleSets:  jsonStrings(u.EnabledRuleSets),
+		PersonalRules:    u.PersonalRules,
+		SubAddressFamily: u.SubAddressFamily,
+		ExpireAt:         u.ExpireAt,
 		// Deliberately u.Limits and not the resolved u.TrafficLimitBytes /
 		// u.IPLimit / u.DeviceLimit: writing a resolved value back would turn
 		// an inheriting user into an explicitly-pinned one, silently detaching
@@ -345,11 +352,16 @@ func groupFromDomain(g *domain.Group) *groupRow {
 }
 
 type nodeRow struct {
-	ID               int64  `gorm:"primaryKey;autoIncrement"`
-	PanelID          int64  `gorm:"not null;index;uniqueIndex:uk_panel_inbound,priority:1"`
-	InboundID        int    `gorm:"not null;uniqueIndex:uk_panel_inbound,priority:2"`
-	DisplayName      string `gorm:"size:255;not null"`
-	ServerAddress    string `gorm:"size:255"`
+	ID            int64  `gorm:"primaryKey;autoIncrement"`
+	PanelID       int64  `gorm:"not null;index;uniqueIndex:uk_panel_inbound,priority:1"`
+	InboundID     int    `gorm:"not null;uniqueIndex:uk_panel_inbound,priority:2"`
+	DisplayName   string `gorm:"size:255;not null"`
+	ServerAddress string `gorm:"size:255"`
+	// AddressV4 / AddressV6: the node's literal public address per IP family
+	// (ADR 0045). varchar with a '' default, not text, so AutoMigrate can add
+	// them to a populated table on every dialect. '' = unset.
+	AddressV4        string `gorm:"size:255;not null;default:''"`
+	AddressV6        string `gorm:"size:255;not null;default:''"`
 	Flow             string `gorm:"size:64"`
 	DesiredProtocol  string `gorm:"size:32;default:''"`
 	DesiredPort      int    `gorm:"default:0"`
@@ -423,6 +435,9 @@ type nodeRow struct {
 	// (0 = its own server). See domain.Node.EgressPanelID.
 	EgressPanelID int64           `gorm:"not null;default:0;index"`
 	RelayHealth   jsonRelayHealth `gorm:"column:relay_health"`
+	// FamilyHealth is the per-address-family probe snapshot (ADR 0045 §5);
+	// written only by UpdateHealth. type:text via GormDBDataType, no DEFAULT.
+	FamilyHealth jsonFamilyHealth `gorm:"column:family_health"`
 	// ParentNodeID / ParentLineID mark the hidden listener of a tunnel-mode
 	// relay line (domain.Node.ParentNodeID); 0 / '' on every ordinary node.
 	ParentNodeID int64  `gorm:"not null;default:0;index"`
@@ -456,6 +471,8 @@ func (r *nodeRow) toDomain() (*domain.Node, error) {
 		InboundID:               r.InboundID,
 		DisplayName:             r.DisplayName,
 		ServerAddress:           r.ServerAddress,
+		AddressV4:               r.AddressV4,
+		AddressV6:               r.AddressV6,
 		DesiredPort:             r.DesiredPort,
 		ObservedPort:            r.ObservedPort,
 		Flow:                    r.Flow,
@@ -498,6 +515,7 @@ func (r *nodeRow) toDomain() (*domain.Node, error) {
 		ShowRelayStatus:         r.ShowRelayStatus,
 		EgressPanelID:           r.EgressPanelID,
 		RelayHealth:             []domain.RelayHealth(r.RelayHealth),
+		FamilyHealth:            []domain.AddressFamilyHealth(r.FamilyHealth),
 		ParentNodeID:            r.ParentNodeID,
 		ParentLineID:            r.ParentLineID,
 		CreatedAt:               r.CreatedAt,
@@ -523,6 +541,8 @@ func nodeFromDomain(n *domain.Node) (*nodeRow, error) {
 		InboundID:               n.InboundID,
 		DisplayName:             n.DisplayName,
 		ServerAddress:           n.ServerAddress,
+		AddressV4:               n.AddressV4,
+		AddressV6:               n.AddressV6,
 		DesiredPort:             n.DesiredPort,
 		ObservedPort:            n.ObservedPort,
 		Flow:                    n.Flow,
@@ -567,6 +587,7 @@ func nodeFromDomain(n *domain.Node) (*nodeRow, error) {
 		ShowRelayStatus:    n.ShowRelayStatus,
 		EgressPanelID:      n.EgressPanelID,
 		RelayHealth:        jsonRelayHealth(n.RelayHealth),
+		FamilyHealth:       jsonFamilyHealth(n.FamilyHealth),
 		ParentNodeID:       n.ParentNodeID,
 		ParentLineID:       n.ParentLineID,
 		CreatedAt:          n.CreatedAt,
@@ -1610,6 +1631,41 @@ func (j *jsonRelayHealth) Scan(value any) error {
 		return nil
 	}
 	return json.Unmarshal(b, (*[]domain.RelayHealth)(j))
+}
+
+// jsonFamilyHealth persists the health-worker-owned per-address-family probe
+// snapshot (ADR 0045 §5), serialized exactly like jsonRelayHealth.
+type jsonFamilyHealth []domain.AddressFamilyHealth
+
+func (j jsonFamilyHealth) Value() (driver.Value, error) {
+	if len(j) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal([]domain.AddressFamilyHealth(j))
+	return string(b), err
+}
+
+func (jsonFamilyHealth) GormDBDataType(*gorm.DB, *schema.Field) string { return "text" }
+
+func (j *jsonFamilyHealth) Scan(value any) error {
+	if value == nil {
+		*j = nil
+		return nil
+	}
+	var b []byte
+	switch v := value.(type) {
+	case []byte:
+		b = v
+	case string:
+		b = []byte(v)
+	default:
+		return fmt.Errorf("unsupported scan type for jsonFamilyHealth: %T", value)
+	}
+	if len(b) == 0 {
+		*j = nil
+		return nil
+	}
+	return json.Unmarshal(b, (*[]domain.AddressFamilyHealth)(j))
 }
 
 // ---- Schema ----

@@ -174,6 +174,7 @@ type userDTO struct {
 	LifetimeTotalBytes    int64                     `json:"lifetime_total_bytes"`
 	TrafficResetPeriod    domain.ResetPeriod        `json:"traffic_reset_period"`
 	Remark                string                    `json:"remark,omitempty"`
+	SubAddressFamily      string                    `json:"sub_address_family"` // the user's own preference; "" follows the default (ADR 0045)
 	Enabled               bool                      `json:"enabled"`
 	AutoDisabledReason    domain.AutoDisabledReason `json:"auto_disabled_reason,omitempty"`
 	AccountStatus         domain.AccountStatus      `json:"account_status"`
@@ -807,6 +808,9 @@ type updateUserRequest struct {
 	InheritDeviceLimit  bool    `json:"inherit_device_limit,omitempty"`
 	Remark              *string `json:"remark,omitempty"`
 	DisplayName         *string `json:"display_name,omitempty"`
+	// SubAddressFamily: nil keeps it, "" goes back to following the default,
+	// else auto | v4 | v6 | both (ADR 0045).
+	SubAddressFamily *string `json:"sub_address_family,omitempty"`
 }
 
 func (h *AdminUserHandler) Update(c *gin.Context) {
@@ -861,6 +865,8 @@ func (h *AdminUserHandler) Update(c *gin.Context) {
 		ClearExpire: req.ClearExpire,
 		Remark:      req.Remark,
 		DisplayName: req.DisplayName,
+		// nil keeps the stored preference (an older editor never clears it).
+		SubAddressFamily: req.SubAddressFamily,
 	}
 	if req.Role != nil {
 		role := domain.Role(*req.Role)
@@ -988,6 +994,7 @@ func (h *AdminUserHandler) toDTOWith(u *domain.User, st ports.UISettings, loc *t
 		LifetimeTotalBytes:    u.LifetimeTotalBytes,
 		TrafficResetPeriod:    u.TrafficResetPeriod,
 		Remark:                u.Remark,
+		SubAddressFamily:      u.SubAddressFamily,
 		Enabled:               u.Enabled,
 		AutoDisabledReason:    u.AutoDisabledReason,
 		AccountStatus:         access.AccountStatus,

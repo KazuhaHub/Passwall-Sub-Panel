@@ -58,6 +58,16 @@ export function DirectEditor({ node, onDirtyChange, onSaved }: { node: Node; onD
         <div className="flex flex-col gap-1 text-sm">
           <span className="text-muted-foreground">{t('nodes.col.address')}</span>
           <span className="font-mono">{node.server_address}{node.desired_port ? `:${node.desired_port}` : ''}</span>
+          {/* The per-version addresses (ADR 0045) are edited on the node's General tab; shown here only when set. */}
+          {(['v4', 'v6'] as const).map(f => {
+            const a = f === 'v4' ? node.address_v4 : node.address_v6
+            return a ? (
+              <span key={f} className="flex items-baseline gap-2">
+                <span className="text-xs text-muted-foreground">{t(`nodes.field.address_${f}`)}</span>
+                <span className="font-mono">{node.desired_port ? (f === 'v6' ? `[${a}]:${node.desired_port}` : `${a}:${node.desired_port}`) : a}</span>
+              </span>
+            ) : null
+          })}
           <span className="text-xs text-muted-foreground">
             {t('nodes.line.direct_address_hint')}{' '}
             <Link to={`/admin/nodes/${node.id}`} className="underline underline-offset-2">{t('nodes.action.open_node')}</Link>

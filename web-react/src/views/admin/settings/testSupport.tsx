@@ -20,7 +20,7 @@ export function uiSettings(over: Partial<UISettings> = {}): UISettings {
     emergency_access_enabled: false, emergency_access_hours: 1, emergency_access_max_count: 1, emergency_access_quota_gb: 0,
     sub_path: 'sub', sub_clients: [], sub_client_filter_mode: 'blacklist', sub_import_tutorial_url: '', sub_log_retention_days: 30,
     sub_block_auto_disable: false, sub_block_auto_disable_count: 5, sub_block_notify_user: false, sub_block_notify_max_per_day: 1,
-    sub_update_interval_hours: 24, sub_profile_name_template: '', sub_region_flag_prefix: false,
+    sub_update_interval_hours: 24, sub_profile_name_template: '', sub_region_flag_prefix: false, sub_address_family: 'auto',
     quick_links: [], global_announcement: { enabled: false, title: '', content: '', level: 'info', popup: false, updated_at: '' },
     footer_text: 'Footer', theme_color: '', expire_before_days: 7, traffic_remain_percent: 10, traffic_history_days: 730,
     mail_sent_retention_days: 30,

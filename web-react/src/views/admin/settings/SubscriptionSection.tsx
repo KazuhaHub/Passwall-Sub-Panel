@@ -2,10 +2,11 @@ import { memo } from 'react'
 import { Field } from '@/components/form/Field'
 import { Input } from '@/components/ui/input'
 import { confirm } from '@/components/ConfirmHost'
+import type { SubAddressFamily } from '@/api/types'
 import { useAdminT } from '../useAdminT'
 import { addressHazard, normalizeSubPath } from './dangerConfirms'
 import { SUB_KEYS, settingId } from './model'
-import { Group, Nested, NumField, SectionForm, SwitchField, TextRow } from './parts'
+import { Group, Nested, NumField, SectionForm, SelectRow, SwitchField, TextRow } from './parts'
 import { SubTabs, type SubPanel } from './SubTabs'
 import { useUiSection } from './useUiSection'
 
@@ -68,6 +69,9 @@ function ContentPanel({ onDirtyChange }: Panel) {
           hint={t('settings.subscription.sub_profile_name_template_hint')} value={v.sub_profile_name_template} onChange={s => patch({ sub_profile_name_template: s })} />
         <SwitchField name="sub_region_flag_prefix" label={t('settings.subscription.sub_region_flag_prefix')} hint={t('settings.subscription.sub_region_flag_prefix_hint')}
           checked={v.sub_region_flag_prefix} onChange={c => patch({ sub_region_flag_prefix: c })} />
+        <SelectRow<SubAddressFamily> name="sub_address_family" label={t('settings.subscription.sub_address_family')} hint={t('settings.subscription.sub_address_family_hint')}
+          value={v.sub_address_family ?? 'auto'} onChange={f => patch({ sub_address_family: f })}
+          options={(['auto', 'v4', 'v6', 'both'] as const).map(f => ({ value: f, label: t(`settings.subscription.address_family_${f}`) }))} />
       </Group>
     </SectionForm>
   )

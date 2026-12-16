@@ -270,4 +270,19 @@ describe('the direct line', () => {
     expect(body).toMatchObject({ flow: 'xtls-rprx-vision', hide_direct: true, traffic_factor_milli: 2000 })
     expect(body.relays.map(r => r.id)).toEqual(['F1'])
   })
+
+  it('shows the node\'s IPv4 and IPv6 addresses read-only, and only the ones that are set', async () => {
+    serve(landing([forward], { address_v6: '2001:4860:4860::8888' }))
+    open('direct')
+    expect(await screen.findByText('2001:4860:4860::8888')).toBeTruthy()
+    expect(screen.getByText('IPv6 address')).toBeTruthy()
+    expect(screen.queryByText('IPv4 address')).toBeNull()
+  })
+
+  it('writes the port after each address, an IPv6 one in square brackets', async () => {
+    serve(landing([forward], { desired_port: 443, address_v4: '8.8.8.8', address_v6: '2001:4860:4860::8888' }))
+    open('direct')
+    expect(await screen.findByText('8.8.8.8:443')).toBeTruthy()
+    expect(screen.getByText('[2001:4860:4860::8888]:443')).toBeTruthy()
+  })
 })

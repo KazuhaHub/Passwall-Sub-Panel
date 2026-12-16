@@ -37,7 +37,7 @@ export function rowFingerprint(u: User): string {
     u.traffic_limit_bytes, u.expire_date ?? '', u.expire_at ?? '',
     u.ip_limit, u.device_limit, accountEnabledForEdit(u),
     !!u.inherits_traffic_limit, !!u.inherits_ip_limit, !!u.inherits_device_limit,
-    u.traffic_reset_period, u.remark ?? '',
+    u.traffic_reset_period, u.remark ?? '', u.sub_address_family ?? '',
   ])
 }
 

@@ -260,3 +260,34 @@ describe('geo and risk hints', () => {
     expect(found).toEqual([])
   })
 })
+
+describe('the IP version row (ADR 0045)', () => {
+  const row = () => SCOPE_KEYS.find(k => k.key === 'sub.sub_address_family')
+
+  it('is an enum of the four values under the subscription category, defaulting to automatic', () => {
+    expect(row()).toMatchObject({ cat: 'sub', type: 'sub', name: 'sub_address_family', kind: 'enum', field: 'sub_address_family', enumDefault: 'auto' })
+    expect(row()?.options?.map(o => o.value)).toEqual(['auto', 'v4', 'v6', 'both'])
+  })
+
+  it('has a label and option labels in both bundles', () => {
+    const missing: string[] = []
+    for (const [lang, bundle] of Object.entries({ zh: flatten(zhBundle as Nested), en: flatten(enBundle as Nested) })) {
+      for (const k of [row()!.labelKey, ...row()!.options!.map(o => o.labelKey)]) {
+        if (!bundle[`groups.scope.${k}`]) missing.push(`${lang}: ${k}`)
+      }
+      if (!bundle[row()!.hintKey!.replace('admin:', '')]) missing.push(`${lang}: hint`)
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('reads an unset global value as the empty string and saves a chosen one as the raw value', async () => {
+    vi.mocked(getGroupScopeSettings).mockResolvedValue({ scope_type: 'group', scope_id: 3, overridable: ['sub.sub_address_family'], overrides: { 'sub.sub_address_family': 'both' } })
+    vi.mocked(getUISettings).mockResolvedValue({} as Awaited<ReturnType<typeof getUISettings>>)
+    const state = await loadScopeState(3)
+    expect(state.global['sub.sub_address_family']).toBe('')
+    expect(state.edit['sub.sub_address_family']).toEqual({ on: true, value: 'both' })
+    state.edit['sub.sub_address_family'] = { on: true, value: 'v6' }
+    await saveScopeState(3, state)
+    expect(setGroupScopeOverride).toHaveBeenCalledWith(3, 'sub', 'sub_address_family', 'v6')
+  })
+})

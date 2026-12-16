@@ -33,7 +33,7 @@ func TestCDNLine_MihomoAllProtocolsAndTransports(t *testing.T) {
 	for _, proto := range []string{"vless", "vmess", "trojan"} {
 		for _, tc := range []struct{ name, stream string }{{"ws", cdnWS}, {"grpc", cdnGRPC}, {"httpupgrade", cdnHU}} {
 			for _, addr := range []string{"104.16.1.1", "cdn.example.com"} {
-				got, err := emitProxy("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine(addr), false)
+				got, err := emitProxy("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine(addr), "", false)
 				if err != nil || got == nil {
 					t.Fatalf("%s/%s: %v %v", proto, tc.name, got, err)
 				}
@@ -79,7 +79,7 @@ func TestCDNLine_SingBox(t *testing.T) {
 	u := &domain.User{UUID: "uuid-1"}
 	for _, proto := range []string{"vless", "vmess", "trojan"} {
 		for _, tc := range []struct{ name, stream string }{{"ws", cdnWS}, {"grpc", cdnGRPC}, {"httpupgrade", cdnHU}} {
-			got, err := emitSingBoxOutbound("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine("104.16.1.1"))
+			got, err := emitSingBoxOutbound("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine("104.16.1.1"), "")
 			if err != nil || got == nil {
 				t.Fatalf("%s/%s: %v %v", proto, tc.name, got, err)
 			}
@@ -117,7 +117,7 @@ func TestCDNLine_URIList(t *testing.T) {
 	u := &domain.User{UUID: "uuid-1"}
 	for _, proto := range []string{"vless", "trojan"} {
 		for _, tc := range []struct{ name, stream string }{{"ws", cdnWS}, {"grpc", cdnGRPC}, {"httpupgrade", cdnHU}} {
-			raw, err := buildURI("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine("104.16.1.1"))
+			raw, err := buildURI("L CF", n, u, cdnInbound(proto, tc.stream), "", "", cdnLine("104.16.1.1"), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +147,7 @@ func TestCDNLine_URIList(t *testing.T) {
 	}
 	// vmess is the base64 JSON form.
 	for _, tc := range []struct{ name, stream, net, host string }{{"ws", cdnWS, "ws", "cdn.example.com"}, {"httpupgrade", cdnHU, "httpupgrade", "cdn.example.com"}} {
-		raw, err := buildURI("L CF", n, u, cdnInbound("vmess", tc.stream), "", "", cdnLine("cdn.example.com"))
+		raw, err := buildURI("L CF", n, u, cdnInbound("vmess", tc.stream), "", "", cdnLine("cdn.example.com"), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,12 +188,12 @@ func TestCDNLine_OtherEntriesUnchanged(t *testing.T) {
 	n := &domain.Node{ID: 1, DisplayName: "L", ServerAddress: "origin.example.com"}
 	u := &domain.User{UUID: "uuid-1"}
 	inb := cdnInbound("vless", cdnWS)
-	direct, _ := emitProxy("L", n, u, inb, "", "", nil, false)
+	direct, _ := emitProxy("L", n, u, inb, "", "", nil, "", false)
 	if direct["skip-cert-verify"] != true || direct["client-fingerprint"] != nil || direct["servername"] != "origin.example.com" {
 		t.Fatalf("direct entry changed: %v", direct)
 	}
 	plain := &domain.RelayLine{Address: "gz.relay.cn", Port: 20001, Enabled: true}
-	got, _ := emitProxy("L GZ", n, u, inb, "", "", plain, false)
+	got, _ := emitProxy("L GZ", n, u, inb, "", "", plain, "", false)
 	if got["skip-cert-verify"] != true || got["client-fingerprint"] != nil {
 		t.Fatalf("a plain relay line changed: %v", got)
 	}
@@ -268,25 +268,25 @@ func TestCDNLine_ClientTLSIsIndependentOfTheOrigin(t *testing.T) {
 	for _, proto := range []string{"vless", "vmess"} {
 		on := cdnLine("104.16.1.1")
 		on.ClientTLS = tlsFlag(true)
-		got, _ := emitProxy("x", n, u, cdnInbound(proto, cdnPlainWS), "", "", on, false)
+		got, _ := emitProxy("x", n, u, cdnInbound(proto, cdnPlainWS), "", "", on, "", false)
 		if got["tls"] != true || got["servername"] != "cdn.example.com" || got["skip-cert-verify"] != false {
 			t.Errorf("%s client TLS on: %v", proto, got)
 		}
-		sb, _ := emitSingBoxOutbound("x", n, u, cdnInbound(proto, cdnPlainWS), "", "", on)
+		sb, _ := emitSingBoxOutbound("x", n, u, cdnInbound(proto, cdnPlainWS), "", "", on, "")
 		if tls, _ := sb["tls"].(map[string]any); tls == nil || tls["server_name"] != "cdn.example.com" || tls["insecure"] != false {
 			t.Errorf("%s sing-box client TLS on: %v", proto, sb["tls"])
 		}
 		off := cdnLine("104.16.1.1")
 		off.Port, off.ClientTLS = 8080, tlsFlag(false)
-		got, _ = emitProxy("x", n, u, cdnInbound(proto, cdnWS), "", "", off, false) // TLS origin, plain client
+		got, _ = emitProxy("x", n, u, cdnInbound(proto, cdnWS), "", "", off, "", false) // TLS origin, plain client
 		if got["tls"] == true || got["servername"] != nil || got["client-fingerprint"] != nil {
 			t.Errorf("%s client TLS off: %v", proto, got)
 		}
-		sb, _ = emitSingBoxOutbound("x", n, u, cdnInbound(proto, cdnWS), "", "", off)
+		sb, _ = emitSingBoxOutbound("x", n, u, cdnInbound(proto, cdnWS), "", "", off, "")
 		if sb["tls"] != nil || sb["server_port"] != 8080 {
 			t.Errorf("%s sing-box client TLS off: %v", proto, sb)
 		}
-		raw, err := buildURI("x", n, u, cdnInbound(proto, cdnWS), "", "", off)
+		raw, err := buildURI("x", n, u, cdnInbound(proto, cdnWS), "", "", off, "")
 		if err != nil || raw == "" {
 			t.Fatalf("%s uri client TLS off: %q, %v", proto, raw, err)
 		}
@@ -313,7 +313,7 @@ func TestCDNLine_ClientTLSIsIndependentOfTheOrigin(t *testing.T) {
 		}
 	}
 	// The Host header is read from Xray's wsSettings.host and replaced by the line's.
-	direct, _ := emitProxy("x", n, u, cdnInbound("vless", cdnPlainWS), "", "", nil, false)
+	direct, _ := emitProxy("x", n, u, cdnInbound("vless", cdnPlainWS), "", "", nil, "", false)
 	if direct["ws-opts"].(map[string]any)["headers"].(map[string]string)["Host"] != "origin.example.com" {
 		t.Errorf("wsSettings.host not read: %v", direct["ws-opts"])
 	}
@@ -325,21 +325,21 @@ func TestRelayHostOverrideAppliesToHTTPUpgradeAndGRPCOnAnyLine(t *testing.T) {
 	n := &domain.Node{ID: 1, DisplayName: "L", ServerAddress: "origin.example.com"}
 	u := &domain.User{UUID: "uuid-1"}
 	ext := &domain.RelayLine{Address: "gz.relay.cn", Port: 20001, Host: "front.example.net", Enabled: true}
-	got, _ := emitProxy("x", n, u, cdnInbound("vless", cdnHU), "", "", ext, false)
+	got, _ := emitProxy("x", n, u, cdnInbound("vless", cdnHU), "", "", ext, "", false)
 	if o := got["ws-opts"].(map[string]any); o["headers"].(map[string]string)["Host"] != "front.example.net" {
 		t.Errorf("httpupgrade host: %v", o)
 	}
-	sb, _ := emitSingBoxOutbound("x", n, u, cdnInbound("vless", cdnHU), "", "", ext)
+	sb, _ := emitSingBoxOutbound("x", n, u, cdnInbound("vless", cdnHU), "", "", ext, "")
 	if sb["transport"].(map[string]any)["host"] != "front.example.net" {
 		t.Errorf("sing-box httpupgrade host: %v", sb["transport"])
 	}
-	raw, _ := buildURI("x", n, u, cdnInbound("vless", cdnGRPC), "", "", ext)
+	raw, _ := buildURI("x", n, u, cdnInbound("vless", cdnGRPC), "", "", ext, "")
 	if !strings.Contains(raw, "authority=front.example.net") {
 		t.Errorf("grpc authority: %s", raw)
 	}
 	// And no override leaves the landing's own host.
 	plain := &domain.RelayLine{Address: "gz.relay.cn", Enabled: true}
-	raw, _ = buildURI("x", n, u, cdnInbound("vless", cdnGRPC), "", "", plain)
+	raw, _ = buildURI("x", n, u, cdnInbound("vless", cdnGRPC), "", "", plain, "")
 	if strings.Contains(raw, "authority") {
 		t.Errorf("no override must add no authority: %s", raw)
 	}
@@ -355,16 +355,16 @@ func TestVMessGRPCAuthorityAndMode(t *testing.T) {
 		_ = json.Unmarshal(body, &cfg)
 		return cfg
 	}
-	raw, _ := buildURI("x", n, u, cdnInbound("vmess", cdnGRPC), "", "", cdnLine("104.16.1.1"))
+	raw, _ := buildURI("x", n, u, cdnInbound("vmess", cdnGRPC), "", "", cdnLine("104.16.1.1"), "")
 	if cfg := decode(raw); cfg["net"] != "grpc" || cfg["host"] != "cdn.example.com" || cfg["type"] != "gun" || cfg["path"] != "svc" {
 		t.Errorf("gun: %v", cfg)
 	}
-	raw, _ = buildURI("x", n, u, cdnInbound("vmess", cdnGRPCMulti), "", "", cdnLine("104.16.1.1"))
+	raw, _ = buildURI("x", n, u, cdnInbound("vmess", cdnGRPCMulti), "", "", cdnLine("104.16.1.1"), "")
 	if cfg := decode(raw); cfg["type"] != "multi" || cfg["host"] != "cdn.example.com" {
 		t.Errorf("multi: %v", cfg)
 	}
 	// VLESS reports the same mode.
-	raw, _ = buildURI("x", n, u, cdnInbound("vless", cdnGRPCMulti), "", "", cdnLine("104.16.1.1"))
+	raw, _ = buildURI("x", n, u, cdnInbound("vless", cdnGRPCMulti), "", "", cdnLine("104.16.1.1"), "")
 	if !strings.Contains(raw, "mode=multi") {
 		t.Errorf("vless multi: %s", raw)
 	}
@@ -405,13 +405,13 @@ func TestCDNLine_UsesActualInboundForCompatibility(t *testing.T) {
 	u := &domain.User{UUID: "uuid-1"}
 	line := cdnLine("104.16.1.1")
 	inb := cdnInbound("vless", `{"network":"tcp","security":"reality"}`)
-	if got, err := emitProxy("L CF", n, u, inb, "", "", line, false); got != nil || err != nil {
+	if got, err := emitProxy("L CF", n, u, inb, "", "", line, "", false); got != nil || err != nil {
 		t.Errorf("mihomo rendered the incompatible live inbound: %v, %v", got, err)
 	}
-	if got, err := emitSingBoxOutbound("L CF", n, u, inb, "", "", line); got != nil || err != nil {
+	if got, err := emitSingBoxOutbound("L CF", n, u, inb, "", "", line, ""); got != nil || err != nil {
 		t.Errorf("sing-box rendered the incompatible live inbound: %v, %v", got, err)
 	}
-	if got, err := buildURI("L CF", n, u, inb, "", "", line); got != "" || err != nil {
+	if got, err := buildURI("L CF", n, u, inb, "", "", line, ""); got != "" || err != nil {
 		t.Errorf("URI rendered the incompatible live inbound: %v, %v", got, err)
 	}
 }
@@ -430,22 +430,22 @@ func TestWSHostPrecedenceAndHeaderCase(t *testing.T) {
 		{"host wins over lowercase header", mk("a.com", `{"host":"b.com"}`), "a.com"},
 	} {
 		in := cdnInbound("vless", tc.stream)
-		got, _ := emitProxy("x", n, u, in, "", "", nil, false)
+		got, _ := emitProxy("x", n, u, in, "", "", nil, "", false)
 		h := got["ws-opts"].(map[string]any)["headers"].(map[string]string)
 		if h["Host"] != tc.want || len(h) != 1 {
 			t.Errorf("%s: mihomo headers %v", tc.name, h)
 		}
-		sb, _ := emitSingBoxOutbound("x", n, u, in, "", "", nil)
+		sb, _ := emitSingBoxOutbound("x", n, u, in, "", "", nil, "")
 		if h := sb["transport"].(map[string]any)["headers"].(map[string]string); h["Host"] != tc.want || len(h) != 1 {
 			t.Errorf("%s: sing-box headers %v", tc.name, h)
 		}
-		raw, _ := buildURI("x", n, u, in, "", "", nil)
+		raw, _ := buildURI("x", n, u, in, "", "", nil, "")
 		if parsed, err := url.Parse(raw); err != nil || parsed.Query().Get("host") != tc.want {
 			t.Errorf("%s: uri %s", tc.name, raw)
 		}
 		// A line's Host override replaces every case variant with one Host.
 		line := cdnLine("104.16.1.1")
-		got, _ = emitProxy("x", n, u, in, "", "", line, false)
+		got, _ = emitProxy("x", n, u, in, "", "", line, "", false)
 		if h := got["ws-opts"].(map[string]any)["headers"].(map[string]string); h["Host"] != "cdn.example.com" || len(h) != 1 {
 			t.Errorf("%s: line override headers %v", tc.name, h)
 		}

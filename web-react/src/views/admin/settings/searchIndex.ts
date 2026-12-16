@@ -62,7 +62,7 @@ export const SEARCH_INDEX: readonly SearchEntry[] = [
 
   b('site_title'), b('app_title'), b('footer_text'), b('sub_base_url'), b('panel_path'), b('icon_url'), b('logo_url'), b('logo_url_dark'), b('theme_color'), b('email_domain'),
 
-  u('sub_path'), u('sub_import_tutorial_url'), u('sub_log_retention_days'), u('sub_update_interval_hours'), u('sub_profile_name_template'), u('sub_region_flag_prefix'),
+  u('sub_path'), u('sub_import_tutorial_url'), u('sub_log_retention_days'), u('sub_update_interval_hours'), u('sub_profile_name_template'), u('sub_region_flag_prefix'), u('sub_address_family'),
   u('sub_block_auto_disable'), u('sub_block_auto_disable_count'), u('sub_block_notify_user'), u('sub_block_notify_max_per_day', { via: settingId('sub_block_notify_user') }),
 
   e('portal', 'quick_links', 'settings.portal.section_quick_links', { id: 'setting-quick_links' }),
