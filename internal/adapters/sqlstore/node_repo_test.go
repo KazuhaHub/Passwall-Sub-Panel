@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 )
@@ -466,5 +467,44 @@ func TestNodeRepo_FamilyAddressesDefaultEmpty(t *testing.T) {
 	got, _ := repo.GetByID(ctx, n.ID)
 	if got.AddressV4 != "" || got.AddressV6 != "" {
 		t.Fatalf("unset must be empty, got %q / %q", got.AddressV4, got.AddressV6)
+	}
+}
+
+// TestNodeRepo_FamilyHealthIsOwnedByUpdateHealth pins ADR 0045 §5: the per-family
+// probe snapshot is written only by UpdateHealth, round-trips through JSON, and
+// is NOT wiped by the admin metadata edit (whose stale snapshot carries none).
+func TestNodeRepo_FamilyHealthIsOwnedByUpdateHealth(t *testing.T) {
+	repo, ctx := newNodeTestRepo(t)
+	n := &domain.Node{PanelID: 1, InboundID: 3, DisplayName: "dual"}
+	if err := repo.Create(ctx, n); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	n.FamilyHealth = []domain.AddressFamilyHealth{
+		{Family: "v4", Address: "203.0.113.5", Port: 443, State: domain.NodeHealthOK, CheckedAt: &at},
+		{Family: "v6", Address: "2001:db8::5", Port: 443, State: domain.NodeHealthNotProbed, Detail: "no egress", CheckedAt: &at},
+	}
+	if err := repo.UpdateHealth(ctx, n); err != nil {
+		t.Fatalf("health: %v", err)
+	}
+	if err := repo.UpdateMetadata(ctx, &domain.Node{ID: n.ID, PanelID: 1, InboundID: 3, DisplayName: "renamed"}); err != nil {
+		t.Fatalf("metadata: %v", err)
+	}
+	got, err := repo.GetByID(ctx, n.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if len(got.FamilyHealth) != 2 || got.FamilyHealth[1].State != domain.NodeHealthNotProbed ||
+		got.FamilyHealth[0].Address != "203.0.113.5" || got.FamilyHealth[1].Detail != "no egress" {
+		t.Fatalf("family health not persisted / clobbered: %#v", got.FamilyHealth)
+	}
+	// A later pass with no family entries clears the snapshot.
+	n.FamilyHealth = nil
+	if err := repo.UpdateHealth(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = repo.GetByID(ctx, n.ID)
+	if len(got.FamilyHealth) != 0 {
+		t.Fatalf("family health not cleared: %#v", got.FamilyHealth)
 	}
 }

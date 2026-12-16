@@ -86,6 +86,27 @@ describe('MeView server status lines', () => {
     expect(chips[2].textContent).toBe('Unavailable')
   })
 
+  it('shows IPv4 / IPv6 status next to the direct line, and a version that was not checked is neutral, never down', async () => {
+    status([{ name: 'Dual', region: 'JP', status: 'ok', show_direct: true, traffic_factor_milli: 1000,
+      families: [{ family: 'v6', status: 'not_probed' }, { family: 'v4', status: 'ok' }] }])
+    mountMe(<MeView />, '/?tab=status')
+    await screen.findByText('Dual')
+    const chips = within(screen.getByTestId('family-status')).getAllByText(/IPv[46]/)
+    expect(chips.map(c => c.textContent)).toEqual(['IPv4', 'IPv6'])
+    const v6 = screen.getByTestId('family-status').querySelector('[data-family="v6"]')!
+    expect(v6.getAttribute('data-state')).toBe('not_probed')
+    expect(v6.getAttribute('aria-label')).toBe('IPv6: Not checked')
+    expect(v6.querySelector('[data-tone="danger"]')).toBeNull()
+    expect(screen.queryAllByText('Down')).toHaveLength(0)
+  })
+
+  it('draws no family badges for a node without them', async () => {
+    status([{ name: 'Plain', region: 'JP', status: 'ok', show_direct: true }])
+    mountMe(<MeView />, '/?tab=status')
+    await screen.findByText('Plain')
+    expect(screen.queryByTestId('family-status')).toBeNull()
+  })
+
   it('keeps legacy direct and relay responses working without the new fields', async () => {
     status([{ name: 'Old', region: 'JP', status: 'unknown', relay_statuses: [{ name: 'Relay', status: 'unknown' }] }])
     mountMe(<MeView />, '/?tab=status')

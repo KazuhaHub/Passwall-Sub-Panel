@@ -3360,7 +3360,9 @@
       "never": "never",
       "checked_at": "Last check: {{time}}",
       "unreachable": "Unreachable",
-      "inconclusive": "Cannot determine"
+      "inconclusive": "Cannot determine",
+      "not_probed": "Not probed",
+      "family_not_probed_hint": "The panel host has no IPv6 egress, so this address was not probed. It says nothing about the node."
     },
     "config_sync": {
       "synced": "Config in sync",
@@ -3583,6 +3585,7 @@
       "landing": "Landing node",
       "quality": "Link quality",
       "health": "Health check",
+      "families": "IP versions",
       "config_sync": "Config sync",
       "listener": "Observed listener",
       "other_lines": "Other lines of this node",

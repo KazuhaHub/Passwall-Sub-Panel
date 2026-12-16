@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -257,5 +258,169 @@ func TestLoopReturnsOnCancel(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Loop did not return after ctx cancellation")
+	}
+}
+
+// --- ADR 0045 §5: per-address-family probes ---------------------------------
+
+// probeLog is a probe double that records calls and fails for hosts in failHost
+// (a map host → error) so family tests can tell v4 and v6 apart.
+func familyService(repo ports.NodeRepo, fail map[string]error, egress func(context.Context) (bool, string)) (*Service, *[]string, *int) {
+	calls := &[]string{}
+	egressCalls := new(int)
+	var mu sync.Mutex
+	s := New(repo)
+	s.probe = func(_ context.Context, network, host string, port int) error {
+		mu.Lock()
+		*calls = append(*calls, network+" "+host+":"+strconv.Itoa(port))
+		mu.Unlock()
+		return fail[host]
+	}
+	s.v6Egress = func(ctx context.Context) (bool, string) {
+		*egressCalls++
+		return egress(ctx)
+	}
+	return s, calls, egressCalls
+}
+
+func dualNode(id int64) *domain.Node {
+	return &domain.Node{ID: id, Enabled: true, ServerAddress: "a.example", DesiredPort: 443, DesiredProtocol: "vless",
+		AddressV4: "203.0.113.5", AddressV6: "2001:db8::5"}
+}
+
+func TestCheckOnce_FamilyProbes_BothFamiliesWithEgress(t *testing.T) {
+	repo := &fakeNodeRepo{nodes: []*domain.Node{dualNode(1)}}
+	s, calls, _ := familyService(repo, map[string]error{"2001:db8::5": errors.New("refused")},
+		func(context.Context) (bool, string) { return true, "" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := repo.updates[0]
+	if got.HealthState != domain.NodeHealthOK || got.HealthDetail != "" {
+		t.Fatalf("a failing family must not touch the main verdict: %q %q", got.HealthState, got.HealthDetail)
+	}
+	if len(got.FamilyHealth) != 2 {
+		t.Fatalf("family health = %#v", got.FamilyHealth)
+	}
+	v4, v6 := got.FamilyHealth[0], got.FamilyHealth[1]
+	if v4.Family != "v4" || v4.Address != "203.0.113.5" || v4.Port != 443 || v4.State != domain.NodeHealthOK || v4.CheckedAt == nil {
+		t.Fatalf("v4 = %#v", v4)
+	}
+	if v6.Family != "v6" || v6.State != domain.NodeHealthUnreachable || !strings.Contains(v6.Detail, "refused") {
+		t.Fatalf("v6 = %#v", v6)
+	}
+	if len(*calls) != 3 {
+		t.Fatalf("probe calls = %v, want direct + v4 + v6", *calls)
+	}
+}
+
+func TestCheckOnce_FamilyProbes_NoV6EgressIsNotProbed(t *testing.T) {
+	repo := &fakeNodeRepo{nodes: []*domain.Node{dualNode(1), dualNode(2)}}
+	s, calls, egressCalls := familyService(repo, nil,
+		func(context.Context) (bool, string) { return false, "no route" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if *egressCalls != 1 {
+		t.Fatalf("egress detection must run once per pass, ran %d times", *egressCalls)
+	}
+	for _, c := range *calls {
+		if strings.Contains(c, "2001:db8") {
+			t.Fatalf("v6 must not be dialled without egress: %v", *calls)
+		}
+	}
+	for _, u := range repo.updates {
+		v6 := u.FamilyHealth[1]
+		if v6.State != domain.NodeHealthNotProbed || !strings.Contains(v6.Detail, "no IPv6 egress") || v6.CheckedAt == nil {
+			t.Fatalf("v6 = %#v", v6)
+		}
+		if u.FamilyHealth[0].State != domain.NodeHealthOK {
+			t.Fatalf("v4 must still be probed: %#v", u.FamilyHealth[0])
+		}
+		if u.HealthState != domain.NodeHealthOK {
+			t.Fatalf("main state changed: %q", u.HealthState)
+		}
+	}
+}
+
+func TestCheckOnce_FamilyProbes_EgressDetectionLazy(t *testing.T) {
+	n := dualNode(1)
+	n.AddressV6 = ""
+	repo := &fakeNodeRepo{nodes: []*domain.Node{n}}
+	s, _, egressCalls := familyService(repo, nil, func(context.Context) (bool, string) { return true, "" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if *egressCalls != 0 {
+		t.Fatalf("egress detection ran with no v6 address anywhere (%d)", *egressCalls)
+	}
+	if fh := repo.updates[0].FamilyHealth; len(fh) != 1 || fh[0].Family != "v4" {
+		t.Fatalf("family health = %#v", fh)
+	}
+}
+
+func TestCheckOnce_FamilyProbes_NoFamilyAddressesLeavesNothing(t *testing.T) {
+	n := dualNode(1)
+	n.AddressV4, n.AddressV6 = "", ""
+	repo := &fakeNodeRepo{nodes: []*domain.Node{n}}
+	s, calls, _ := familyService(repo, nil, func(context.Context) (bool, string) { return true, "" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.updates[0].FamilyHealth) != 0 || len(*calls) != 1 {
+		t.Fatalf("unchanged behaviour broken: %#v calls=%v", repo.updates[0].FamilyHealth, *calls)
+	}
+}
+
+func TestCheckOnce_FamilyProbes_UDPNetworkAndInconclusive(t *testing.T) {
+	n := dualNode(1)
+	n.DesiredProtocol = "hysteria2"
+	repo := &fakeNodeRepo{nodes: []*domain.Node{n}}
+	s, calls, _ := familyService(repo, map[string]error{"203.0.113.5": errProbeInconclusive},
+		func(context.Context) (bool, string) { return true, "" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fh := repo.updates[0].FamilyHealth; fh[0].State != domain.NodeHealthInconclusive || fh[1].State != domain.NodeHealthOK {
+		t.Fatalf("family health = %#v", fh)
+	}
+	if fh := repo.updates[0].FamilyHealth[0]; !strings.Contains(fh.Detail, "cannot distinguish") {
+		t.Fatalf("an inconclusive family probe must explain itself like the direct one: %q", fh.Detail)
+	}
+	for _, c := range *calls {
+		if !strings.HasPrefix(c, "udp ") {
+			t.Fatalf("family probes must use the direct network choice: %v", *calls)
+		}
+	}
+}
+
+func TestCheckOnce_FamilyProbes_NoKnownPortSkipsFamilies(t *testing.T) {
+	n := dualNode(1)
+	n.DesiredPort = 0
+	repo := &fakeNodeRepo{nodes: []*domain.Node{n}}
+	s, calls, _ := familyService(repo, nil, func(context.Context) (bool, string) { return true, "" })
+	if err := s.CheckOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.updates[0].FamilyHealth) != 0 || len(*calls) != 0 {
+		t.Fatalf("no port → no family probes: %#v %v", repo.updates[0].FamilyHealth, *calls)
+	}
+}
+
+func TestDetectV6Egress(t *testing.T) {
+	var tried []string
+	ok, _ := detectV6Egress(context.Background(), func(_ context.Context, addr string) error {
+		tried = append(tried, addr)
+		if len(tried) == 1 {
+			return errors.New("unreachable")
+		}
+		return nil
+	})
+	if !ok || len(tried) != 2 || tried[0] != "[2606:4700:4700::1111]:443" || tried[1] != "[2001:4860:4860::8888]:443" {
+		t.Fatalf("ok=%v tried=%v", ok, tried)
+	}
+	ok, reason := detectV6Egress(context.Background(), func(context.Context, string) error { return errors.New("no route") })
+	if ok || reason == "" {
+		t.Fatalf("all anchors failing must report no egress with a reason: %v %q", ok, reason)
 	}
 }

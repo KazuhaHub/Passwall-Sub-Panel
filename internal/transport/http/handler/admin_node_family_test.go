@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -80,5 +81,29 @@ func TestNodeDTOCarriesFamilyAddresses(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("DTO lacks %s: %s", want, raw)
 		}
+	}
+}
+
+// ADR 0045 §5: admins see the per-family snapshot including the probe detail
+// (the reason a v6 address was not probed is the whole point of showing it).
+func TestNodeDTOCarriesFamilyHealth(t *testing.T) {
+	checked := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	n := storedVisibilityNode()
+	n.AddressV6 = "2001:db8::5"
+	n.FamilyHealth = []domain.AddressFamilyHealth{
+		{Family: "v6", Address: "2001:db8::5", Port: 443, State: domain.NodeHealthNotProbed, Detail: "PSP host has no IPv6 egress", CheckedAt: &checked},
+	}
+	dto := familyNodeHandler().toNodeDTO(n, nil)
+	if len(dto.FamilyHealth) != 1 {
+		t.Fatalf("family health = %#v", dto.FamilyHealth)
+	}
+	raw, _ := json.Marshal(dto.FamilyHealth[0])
+	for _, want := range []string{`"family":"v6"`, `"address":"2001:db8::5"`, `"port":443`, `"state":"not_probed"`, `"detail":"PSP host has no IPv6 egress"`, `"checked_at"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("missing %s in %s", want, raw)
+		}
+	}
+	if dto := familyNodeHandler().toNodeDTO(storedVisibilityNode(), nil); dto.FamilyHealth != nil {
+		t.Fatalf("absent snapshot must stay absent: %#v", dto.FamilyHealth)
 	}
 }

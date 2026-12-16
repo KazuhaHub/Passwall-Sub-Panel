@@ -9,6 +9,7 @@ import type { LandingColor } from '@/components/diagram/landingColor'
 import { CONFIG_SYNC_KEY, CONFIG_SYNC_STATES, type ConfigSyncState } from '../../configSync'
 import { formatDualTz } from '@/utils/datetime'
 import { pathOf, type PathLabels } from '../shared/pathOf'
+import { FamilyHealthList } from '../shared/FamilyHealthList'
 import { statusDetailKey, statusOf } from '../shared/statusOf'
 import { useNodesT } from '../shared/useNodesT'
 import { StatusCell } from './cells'
@@ -114,6 +115,9 @@ export function LineDialog({ item, newLine, editor, nav, siblings, colors, label
               {row.health?.checked_at ? <span className="text-muted-foreground"> · {formatDualTz(row.health.checked_at, tz)}</span> : null}
               {row.health?.detail ? <span className="block text-muted-foreground">{row.health.detail}</span> : null}
             </Row>
+            {direct && (node?.family_health ?? []).length > 0 && (
+              <Row label={t('nodes.sheet.families')}><FamilyHealthList entries={node?.family_health ?? []} /></Row>
+            )}
           </dl>
           <section className="flex flex-col gap-2 border-t pt-3">
             <h3 className="text-xs font-medium text-muted-foreground">{t('nodes.sheet.node_section')}</h3>

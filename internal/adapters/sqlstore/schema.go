@@ -435,6 +435,9 @@ type nodeRow struct {
 	// (0 = its own server). See domain.Node.EgressPanelID.
 	EgressPanelID int64           `gorm:"not null;default:0;index"`
 	RelayHealth   jsonRelayHealth `gorm:"column:relay_health"`
+	// FamilyHealth is the per-address-family probe snapshot (ADR 0045 §5);
+	// written only by UpdateHealth. type:text via GormDBDataType, no DEFAULT.
+	FamilyHealth jsonFamilyHealth `gorm:"column:family_health"`
 	// ParentNodeID / ParentLineID mark the hidden listener of a tunnel-mode
 	// relay line (domain.Node.ParentNodeID); 0 / '' on every ordinary node.
 	ParentNodeID int64  `gorm:"not null;default:0;index"`
@@ -512,6 +515,7 @@ func (r *nodeRow) toDomain() (*domain.Node, error) {
 		ShowRelayStatus:         r.ShowRelayStatus,
 		EgressPanelID:           r.EgressPanelID,
 		RelayHealth:             []domain.RelayHealth(r.RelayHealth),
+		FamilyHealth:            []domain.AddressFamilyHealth(r.FamilyHealth),
 		ParentNodeID:            r.ParentNodeID,
 		ParentLineID:            r.ParentLineID,
 		CreatedAt:               r.CreatedAt,
@@ -583,6 +587,7 @@ func nodeFromDomain(n *domain.Node) (*nodeRow, error) {
 		ShowRelayStatus:    n.ShowRelayStatus,
 		EgressPanelID:      n.EgressPanelID,
 		RelayHealth:        jsonRelayHealth(n.RelayHealth),
+		FamilyHealth:       jsonFamilyHealth(n.FamilyHealth),
 		ParentNodeID:       n.ParentNodeID,
 		ParentLineID:       n.ParentLineID,
 		CreatedAt:          n.CreatedAt,
@@ -1626,6 +1631,41 @@ func (j *jsonRelayHealth) Scan(value any) error {
 		return nil
 	}
 	return json.Unmarshal(b, (*[]domain.RelayHealth)(j))
+}
+
+// jsonFamilyHealth persists the health-worker-owned per-address-family probe
+// snapshot (ADR 0045 §5), serialized exactly like jsonRelayHealth.
+type jsonFamilyHealth []domain.AddressFamilyHealth
+
+func (j jsonFamilyHealth) Value() (driver.Value, error) {
+	if len(j) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal([]domain.AddressFamilyHealth(j))
+	return string(b), err
+}
+
+func (jsonFamilyHealth) GormDBDataType(*gorm.DB, *schema.Field) string { return "text" }
+
+func (j *jsonFamilyHealth) Scan(value any) error {
+	if value == nil {
+		*j = nil
+		return nil
+	}
+	var b []byte
+	switch v := value.(type) {
+	case []byte:
+		b = v
+	case string:
+		b = []byte(v)
+	default:
+		return fmt.Errorf("unsupported scan type for jsonFamilyHealth: %T", value)
+	}
+	if len(b) == 0 {
+		*j = nil
+		return nil
+	}
+	return json.Unmarshal(b, (*[]domain.AddressFamilyHealth)(j))
 }
 
 // ---- Schema ----

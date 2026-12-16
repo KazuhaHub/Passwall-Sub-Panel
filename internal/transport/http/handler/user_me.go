@@ -256,6 +256,15 @@ type userRelayStatus struct {
 	RTTMS   int    `json:"rtt_ms,omitempty"`
 }
 
+// userFamilyStatus is the coarse, per-address-family status of a node's direct
+// line (ADR 0045 §5). Deliberately just family + bucket + time: the literal
+// address and the probe detail never cross to a subscriber.
+type userFamilyStatus struct {
+	Family    string     `json:"family"` // "v4" | "v6"
+	Status    string     `json:"status"` // "ok" | "down" | "unknown" | "not_probed"
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+}
+
 type userNodeStatus struct {
 	Name          string            `json:"name"`
 	Region        string            `json:"region"`
@@ -263,6 +272,9 @@ type userNodeStatus struct {
 	CheckedAt     *time.Time        `json:"checked_at,omitempty"`
 	ShowDirect    bool              `json:"show_direct"`
 	RelayStatuses []userRelayStatus `json:"relay_statuses,omitempty"`
+	// Families is the direct line's per-IP-family status; absent when the node
+	// has no family addresses or its direct line is hidden from the user.
+	Families []userFamilyStatus `json:"families,omitempty"`
 	// TrafficFactorMilli is the multiplier of the node's direct line, in
 	// thousandths (1000 = one-for-one): the portal shows a badge otherwise.
 	// Each relay line carries its own.
@@ -280,6 +292,13 @@ func userStatusForNode(n *domain.Node) userNodeStatus {
 		Status: coarseNodeStatus(n.HealthState), CheckedAt: n.HealthCheckedAt,
 		ShowDirect:         !n.EffectiveHideDirect(),
 		TrafficFactorMilli: direct,
+	}
+	if out.ShowDirect {
+		for _, fh := range n.CurrentFamilyHealth() {
+			out.Families = append(out.Families, userFamilyStatus{
+				Family: fh.Family, Status: coarseNodeStatus(fh.State), CheckedAt: fh.CheckedAt,
+			})
+		}
 	}
 	for relayIndex, relay := range n.Relays {
 		if !relay.Publishable() {
@@ -366,7 +385,7 @@ func (h *UserMeHandler) ServerStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"nodes": out})
 }
 
-// coarseNodeStatus collapses the internal NodeHealthState into the three
+// coarseNodeStatus collapses the internal NodeHealthState into the user-facing
 // user-facing buckets, so the response doesn't reveal WHERE a failure is
 // (panel vs inbound) — only that the node is up, down, or not yet probed.
 func coarseNodeStatus(s domain.NodeHealthState) string {
@@ -375,6 +394,11 @@ func coarseNodeStatus(s domain.NodeHealthState) string {
 		return "ok"
 	case domain.NodeHealthPanelUnreachable, domain.NodeHealthInboundMissing, domain.NodeHealthInboundDisabled, domain.NodeHealthUnreachable:
 		return "down"
+	case domain.NodeHealthNotProbed:
+		// The probe deliberately did not run (the PSP host lacks IPv6 egress).
+		// Its own bucket, so the portal can say "not checked" instead of
+		// implying either health or failure.
+		return "not_probed"
 	case domain.NodeHealthInconclusive:
 		// Explicit rather than left to default: a subscriber must not be told
 		// a working node is down because our probe cannot see it, and must not

@@ -161,6 +161,8 @@ export interface Node {
   health_checked_at?: string | null
   /** Error string for the most recent failed probe; empty when healthy. */
   health_detail?: string
+  /** Per-IP-family probe results (ADR 0045 section 5); display-only. Present only when address_v4 / address_v6 are set. */
+  family_health?: FamilyHealthEntry[]
   /** Whether the local inbound-config snapshot (the render truth source since
    *  v3.5) matches 3X-UI. '' / undefined = never captured (render live-fetches
    *  this node); 'synced' = in sync; 'drift' = reconcile will push local config
@@ -535,4 +537,14 @@ export interface LoginCaptcha {
   captcha_id?: string
   captcha_answer?: string
   captcha_token?: string
+}
+
+/** One address family's probe result. `not_probed`: the panel host has no IPv6 egress, so the address was skipped (not a failure). */
+export interface FamilyHealthEntry {
+  family: 'v4' | 'v6'
+  address: string
+  port: number
+  state: '' | 'unknown' | 'ok' | 'unreachable' | 'inconclusive' | 'not_probed'
+  detail?: string
+  checked_at?: string | null
 }

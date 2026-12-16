@@ -187,6 +187,15 @@ export interface MyNodeStatus {
   traffic_factor_milli?: number
   /** Enabled relay endpoints selected for user-visible health display. */
   relay_statuses?: MyRelayStatus[]
+  /** The direct line's coarse per-IP-version status. Never carries the address or a failure detail. */
+  families?: MyFamilyStatus[]
+}
+
+export interface MyFamilyStatus {
+  family: 'v4' | 'v6'
+  /** "not_probed" = the panel could not check this version from where it runs; it says nothing about the server. */
+  status: 'ok' | 'down' | 'unknown' | 'not_probed'
+  checked_at?: string
 }
 
 export interface MyRelayStatus {

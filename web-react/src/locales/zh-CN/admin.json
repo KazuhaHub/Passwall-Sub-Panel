@@ -3349,7 +3349,9 @@
       "never": "尚未运行",
       "checked_at": "上次探测：{{time}}",
       "unreachable": "不可达",
-      "inconclusive": "无法判定"
+      "inconclusive": "无法判定",
+      "not_probed": "未探测",
+      "family_not_probed_hint": "面板所在主机没有 IPv6 出口，因此未探测此地址。这不代表节点有问题。"
     },
     "config_sync": {
       "synced": "配置已同步",
@@ -3572,6 +3574,7 @@
       "landing": "落地节点",
       "quality": "链路质量",
       "health": "健康检查",
+      "families": "IP 版本",
       "config_sync": "配置同步",
       "listener": "实际监听",
       "other_lines": "此节点的其他线路",

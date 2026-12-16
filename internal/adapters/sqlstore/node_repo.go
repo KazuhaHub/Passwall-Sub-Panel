@@ -198,6 +198,7 @@ func (r *nodeRepo) UpdateHealth(ctx context.Context, n *domain.Node) error {
 			"health_detail":     n.HealthDetail,
 			"health_checked_at": n.HealthCheckedAt,
 			"relay_health":      jsonRelayHealth(n.RelayHealth),
+			"family_health":     jsonFamilyHealth(n.FamilyHealth),
 		}).Error
 }
 

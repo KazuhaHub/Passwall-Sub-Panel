@@ -116,6 +116,10 @@ type nodeDTO struct {
 	HealthState     string     `json:"health_state,omitempty"`
 	HealthCheckedAt *time.Time `json:"health_checked_at,omitempty"`
 	HealthDetail    string     `json:"health_detail,omitempty"`
+	// FamilyHealth is the per-address-family probe snapshot (ADR 0045 §5):
+	// display-only, one entry per configured address_v4 / address_v6. Admins
+	// get the detail (e.g. why a v6 address was not probed).
+	FamilyHealth []familyHealthDTO `json:"family_health,omitempty"`
 	// ConfigSyncState surfaces whether the local inbound-config snapshot (the
 	// render truth source since v3.5) matches 3X-UI: "" (never captured — render
 	// falls back to a live fetch for this node), "synced", "drift" (reconcile will
@@ -1519,6 +1523,7 @@ func (h *AdminNodeHandler) toNodeDTO(n *domain.Node, panelNames map[int64]string
 		HealthState:        string(n.HealthState),
 		HealthCheckedAt:    n.HealthCheckedAt,
 		HealthDetail:       n.HealthDetail,
+		FamilyHealth:       familyHealthDTOs(n.CurrentFamilyHealth()),
 		ConfigSyncState:    n.ConfigSyncState,
 		ConfigSyncedAt:     n.ConfigSyncedAt,
 		ConfigPendingSince: n.ConfigPendingSince,
@@ -1759,3 +1764,27 @@ func (h *AdminNodeHandler) PreviewSeparatorGroups(c *gin.Context) {
 }
 
 func ptrInt(v int) *int { return &v }
+
+// familyHealthDTO is one address family's probe result for the admin node list.
+type familyHealthDTO struct {
+	Family    string     `json:"family"`
+	Address   string     `json:"address"`
+	Port      int        `json:"port"`
+	State     string     `json:"state"`
+	Detail    string     `json:"detail,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+}
+
+// familyHealthDTOs maps the snapshot; nil in, nil out so a node without family
+// addresses serializes exactly as before.
+func familyHealthDTOs(in []domain.AddressFamilyHealth) []familyHealthDTO {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]familyHealthDTO, 0, len(in))
+	for _, h := range in {
+		out = append(out, familyHealthDTO{Family: h.Family, Address: h.Address, Port: h.Port,
+			State: healthStateOrUnknown(string(h.State)), Detail: h.Detail, CheckedAt: h.CheckedAt})
+	}
+	return out
+}

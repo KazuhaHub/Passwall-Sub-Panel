@@ -633,6 +633,11 @@ type Node struct {
 	// is automatic for enabled lines. RelayHealth remains health-worker-owned.
 	ShowRelayStatus bool
 	RelayHealth     []RelayHealth
+	// FamilyHealth is the health-worker-owned per-address-family probe snapshot
+	// (ADR 0045 §5): one entry per non-empty AddressV4 / AddressV6. It is
+	// display-only — it never feeds HealthState and never removes a variant from
+	// a subscription. Written solely by NodeRepo.UpdateHealth.
+	FamilyHealth []AddressFamilyHealth
 	// EgressPanelID sends this node's users out through another Passwall Node
 	// server: the node (on its own server, the entry) authenticates them and a
 	// tunnel carries their traffic to that server (the exit), which connects to
@@ -849,6 +854,18 @@ type RelayHealth struct {
 	CheckedAt *time.Time
 }
 
+// AddressFamilyHealth is the health-worker-owned probe result for one literal
+// address family (Family "v4" or "v6") of a dual-stack node. State may be
+// NodeHealthNotProbed when the PSP host itself cannot reach that family.
+type AddressFamilyHealth struct {
+	Family    string
+	Address   string
+	Port      int
+	State     NodeHealthState
+	Detail    string
+	CheckedAt *time.Time
+}
+
 // SeparatorMode controls how a SeparatorEntry decides whether to appear
 // in a given group's subscription. Two values:
 //
@@ -964,6 +981,12 @@ const (
 	// obfuscated node is permanently unprobeable, and a detector that fires
 	// forever on a condition nobody can fix trains its reader to ignore it.
 	NodeHealthInconclusive NodeHealthState = "inconclusive"
+	// NodeHealthNotProbed means the probe deliberately did NOT run — today only
+	// for an IPv6 family address while the PSP host has no IPv6 egress (ADR 0045
+	// §5). It is distinct from NodeHealthUnknown (never looked) and from
+	// unreachable: the fault is on the observer's side, so it must never be
+	// rendered or counted as a failure.
+	NodeHealthNotProbed NodeHealthState = "not_probed"
 )
 
 // NodeTrafficSnapshot is the per-node analogue of TrafficSnapshot: a

@@ -1,10 +1,11 @@
-import type { MyNodeStatus, MyRelayStatus } from '@/api/me'
+import type { MyFamilyStatus, MyNodeStatus, MyRelayStatus } from '@/api/me'
 import { StatusDot } from '@/components/common/StatusDot'
 import type { Tone } from '@/components/common/tones'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { CardSkeleton } from '@/components/feedback/LoadingState'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
+import { familyLabel, familyStateKey, familyTone, sortFamilies } from '@/utils/familyHealth'
 import { FactorBadge } from './FactorBadge'
 import { useMeT } from './useMeT'
 
@@ -33,6 +34,28 @@ function RelayQuality({ quality, rttMs }: { quality?: MyRelayStatus['quality']; 
 }
 
 /**
+ * The direct line's IPv4 / IPv6 status as two small dots. Coarse by design: no address, no reason. A version the
+ * panel could not check from where it runs reads "Not checked", in neutral grey, never as down.
+ */
+function FamilyBadges({ families }: { families?: MyFamilyStatus[] }) {
+  const { t } = useMeT()
+  if (!families || families.length === 0) return null
+  return (
+    <span data-testid="family-status" className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+      {sortFamilies(families).map(f => {
+        const key = familyStateKey(f.status)
+        const word = t(`status.family_${key}`)
+        return (
+          <span key={f.family} data-family={f.family} data-state={key} aria-label={t('status.family_label', { family: familyLabel(f.family), state: word })} title={word}>
+            <StatusDot tone={familyTone(f.status)} label={word} className="text-xs"><span>{familyLabel(f.family)}</span></StatusDot>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+/**
  * The caller's own servers: names, region and a coarse status, sanitized server-side. A line's status is its entry's
  * own probe, not an extra health check and not a claim that the whole path works end to end, which the hint says
  * whenever relays are listed.
@@ -43,11 +66,11 @@ export function ServerStatusTab({ nodes, loading }: { nodes: MyNodeStatus[] | nu
 
   const rows = (nodes ?? []).flatMap(n => {
     const direct = n.show_direct !== false
-      ? [{ name: n.name, region: n.region, status: n.status, checkedAt: n.checked_at, factor: n.traffic_factor_milli, quality: undefined as MyRelayStatus['quality'], rttMs: undefined as number | undefined }]
+      ? [{ name: n.name, region: n.region, status: n.status, checkedAt: n.checked_at, factor: n.traffic_factor_milli, quality: undefined as MyRelayStatus['quality'], rttMs: undefined as number | undefined, families: n.families }]
       : []
     const relays = (n.relay_statuses ?? []).map((relay, i) => {
       const label = relay.name || t('status.relay_fallback', { index: i + 1 })
-      return { name: relay.only_line_name ? label : `${relay.node_name ?? n.name} ${label}`, region: n.region, status: relay.status, checkedAt: relay.checked_at, factor: relay.traffic_factor_milli, quality: relay.quality, rttMs: relay.rtt_ms }
+      return { name: relay.only_line_name ? label : `${relay.node_name ?? n.name} ${label}`, region: n.region, status: relay.status, checkedAt: relay.checked_at, factor: relay.traffic_factor_milli, quality: relay.quality, rttMs: relay.rtt_ms, families: undefined as MyFamilyStatus[] | undefined }
     })
     return [...direct, ...relays]
   })
@@ -78,6 +101,7 @@ export function ServerStatusTab({ nodes, loading }: { nodes: MyNodeStatus[] | nu
                 </div>
                 {row.region && <div className="truncate text-xs text-muted-foreground" title={row.region}>{row.region}</div>}
               </div>
+              <FamilyBadges families={row.families} />
               <RelayQuality quality={row.quality} rttMs={row.rttMs} />
               <StatusDot tone={STATE_TONE[row.status] ?? 'neutral'} label={word(row.status)} className="shrink-0" />
             </li>

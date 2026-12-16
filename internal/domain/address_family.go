@@ -116,3 +116,27 @@ func (n *Node) FamilyAddress(family string) string {
 	}
 	return ""
 }
+
+// CurrentFamilyHealth returns the FamilyHealth entries that still describe the
+// node's current AddressV4 / AddressV6. The snapshot is rewritten only by the
+// next health pass, and never for a disabled node, so after an admin clears or
+// changes an address the old entry would otherwise keep showing — to users as
+// an IPv6 badge for a variant their subscription no longer carries. Readers
+// (admin DTO, user status) go through this; the health worker writes the raw
+// field.
+func (n *Node) CurrentFamilyHealth() []AddressFamilyHealth {
+	var out []AddressFamilyHealth
+	for _, fh := range n.FamilyHealth {
+		current := ""
+		switch fh.Family {
+		case "v4":
+			current = n.AddressV4
+		case "v6":
+			current = n.AddressV6
+		}
+		if current != "" && fh.Address == current {
+			out = append(out, fh)
+		}
+	}
+	return out
+}

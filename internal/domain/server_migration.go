@@ -78,7 +78,7 @@ func (s *ServerMigrationSnapshot) Fingerprint(coreVersion string, allowRestricte
 			n.LastTrafficUpBytes, n.LastTrafficDownBytes, n.LastTrafficTotalBytes = 0, 0, 0
 			n.LastInboundUpBytes, n.LastInboundDownBytes, n.LastInboundTotalBytes = 0, 0, 0
 			n.LastInboundCounterEpoch, n.LastInboundSeeded = 0, false
-			n.HealthState, n.HealthDetail, n.HealthCheckedAt, n.RelayHealth = "", "", nil, nil
+			n.HealthState, n.HealthDetail, n.HealthCheckedAt, n.RelayHealth, n.FamilyHealth = "", "", nil, nil, nil
 			n.InboundSettings, n.StreamSettings = canonicalMigrationJSON(n.InboundSettings), canonicalMigrationJSON(n.StreamSettings)
 			n.Sniffing, n.Allocate = canonicalMigrationJSON(n.Sniffing), canonicalMigrationJSON(n.Allocate)
 			encoded, _ := json.Marshal(n)
