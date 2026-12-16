@@ -2,8 +2,14 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { FamilyHealthEntry } from '@/api/types'
-import '@/i18n'
+import { flatten, type Nested } from '@/i18n/options'
+import enAdmin from '@/locales/en-US/admin.json'
+import i18n from '@/test/initI18n'
 import { FamilyHealthList } from './FamilyHealthList'
+
+// The real '@/i18n' module boots asynchronously, so a render right after importing it could
+// read raw keys. Register the admin strings synchronously, as the other admin view tests do.
+i18n.addResourceBundle('en-US', 'admin', flatten(enAdmin as Nested), true, true)
 
 const entries: FamilyHealthEntry[] = [
   { family: 'v6', address: '2001:db8::5', port: 443, state: 'not_probed', detail: 'PSP host has no IPv6 egress; this address was not probed' },
