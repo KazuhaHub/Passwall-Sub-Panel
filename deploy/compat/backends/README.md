@@ -15,10 +15,13 @@ deploy/compat/backends/third-party.sh down   # removes only this case's containe
 Measured on `ghcr.io/mhsanaei/3x-ui:3.8.5` (Xray 26.9.9) and
 `ghcr.io/alireza0/s-ui:v1.6.6`, from an empty host:
 
-The current S-UI review is **1.6.10**. It was run from the official
-`ghcr.io/alireza0/s-ui:v1.6.10` container (linux/amd64), the same image pinned in CI
-and exercised by `third-party-isolated`. See
-[S-UI 1.6.10 evidence](../../../docs/compat/evidence/s-ui-1.6.10.json).
+The current S-UI review is **1.6.11**. It used an upstream source build of the
+v1.6.11 tag (linux/amd64, upstream `test` build tags), because the review host could
+not download the image layers; the official `ghcr.io/alireza0/s-ui:v1.6.11` image
+pinned in CI carries the same tag and is exercised by `third-party-isolated`. See
+[S-UI 1.6.11 evidence](../../../docs/compat/evidence/s-ui-1.6.11.json). The previous
+review, 1.6.10, ran the official container end to end
+([evidence](../../../docs/compat/evidence/s-ui-1.6.10.json)).
 
 `env` prints `export` statements, because the documented way to consume it is
 `eval` and the consumer is a **child** process: `go test` inherits the exported

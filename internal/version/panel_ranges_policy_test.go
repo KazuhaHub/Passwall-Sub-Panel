@@ -259,7 +259,7 @@ func TestTheShippedPanelRangesDocumentsParse(t *testing.T) {
 		wantCeiling string
 	}{
 		{product: "3x-ui", wantCeiling: "3.12.0"},
-		{product: "sui", wantCeiling: "1.6.10"},
+		{product: "sui", wantCeiling: "1.6.11"},
 	} {
 		t.Run(tc.product, func(t *testing.T) {
 			name := fmt.Sprintf(map[string]string{"3x-ui": "3x-ui-v%d.json", "sui": "sui-v%d.json"}[tc.product], 4)
