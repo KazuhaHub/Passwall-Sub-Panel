@@ -158,7 +158,36 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedDirectNodeAddresses(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedTencentGroup(configDir)
+	if err := upgradeUnmodifiedTencentGroup(configDir); err != nil {
+		return err
+	}
+	return upgradeUnmodifiedDNSTransportDirect(configDir)
+}
+
+// upgradeUnmodifiedDNSTransportDirect adds the "Resolver transport stays
+// DIRECT" block (Cloudflare Gateway's DoT anycast, 172.64.36.0/24 and
+// 2a06:98c1:54::/48 — deliberately not a port-853 rule) at the top of an
+// untouched official Mihomo template. A router running Mihomo whose own
+// resolver forwards DoT to the Gateway otherwise has that traffic fall to the
+// final group and follow the node selector, so a node switch (or outage)
+// moves or breaks the whole LAN's name resolution. Only the
+// template changes. Earlier template steps already write the embedded current
+// body, so an older official template reaches this block in one boot.
+func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
+	const relPath = "templates/default-mihomo.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF templates before the DNS transport block.
+			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
+			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedTencentGroup adds the 🐧 腾讯 selector (default DIRECT) and
@@ -287,6 +316,10 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 	updates := []managedDefaultUpdate{
 		{relPath: "templates/default-mihomo.yaml", oldSHA256s: []string{
 			"13cd9b7b8d29447f86fd46503536e15359e07116c302d3b5364a66e879a84c3c",
+			// Official template before the resolver-transport DIRECT block, so a
+			// template at that version beside an old routing rule set still
+			// converges in one boot.
+			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 		}},
 		{relPath: "rulesets/default-rules.yaml", oldSHA256s: []string{
 			"01c4be93d1bb183336940faa8ed8ebf0f08110adee12327405ab659be282adbc",

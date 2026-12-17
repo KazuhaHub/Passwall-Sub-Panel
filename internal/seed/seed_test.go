@@ -389,6 +389,9 @@ func TestEnsureUpgradesUnmodifiedDNSDefaults(t *testing.T) {
 					t.Fatal(err)
 				}
 				previousText := strings.ReplaceAll(string(current), "\r\n", "\n")
+				if file.relPath == files[0].relPath {
+					previousText = string(templateBeforeDNSTransportDirect(t, []byte(previousText)))
+				}
 				oldHash := file.oldLFHash
 				if file.relPath == files[0].relPath {
 					start := strings.Index(previousText, "      # Foreign domains ->")
@@ -710,6 +713,72 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 						t.Fatal(err)
 					}
 					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// dnsTransportBlockStart and dnsTransportBlockEnd bound what the DNS-transport
+// change added to the shipped Mihomo template: one commented block of DIRECT
+// rules at the very top of `rules:`.
+const (
+	dnsTransportBlockStart = "    # Resolver transport stays DIRECT"
+	dnsTransportBlockEnd   = "    - IP-CIDR6,2a06:98c1:54::/48,DIRECT,no-resolve\n"
+)
+
+// templateBeforeDNSTransportDirect returns the official Mihomo template as
+// shipped before the DNS-transport block: every line from the block's first
+// comment through its last rule is removed.
+func templateBeforeDNSTransportDirect(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	start := strings.Index(body, dnsTransportBlockStart)
+	end := strings.Index(body, dnsTransportBlockEnd)
+	if start < 0 || end < start || strings.Count(body, dnsTransportBlockStart) != 1 {
+		t.Fatalf("DNS transport block not found: start=%d end=%d", start, end)
+	}
+	return []byte(body[:start] + body[end+len(dnsTransportBlockEnd):])
+}
+
+func TestEnsureUpgradesMihomoTemplateToDNSTransportDirect(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/templates/default-mihomo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := templateBeforeDNSTransportDirect(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938"},
+		{"CRLF", previousCRLF, "9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s template hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# administrator customization\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "templates/default-mihomo.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "templates/default-mihomo.yaml", want)
 				}
 			})
 		}

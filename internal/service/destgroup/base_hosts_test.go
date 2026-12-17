@@ -110,3 +110,20 @@ func TestProxiedDNSHostsReadsLegacyAddressServersAndDirectOutboundsOfAnyTag(t *t
 		t.Fatalf("hosts = %v, %v", got, err)
 	}
 }
+
+// Render accepts a block placeholder followed by a trailing comment, so the DNS
+// reader must too, or a customised template that renders fine would fail here.
+func TestProxiedDNSHostsToleratesOwnLinePlaceholderWithTrailingComment(t *testing.T) {
+	template := domain.Template{ClientType: domain.ClientMihomo, Content: `dns:
+  nameserver-policy:
+    foreign: ['https://dns.example.test/dns-query#Proxy']
+rules:
+  - DOMAIN,a.example,DIRECT
+  {{ rules_personal }}  # mine
+  {{ rules_common }}
+`}
+	got, err := ProxiedDNSHosts(template)
+	if err != nil || !reflect.DeepEqual(got, []string{"dns.example.test"}) {
+		t.Fatalf("hosts=%v: %v", got, err)
+	}
+}

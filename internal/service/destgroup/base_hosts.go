@@ -18,6 +18,13 @@ const unresolvedDNSPlaceholder = "__psp_template_placeholder__"
 
 var dnsTemplatePlaceholder = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
 
+// A Mihomo placeholder standing alone on its line (the node, group and rule
+// blocks) is not a value the DNS reader needs. Left as a bare scalar it breaks
+// the document as soon as literal list items precede it, as the shipped
+// `rules:` block now does, so it becomes a comment. A trailing comment is
+// allowed after it, as render allows one.
+var dnsTemplateOwnLinePlaceholder = regexp.MustCompile(`(?m)^[ \t]*\{\{[^{}\r\n]+\}\}[ \t]*(?:#.*)?$`)
+
 type baseDNSRule struct {
 	Server string        `yaml:"server"`
 	Rules  []baseDNSRule `yaml:"rules"`
@@ -44,7 +51,11 @@ func ProxiedDNSHosts(templates ...domain.Template) ([]string, error) {
 		var root struct {
 			DNS baseDNSConfig `yaml:"dns"`
 		}
-		body := dnsTemplatePlaceholder.ReplaceAllString(template.Content, unresolvedDNSPlaceholder)
+		content := template.Content
+		if template.ClientType == domain.ClientMihomo {
+			content = dnsTemplateOwnLinePlaceholder.ReplaceAllString(content, "# placeholder")
+		}
+		body := dnsTemplatePlaceholder.ReplaceAllString(content, unresolvedDNSPlaceholder)
 		if err := yaml.Unmarshal([]byte(body), &root); err != nil {
 			return nil, invalid("template.dns")
 		}
