@@ -123,6 +123,34 @@ content: |
     {{ proxy_groups }}
 
   rules:
+    # Resolver transport stays DIRECT, ahead of every other rule.
+    # Case: Mihomo on a router (OPNsense / OpenWrt) whose own resolver (e.g.
+    # Unbound) forwards over DNS-over-TLS to Cloudflare Gateway, whose DoT
+    # anycast is 172.64.36.0/24 and 2a06:98c1:54::/48. Mihomo's auto-route
+    # captures that connection; with no matching rule it falls to the final
+    # MATCH group and follows 🚀 节点选择, so switching that selector to a node
+    # silently moves the whole LAN's DNS egress onto the node, and when the
+    # node dies every name lookup dies with it (seen on a real router: the
+    # route to 172.64.36.1 went via tun_mihomo and the chain ended at
+    # 🐟 漏网之鱼 -> 🚀 节点选择).
+    # Deliberately NOT pinned: a blanket DST-PORT 853 or public resolvers such
+    # as 1.1.1.1 / 8.8.8.8. A phone's own DoT (Android Private DNS, an iOS DoT
+    # profile) reaches these rules under TUN; from mainland China those
+    # resolvers fail when dialled directly, where the proxy used to carry them.
+    # Domestic resolvers (223.5.5.5, 119.29.29.29, ...) need no pin either: a
+    # router forwarding DoT to them is already sent DIRECT by GEOIP,CN, and a
+    # pin here would override the rule set's own entries for them (e.g.
+    # 119.29.29.29 under 📺 哔哩哔哩). Mihomo's own default-nameserver queries
+    # never pass through rules at all.
+    # Mihomo's own foreign DoH is unaffected: its nameserver entry above names
+    # the proxy group explicitly (#🚀 节点选择), and Mihomo dials a named group
+    # directly without consulting rules (rules apply only to entries that name
+    # no group and only when respect-rules is on, which this template leaves
+    # off), so it still follows the selector.
+    # no-resolve: match on the destination IP only; resolving a name here
+    # would recurse into DNS.
+    - IP-CIDR,172.64.36.0/24,DIRECT,no-resolve
+    - IP-CIDR6,2a06:98c1:54::/48,DIRECT,no-resolve
     {{ rules_personal }}
     {{ rules_common }}
 
