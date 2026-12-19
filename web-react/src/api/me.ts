@@ -89,6 +89,8 @@ export interface MeProfile {
    *  version, so the portal asks. Nothing is gated on it. */
   legal_pending?: boolean
   can_edit_personal_rules: boolean
+  /** The account has personal rules stored. Absent from an older server, where the rules button is always shown. */
+  has_personal_rules?: boolean
   /** totp_available: the admin has enabled 2FA panel-wide AND this account has a
    *  local password (SSO-only accounts can't enroll). totp_enabled: current state. */
   totp_available?: boolean

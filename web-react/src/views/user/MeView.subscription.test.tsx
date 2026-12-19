@@ -3,6 +3,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { api, copy, mountMe, profile, serve, snack } from './testHarness'
 import MeView from './MeView'
+import enUser from '@/locales/en-US/user.json'
+import zhUser from '@/locales/zh-CN/user.json'
 
 const URL_ = profile.sub_url
 const masked = `https://sub.example.test/${'•'.repeat(16)}`
@@ -61,6 +63,20 @@ describe('personal rules', () => {
     expect(snack).toHaveBeenCalledWith('Saved', 'success')
   })
 
+  // Personal rules come before the site rules in the default template, so a MATCH in the example would leave every site
+  // rule unreachable the moment someone saved the example as it stands. Both shipped languages are checked, since only one
+  // of them is mounted here.
+  it('inserts an example that does not end the rule list with MATCH', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } })
+    mountMe(<MeView />)
+    const dialog = await open()
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Insert example rules' }))
+    const inserted = (within(dialog).getByRole('textbox') as HTMLTextAreaElement).value
+    expect(inserted).toContain('DOMAIN-SUFFIX')
+    expect(inserted).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+    for (const pack of [enUser, zhUser]) expect(pack.rules.placeholder).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+  })
+
   it('keeps OK off until something changed', async () => {
     serve({ '/user/me/rules': { personal_rules: 'x' } })
     mountMe(<MeView />)
@@ -79,8 +95,30 @@ describe('personal rules', () => {
     await waitFor(() => expect(snack).toHaveBeenCalledWith('Personal rules editing is disabled by admin', 'error'))
   })
 
+  // With self-service off there is nothing to do with an empty list, so the button is left out. Rules an administrator
+  // wrote for the person still shape their subscription, so those stay visible, read-only.
+  it('leaves the button out when self-service is off and there are no rules', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } }, { can_edit_personal_rules: false, has_personal_rules: false })
+    // Watched from the first render on, so a button drawn while the profile loads and removed after would fail here.
+    let everShown = false
+    const watch = new MutationObserver(() => { everShown ||= !!screen.queryByRole('button', { name: 'Personal rules' }) })
+    watch.observe(document.body, { childList: true, subtree: true })
+    mountMe(<MeView />)
+    everShown ||= !!screen.queryByRole('button', { name: 'Personal rules' })
+    await screen.findByText('Subscription URL')
+    watch.disconnect()
+    expect(everShown).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Personal rules' })).toBeNull()
+  })
+
+  it('keeps the button while self-service is on, even with no rules yet', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } }, { can_edit_personal_rules: true, has_personal_rules: false })
+    mountMe(<MeView />)
+    expect(await screen.findByRole('button', { name: 'Personal rules' })).toBeTruthy()
+  })
+
   it('is read-only, with only OK, when the admin turned self-service off', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } }, { can_edit_personal_rules: false })
+    serve({ '/user/me/rules': { personal_rules: 'x' } }, { can_edit_personal_rules: false, has_personal_rules: true })
     mountMe(<MeView />)
     const dialog = await open()
     const box = (await within(dialog).findByDisplayValue('x')) as HTMLTextAreaElement

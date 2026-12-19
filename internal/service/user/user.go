@@ -380,7 +380,8 @@ func (s *Service) SetAuthInvalidator(invalidate func(int64)) {
 
 // SetSubscriptionUserInvalidator wires the per-user drop of rendered
 // subscriptions (render.Service.InvalidateUser), used when something that only
-// concerns one user's subscription changes: their address-family preference.
+// concerns one user's subscription changes: their address-family preference
+// or their personal rules.
 // Without it the change would show up when the 60 s render cache expires.
 func (s *Service) SetSubscriptionUserInvalidator(invalidate func(int64)) {
 	s.subInvalidator = invalidate
@@ -1512,7 +1513,10 @@ func (s *Service) GetByUPN(ctx context.Context, upn string) (*domain.User, error
 
 // SetPersonalRules updates only the user's subscription-only personal rule
 // fragment. It does not touch 3X-UI because the rules are rendered into the
-// YAML subscription document at request time.
+// YAML subscription document at request time. For the same reason a change
+// drops the user's rendered subscriptions, as SetSubAddressFamily does:
+// without that the 60 s render cache keeps serving the old rules, and the
+// person who just saved sees no effect when their client refreshes.
 func (s *Service) SetPersonalRules(ctx context.Context, userID int64, rules string) error {
 	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
@@ -1522,8 +1526,15 @@ func (s *Service) SetPersonalRules(ctx context.Context, userID int64, rules stri
 	if len([]byte(rules)) > maxPersonalRulesBytes {
 		return fmt.Errorf("%w: personal rules too large", domain.ErrValidation)
 	}
+	if u.PersonalRules == rules {
+		return nil
+	}
 	u.PersonalRules = rules
-	return s.updateUser(ctx, u)
+	if err := s.updateUser(ctx, u); err != nil {
+		return err
+	}
+	s.invalidateSubscription(userID)
+	return nil
 }
 
 // GetBySubToken is used by the subscription handler.
