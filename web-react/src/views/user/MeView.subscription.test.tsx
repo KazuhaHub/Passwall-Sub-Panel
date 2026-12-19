@@ -3,6 +3,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { api, copy, mountMe, profile, serve, snack } from './testHarness'
 import MeView from './MeView'
+import enUser from '@/locales/en-US/user.json'
+import zhUser from '@/locales/zh-CN/user.json'
 
 const URL_ = profile.sub_url
 const masked = `https://sub.example.test/${'•'.repeat(16)}`
@@ -59,6 +61,20 @@ describe('personal rules', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/rules', { personal_rules: '- MATCH,PROXY' }, { _skipErrorToast: true }))
     expect(snack).toHaveBeenCalledWith('Saved', 'success')
+  })
+
+  // Personal rules come before the site rules in the default template, so a MATCH in the example would leave every site
+  // rule unreachable the moment someone saved the example as it stands. Both shipped languages are checked, since only one
+  // of them is mounted here.
+  it('inserts an example that does not end the rule list with MATCH', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } })
+    mountMe(<MeView />)
+    const dialog = await open()
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Insert example rules' }))
+    const inserted = (within(dialog).getByRole('textbox') as HTMLTextAreaElement).value
+    expect(inserted).toContain('DOMAIN-SUFFIX')
+    expect(inserted).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+    for (const pack of [enUser, zhUser]) expect(pack.rules.placeholder).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
   })
 
   it('keeps OK off until something changed', async () => {
