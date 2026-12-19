@@ -202,9 +202,9 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		"passkey_credentials": passkeyList,
 		// can_edit_personal_rules drives the portal's rules dialog: when
 		// false the textarea renders read-only and the Save button hides.
-		// Admins always can; for non-admins it follows the per-user effective
-		// flag (group override ⊕ global).
-		"can_edit_personal_rules": u.Role == domain.RoleAdmin || (suErr == nil && suEff.AllowUserPersonalRules),
+		// PutRules asks the same question, so what the dialog offers is what
+		// the save accepts.
+		"can_edit_personal_rules": canEditPersonalRules(u, suEff, suErr),
 		// Address-family preference for the subscription (ADR 0045): the user's
 		// own choice ("" = follow the default) and what that resolves to for
 		// them (user > group > global), so the portal can say what "default" is.
@@ -575,6 +575,19 @@ func (h *UserMeHandler) GetRules(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"personal_rules": u.PersonalRules})
 }
 
+// canEditPersonalRules is the one answer to "may this account save its own
+// personal rules", used by the profile flag and by PutRules alike. Admins
+// always may, as with the password-change lock. For everyone else it is the
+// per-user effective flag (group override over global), and when the settings
+// cannot be read the answer is no: the dialog then shows the rules read-only,
+// and the save must not go through behind it.
+func canEditPersonalRules(u *domain.User, effective ports.UISettings, loadErr error) bool {
+	if u.Role == domain.RoleAdmin {
+		return true
+	}
+	return loadErr == nil && effective.AllowUserPersonalRules
+}
+
 type updatePersonalRulesRequest struct {
 	PersonalRules string `json:"personal_rules"`
 }
@@ -587,14 +600,15 @@ func (h *UserMeHandler) PutRules(c *gin.Context) {
 	}
 	// Per-group lock: when the personal-rules editor is off (globally or for
 	// this user's group) the user can still GET (read) but PUT is rejected.
-	// Mirrors the DisallowUserPasswordChange gate one method below.
+	// The decision is canEditPersonalRules, the same one the profile hands the
+	// dialog: admins are exempt, and a settings load error refuses.
 	u, err := h.user.Get(c.Request.Context(), claims.UserID)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
 	settings, sErr := h.settings.LoadForUser(c.Request.Context(), u, ports.UISettings{})
-	if sErr == nil && !settings.AllowUserPersonalRules {
+	if !canEditPersonalRules(u, settings, sErr) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Personal rules editing is disabled by admin"})
 		return
 	}
