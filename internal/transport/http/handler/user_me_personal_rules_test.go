@@ -84,3 +84,18 @@ func TestPutRulesFollowsCanEditPersonalRules(t *testing.T) {
 		})
 	}
 }
+
+// has_personal_rules decides whether the portal shows the rules button when
+// self-service is off, so a row holding only whitespace (written before the
+// save trimmed) counts as none: there is nothing to read in it.
+func TestHasPersonalRules(t *testing.T) {
+	for rules, want := range map[string]bool{
+		"":                                   false,
+		" \n\t":                              false,
+		"- DOMAIN-SUFFIX,example.com,DIRECT": true,
+	} {
+		if got := hasPersonalRules(&domain.User{PersonalRules: rules}); got != want {
+			t.Fatalf("hasPersonalRules(%q) = %v, want %v", rules, got, want)
+		}
+	}
+}

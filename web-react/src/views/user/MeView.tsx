@@ -147,6 +147,10 @@ export default function MeView() {
   const announcement = profile.global_announcement
   const quickLinks = enabledSorted(profile.quick_links)
   const passkeyCount = profile.passkey_credentials?.length ?? 0
+  // The rules button is decided from the profile, which this page waits for before drawing the card (the skeleton
+  // above), so it never appears and then goes. With self-service off and nothing stored there is nothing to open; rules
+  // an administrator wrote stay readable because they shape this person's subscription.
+  const showRules = profile.can_edit_personal_rules || profile.has_personal_rules !== false
 
   return frame(
     <>
@@ -195,7 +199,7 @@ export default function MeView() {
           <div className="flex flex-col gap-4 sm:gap-6 md:flex-row md:items-start">
             <div className="contents md:flex md:min-w-0 md:flex-[1.5] md:flex-col md:gap-6">
               <div className="order-1 md:order-none">
-                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={() => setRulesOpen(true)}
+                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={showRules ? () => setRulesOpen(true) : undefined}
                   ipVersion={profile.sub_address_family === undefined ? undefined : { value: profile.sub_address_family, fallback: profile.sub_address_family_default ?? '', onChange: saveIpVersion }} />
               </div>
               {quickLinks.length > 0 && <div className="order-3 md:order-none"><QuickLinks links={quickLinks} /></div>}

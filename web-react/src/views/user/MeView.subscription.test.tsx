@@ -95,8 +95,30 @@ describe('personal rules', () => {
     await waitFor(() => expect(snack).toHaveBeenCalledWith('Personal rules editing is disabled by admin', 'error'))
   })
 
+  // With self-service off there is nothing to do with an empty list, so the button is left out. Rules an administrator
+  // wrote for the person still shape their subscription, so those stay visible, read-only.
+  it('leaves the button out when self-service is off and there are no rules', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } }, { can_edit_personal_rules: false, has_personal_rules: false })
+    // Watched from the first render on, so a button drawn while the profile loads and removed after would fail here.
+    let everShown = false
+    const watch = new MutationObserver(() => { everShown ||= !!screen.queryByRole('button', { name: 'Personal rules' }) })
+    watch.observe(document.body, { childList: true, subtree: true })
+    mountMe(<MeView />)
+    everShown ||= !!screen.queryByRole('button', { name: 'Personal rules' })
+    await screen.findByText('Subscription URL')
+    watch.disconnect()
+    expect(everShown).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Personal rules' })).toBeNull()
+  })
+
+  it('keeps the button while self-service is on, even with no rules yet', async () => {
+    serve({ '/user/me/rules': { personal_rules: '' } }, { can_edit_personal_rules: true, has_personal_rules: false })
+    mountMe(<MeView />)
+    expect(await screen.findByRole('button', { name: 'Personal rules' })).toBeTruthy()
+  })
+
   it('is read-only, with only OK, when the admin turned self-service off', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } }, { can_edit_personal_rules: false })
+    serve({ '/user/me/rules': { personal_rules: 'x' } }, { can_edit_personal_rules: false, has_personal_rules: true })
     mountMe(<MeView />)
     const dialog = await open()
     const box = (await within(dialog).findByDisplayValue('x')) as HTMLTextAreaElement

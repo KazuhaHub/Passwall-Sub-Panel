@@ -205,6 +205,11 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		// PutRules asks the same question, so what the dialog offers is what
 		// the save accepts.
 		"can_edit_personal_rules": canEditPersonalRules(u, suEff, suErr),
+		// has_personal_rules lets the portal leave the rules button out when
+		// there is nothing to edit or read: self-service is off and the list
+		// is empty. Rules an admin wrote for the user keep it visible, read-
+		// only, because they still shape this user's subscription.
+		"has_personal_rules": hasPersonalRules(u),
 		// Address-family preference for the subscription (ADR 0045): the user's
 		// own choice ("" = follow the default) and what that resolves to for
 		// them (user > group > global), so the portal can say what "default" is.
@@ -586,6 +591,13 @@ func canEditPersonalRules(u *domain.User, effective ports.UISettings, loadErr er
 		return true
 	}
 	return loadErr == nil && effective.AllowUserPersonalRules
+}
+
+// hasPersonalRules says whether the account has any personal rules to read.
+// SetPersonalRules trims what it stores, but a row written before it did may
+// hold only whitespace, and that is nothing to show either.
+func hasPersonalRules(u *domain.User) bool {
+	return strings.TrimSpace(u.PersonalRules) != ""
 }
 
 type updatePersonalRulesRequest struct {

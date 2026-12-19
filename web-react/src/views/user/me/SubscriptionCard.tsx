@@ -37,7 +37,8 @@ export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, ipV
   maskSignal: number
   /** Confirms, resets and reloads; the returned promise keeps the button busy until it is all done. */
   onReset: () => Promise<void>
-  onOpenRules: () => void
+  /** Opens the personal rules; absent when there is nothing to show there, and the button is then left out. */
+  onOpenRules?: () => void
   /** The IP version preference; absent when the server does not offer it, and the picker is then left out. */
   ipVersion?: { value: SubAddressFamily | ''; fallback: SubAddressFamily | ''; onChange: (next: SubAddressFamily | '') => Promise<void> }
 }) {
@@ -87,7 +88,7 @@ export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, ipV
           <p className="mt-3 text-xs text-muted-foreground">{revealed ? t('sub.qr_hint') : t('sub.masked_hint')}</p>
           {/* The actions sit under the hint, in the column the taller QR frame leaves empty anyway, rather than in a footer band. */}
           <div className="mt-auto flex flex-wrap justify-end gap-1 pt-4">
-            <Button variant="ghost" size="sm" onClick={onOpenRules}><IconRules />{t('actions.personal_rules')}</Button>
+            {onOpenRules && <Button variant="ghost" size="sm" onClick={onOpenRules}><IconRules />{t('actions.personal_rules')}</Button>}
             {/* The reset awaits the confirm, the request and the reload; AsyncButton stays busy through all of it, so a slow
                 link cannot invite a second, overlapping reset. It needs the handler to RETURN that promise. */}
             <AsyncButton variant="ghost" size="sm" className="text-destructive hover:text-destructive" icon={<IconKey />} onClick={onReset}>{t('sub.reset')}</AsyncButton>
