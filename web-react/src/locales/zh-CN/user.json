@@ -88,7 +88,10 @@
     "ip_version_both": "IPv4 和 IPv6 各一条",
     "ip_version_hint": "没有所选地址的节点保持原来的一条。修改将在订阅下次更新时生效。",
     "ip_version_saved": "已保存",
-    "ip_version_failed": "IP 版本未能保存，请重试。"
+    "ip_version_failed": "IP 版本未能保存，请重试。",
+    "rules_degraded": "你的部分个人规则没有出现在订阅里。",
+    "rules_degraded_all": "你的个人规则目前全部没有出现在订阅里。",
+    "rules_degraded_open": "查看规则"
   },
   "actions": {
     "change_password": "修改密码",
@@ -262,6 +265,12 @@
       "too_large": "规则太大，无法测试。",
       "unsupported": "这份订阅无法测试。",
       "failed": "测试没能运行，请再试一次。"
+    },
+    "degraded": {
+      "lines_title": "下面这些行已失效，当前订阅里没有这一行（和没写过一样）。请修改或删除：",
+      "line": "第 {{line}} 行",
+      "all": "你的个人规则目前全部没有生效，因为文本无法解析。请修正后保存。",
+      "all_render": "用你的个人规则无法生成订阅，所以暂时没有使用它们。请检查后重新保存。"
     }
   },
   "trend": {

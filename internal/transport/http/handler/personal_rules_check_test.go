@@ -34,13 +34,14 @@ type fakePreviewer struct {
 	explainedDraft *string
 	explainedProbe rulematch.ProbeInput
 	explained      int
+	degraded       *render.PersonalDegradation
 }
 
 func (f *fakePreviewer) PersonalRulesContext(context.Context, *domain.User) (*render.PersonalRulesContext, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &render.PersonalRulesContext{Groups: []string{"G1"}, Builtins: []string{"DIRECT"}, Lines: []string{"L1"}, Placement: render.PlacementBeforeCommon}, nil
+	return &render.PersonalRulesContext{Groups: []string{"G1"}, Builtins: []string{"DIRECT"}, Lines: []string{"L1"}, Placement: render.PlacementBeforeCommon, Degraded: f.degraded}, nil
 }
 
 func (f *fakePreviewer) CheckPersonalRules(_ context.Context, _ *domain.User, draft string) ([]render.PersonalRuleIssue, error) {
@@ -289,5 +290,75 @@ func TestExplainRulesMapsErrors(t *testing.T) {
 	bad := &fakePreviewer{allow: true, err: &domain.CodedValidationError{Code: "explain_host_required", Msg: "host required"}}
 	if w := do(meRulesRouter(repo, bad, true), http.MethodPost, "/rules/explain", explainBody); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "explain_host_required") {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// The context tells the page what the stored rules lose today, in the shape the
+// notice reads: all, and the lines with their code and client.
+func TestRulesContextCarriesWhatTheSubscriptionDrops(t *testing.T) {
+	repo := &oneUserRepo{u: &domain.User{ID: 5, Role: domain.RoleUser, PersonalRules: "- a"}}
+	p := &fakePreviewer{allow: true, degraded: &render.PersonalDegradation{Lines: []render.DroppedLine{{Line: 2, Code: "line_unavailable", Client: "mihomo"}}}}
+	w := do(meRulesRouter(repo, p, true), http.MethodGet, "/rules/context", "")
+	var body struct {
+		Degraded *struct {
+			All   bool `json:"all"`
+			Lines []struct {
+				Line   int    `json:"line"`
+				Code   string `json:"code"`
+				Client string `json:"client"`
+			} `json:"lines"`
+		} `json:"degraded"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Degraded == nil || body.Degraded.All || len(body.Degraded.Lines) != 1 || body.Degraded.Lines[0].Line != 2 || body.Degraded.Lines[0].Client != "mihomo" {
+		t.Fatalf("%s (%v)", w.Body, err)
+	}
+	p.degraded = nil
+	w = do(meRulesRouter(repo, p, true), http.MethodGet, "/rules/context", "")
+	if !strings.Contains(w.Body.String(), `"degraded":null`) {
+		t.Fatalf("no degradation should read null: %s", w.Body)
+	}
+}
+
+type fakeDegradations struct{ d *render.PersonalDegradation }
+
+func (f fakeDegradations) PersonalDegradationOf(int64) *render.PersonalDegradation { return f.d }
+
+// The profile (read on every portal visit) carries only whether the last
+// subscription renders dropped something, read from memory: no render.
+func TestProfileDegradedFlag(t *testing.T) {
+	if got := degradedFlag(fakeDegradations{}, 5); got != nil {
+		t.Fatalf("nothing dropped: %v", got)
+	}
+	got := degradedFlag(fakeDegradations{&render.PersonalDegradation{Lines: []render.DroppedLine{{Line: 3, Code: "line_unavailable", Client: "mihomo"}, {Line: 3, Code: "line_unavailable", Client: "sing-box"}}}}, 5)
+	if got == nil || got.All || len(got.Lines) != 1 || got.Lines[0] != 3 {
+		t.Fatalf("%+v", got)
+	}
+	if got := degradedFlag(fakeDegradations{&render.PersonalDegradation{All: true, AllCode: "yaml"}}, 5); got == nil || !got.All || got.Code != "yaml" {
+		t.Fatalf("all: %+v", got)
+	}
+	if got := degradedFlag(nil, 5); got != nil {
+		t.Fatalf("no reader: %v", got)
+	}
+}
+
+func (f *fakePreviewer) PersonalDegradationOf(int64) *render.PersonalDegradation { return f.degraded }
+
+// Diagnostics has no per-user surface (it is a process-wide metrics snapshot), so
+// the admin sees a user's degradation where they read that user's rules: the
+// dialog's GET carries the same in-memory flag, with no render.
+func TestAdminGetRulesCarriesTheDegradation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &oneUserRepo{u: &domain.User{ID: 9, Role: domain.RoleUser, PersonalRules: "- a"}}
+	p := &fakePreviewer{degraded: &render.PersonalDegradation{All: true, AllCode: "yaml", Lines: []render.DroppedLine{}}}
+	h := NewAdminUserHandler(user.New(repo, nil, nil, nil, nil, nil, nil, nil), nil, nil, nil, nil, nil).WithRulesPreviewer(p)
+	r := gin.New()
+	r.GET("/users/:id/rules", h.GetRules)
+	w := do(r, http.MethodGet, "/users/9/rules", "")
+	if !strings.Contains(w.Body.String(), `"personal_rules_degraded":{"all":true,"code":"yaml","lines":[]}`) {
+		t.Fatalf("%s", w.Body)
+	}
+	p.degraded = nil
+	if w := do(r, http.MethodGet, "/users/9/rules", ""); !strings.Contains(w.Body.String(), `"personal_rules_degraded":null`) {
+		t.Fatalf("%s", w.Body)
 	}
 }

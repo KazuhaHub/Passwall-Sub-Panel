@@ -107,6 +107,15 @@ func (h *UserMeHandler) WithRulesPreviewer(p rulesPreviewer) *UserMeHandler {
 	return h
 }
 
+// degradations is the render service as a degradationReader, or nil: a nil
+// *Service inside the interface would not be nil.
+func (h *UserMeHandler) degradations() degradationReader {
+	if h.render == nil {
+		return nil
+	}
+	return h.render
+}
+
 func (h *UserMeHandler) Profile(c *gin.Context) {
 	claims := middleware.ClaimsFrom(c)
 	if claims == nil {
@@ -223,6 +232,10 @@ func (h *UserMeHandler) Profile(c *gin.Context) {
 		// is empty. Rules an admin wrote for the user keep it visible, read-
 		// only, because they still shape this user's subscription.
 		"has_personal_rules": hasPersonalRules(u),
+		// personal_rules_degraded: what the last subscription renders left out of
+		// those rules (a line taken offline since they were saved), read from
+		// memory. null when nothing.
+		"personal_rules_degraded": degradedFlag(h.degradations(), u.ID),
 		// Address-family preference for the subscription (ADR 0045): the user's
 		// own choice ("" = follow the default) and what that resolves to for
 		// them (user > group > global), so the portal can say what "default" is.

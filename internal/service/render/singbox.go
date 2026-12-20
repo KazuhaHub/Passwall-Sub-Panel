@@ -18,7 +18,7 @@ import (
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 )
 
-func (s *Service) renderSingBox(ctx context.Context, u *domain.User, tpl *domain.Template, items []renderItem, rulesCommon string, proxyGroupOrder []string, proxyGroupMembers map[string][]domain.ProxyGroupMember, proxyGroupOptions map[string]domain.ProxyGroupOptions, st ports.UISettings, lineNames *lineNameCatalog, applied appliedCredentials, preview bool) (*Output, error) {
+func (s *Service) renderSingBox(ctx context.Context, u *domain.User, tpl *domain.Template, items []renderItem, rulesCommon string, proxyGroupOrder []string, proxyGroupMembers map[string][]domain.ProxyGroupMember, proxyGroupOptions map[string]domain.ProxyGroupOptions, st ports.UISettings, lineNames *lineNameCatalog, applied appliedCredentials, preview bool, deg *personalDegradation) (*Output, error) {
 	outbounds, items := s.buildSingBoxLineOutbounds(ctx, u, items, st, applied)
 	generatedLines := make(map[string]bool, len(items))
 	for _, item := range items {
@@ -29,7 +29,7 @@ func (s *Service) renderSingBox(ctx context.Context, u *domain.User, tpl *domain
 	in := &singBoxBodyInput{
 		template: tpl, user: u, shared: rulesCommon, order: proxyGroupOrder, members: proxyGroupMembers, options: proxyGroupOptions,
 		items: items, outbounds: outbounds, lineNames: lineNames, generatedLines: generatedLines, lineOrigin: lineOrigin,
-		placeholders: s.profilePlaceholders(u, st),
+		placeholders: s.profilePlaceholders(u, st), degraded: deg,
 	}
 	var body string
 	var err error

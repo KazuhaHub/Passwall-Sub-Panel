@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { api, copy, mountMe, mountMeRouted, profile, serve, snack } from './testHarness'
 import MeView from './MeView'
@@ -79,6 +79,24 @@ describe('personal rules', () => {
     serve({}, { can_edit_personal_rules: false, has_personal_rules: true })
     mountMe(<MeView />)
     expect(await screen.findByRole('button', { name: 'Personal rules' })).toBeTruthy()
+  })
+})
+
+describe('personal rules dropped from the subscription', () => {
+  it('says so on the subscription card, with a link to the rules page', async () => {
+    serve({}, { can_edit_personal_rules: true, has_personal_rules: true, personal_rules_degraded: { all: false, lines: [2] } })
+    const { router } = mountMeRouted([{ path: '/user/me', element: <MeView /> }, { path: '/user/me/rules', element: <p>rules page</p> }])
+    const note = await screen.findByTestId('rules-degraded-note')
+    expect(note.textContent).toMatch(/not in your subscription/)
+    fireEvent.click(within(note).getByRole('button', { name: 'Review your rules' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/user/me/rules'))
+  })
+
+  it('stays quiet when nothing was dropped', async () => {
+    serve({}, { can_edit_personal_rules: true, has_personal_rules: true, personal_rules_degraded: null })
+    mountMe(<MeView />)
+    await screen.findByText('Subscription URL')
+    expect(screen.queryByTestId('rules-degraded-note')).toBeNull()
   })
 })
 

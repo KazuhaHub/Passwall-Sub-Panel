@@ -200,6 +200,7 @@ export default function MeView() {
             <div className="contents md:flex md:min-w-0 md:flex-[1.5] md:flex-col md:gap-6">
               <div className="order-1 md:order-none">
                 <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={showRules ? () => navigate('/user/me/rules') : undefined}
+                  rulesDegraded={profile.personal_rules_degraded ?? undefined}
                   ipVersion={profile.sub_address_family === undefined ? undefined : { value: profile.sub_address_family, fallback: profile.sub_address_family_default ?? '', onChange: saveIpVersion }} />
               </div>
               {quickLinks.length > 0 && <div className="order-3 md:order-none"><QuickLinks links={quickLinks} /></div>}

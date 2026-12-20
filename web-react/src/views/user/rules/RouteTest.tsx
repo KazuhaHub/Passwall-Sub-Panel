@@ -95,6 +95,7 @@ export function RouteTest({ t, draft, onShowLine }: {
     result: { ...done.response.result, ...(done.response.result.source === 'personal' && done.response.result.line ? { line: done.response.result.line + done.asked.lead } : {}) },
     branches: done.response.branches.map(r => (r.source === 'personal' && r.line ? { ...r, line: r.line + done.asked.lead } : r)),
     also_matching: done.response.also_matching.map(r => (r.source === 'personal' && r.line ? { ...r, line: r.line + done.asked.lead } : r)),
+    pass_skipped: done.response.pass_skipped?.map(r => (r.source === 'personal' && r.line ? { ...r, line: r.line + done.asked.lead } : r)),
   } : done?.response
 
   return (

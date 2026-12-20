@@ -6,12 +6,14 @@ package render
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -51,7 +53,13 @@ type Service struct {
 	// previews (see preview_limit.go); nil in a Service built without New.
 	previewSem     chan struct{}
 	previewBuckets *previewBuckets
-	renderFn       func(context.Context, *domain.User, domain.ClientType) (*Output, error)
+	degradeLog     func(msg string, args ...any)
+	// stageHook / bodyFault are test seams: the first sees "load" once and "body" per body run; the second makes a body run fail.
+	stageHook    func(stage string)
+	bodyFault    func(u *domain.User) error
+	degraded     *degradeBook
+	degradedOnce sync.Once
+	renderFn     func(context.Context, *domain.User, domain.ClientType) (*Output, error)
 	// ruleBlocks and singBoxRuleBlocks keep the shared rule text analysed across
 	// renders (see ruleBlock, singBoxRuleBlock). ruleBlockCompared is a test
 	// seam: it observes each comparison of a reduced assembly with the full one.
@@ -149,11 +157,50 @@ type previewContext struct {
 	// RuleTextError's Line counts from the start of that combined text; the
 	// personal-rules check subtracts this to point at the user's own line.
 	personalOffset int
+	// degrade makes this preview drop what /sub would drop instead of failing
+	// (the portal's context, which reports it); degradation is what was dropped.
+	degrade     bool
+	degradation *PersonalDegradation
 }
 
+// renderForContext renders one subscription. A subscription render (and the
+// portal's context preview, which asks what /sub would drop) degrades instead of
+// failing when the user's personal rules are what broke: see personal_degrade.go.
+// Every other preview reports the failure as it is.
 func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domain.ClientType, preview *previewContext) (*Output, error) {
 	if ct == "" {
 		ct = domain.ClientMihomo
+	}
+	if (preview != nil && !preview.degrade) || strings.TrimSpace(u.PersonalRules) == "" || ct == domain.ClientURIList {
+		return s.renderOnce(ctx, u, ct, preview, nil)
+	}
+	deg := newPersonalDegradation(string(ct))
+	attempt := u
+	// A render that began before the user's rules changed must not write what it
+	// found back after that change cleared it: see noteDegradation.
+	version := s.cacheVersion()
+	// Text that is not YAML has no line to blame, and would fail the template
+	// probe before any rule is prepared: leave all of it out.
+	if te := personalYAMLError(u.PersonalRules); te != nil {
+		deg.All, deg.AllCode = true, te.Code
+		attempt = withPersonal(u, "")
+	}
+	// renderOnce leaves out whatever of the personal rules cannot be used, and
+	// retries only its body stage when nothing says which line it was.
+	out, err := s.renderOnce(ctx, attempt, ct, preview, deg)
+	if err == nil {
+		if preview != nil {
+			preview.degradation = &deg.PersonalDegradation
+		} else {
+			s.noteDegradation(u.ID, string(ct), &deg.PersonalDegradation, version)
+		}
+	}
+	return out, err
+}
+
+func (s *Service) renderOnce(ctx context.Context, u *domain.User, ct domain.ClientType, preview *previewContext, deg *personalDegradation) (*Output, error) {
+	if s.stageHook != nil {
+		s.stageHook("load")
 	}
 	var st ports.UISettings
 	if preview == nil {
@@ -250,113 +297,148 @@ func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domai
 	if len(bundle.ProxyGroupOrder) == 0 {
 		bundle.ProxyGroupOrder = tpl.ProxyGroupOrder
 	}
-	// DIRECT rules for the addresses this user's entries dial go ahead of the
-	// personal rules. They ride in the personal slot rather than in the shared
-	// rules: they differ per node set, and the shared rule text is the key the
-	// analysed rule blocks are cached under (ruleBlockCache), which would
-	// otherwise churn with every group.
-	// The one place the user's text is read for rendering: everything below (the
-	// node-rule join, the explain markers, the template probe, both clients)
-	// sees it dedented, and the stored text is untouched.
-	if d := dedentPersonalRules(u.PersonalRules); d != u.PersonalRules {
-		dedented := *u
-		dedented.PersonalRules = d
-		u = &dedented
-	}
-	var nodeRules string
-	if bundle.DirectNodeAddresses {
-		nodeRules = strings.Join(nodeAddressDirectRules(items), "\n")
-	}
-	switch {
-	case preview != nil && preview.explain:
-		segments := bundle.Segments
-		marked := *u
-		marked.PersonalRules = explainMarkPersonal(preview.nonce, u.PersonalRules)
-		if nodeRules != "" {
-			// Marker index 1 is the generated node rules; the rule sets follow.
-			segments = append([]ruleSegment{{Kind: ruleSourceNodeAddresses, Content: nodeRules}}, segments...)
-			marked.PersonalRules = explainMarkSegment(preview.nonce, 1, nodeRules) + "\n" + marked.PersonalRules
-			bundle.SharedRules = explainMarkSegmentsFrom(preview.nonce, bundle.Segments, 2)
-		} else {
-			bundle.SharedRules = explainMarkSegments(preview.nonce, bundle.Segments)
+	// Everything above came from the database and is loaded once. What follows
+	// builds the body from it, and is what runs again, without the personal
+	// rules, when nothing says which of them broke it.
+	hasPersonal := strings.TrimSpace(u.PersonalRules) != ""
+	baseItems := items
+	run := func(u *domain.User, deg *personalDegradation) (*Output, error) {
+		if s.stageHook != nil {
+			s.stageHook("body")
 		}
-		preview.segments = segments
-		u = &marked
-	case nodeRules != "":
-		withNodes := *u
-		withNodes.PersonalRules = nodeRules
+		if s.bodyFault != nil {
+			if err := s.bodyFault(u); err != nil {
+				return nil, err
+			}
+		}
+		items := baseItems
+		var err error
+		// DIRECT rules for the addresses this user's entries dial go ahead of the
+		// personal rules. They ride in the personal slot rather than in the shared
+		// rules: they differ per node set, and the shared rule text is the key the
+		// analysed rule blocks are cached under (ruleBlockCache), which would
+		// otherwise churn with every group.
+		// The one place the user's text is read for rendering: everything below (the
+		// node-rule join, the explain markers, the template probe, both clients)
+		// sees it dedented, and the stored text is untouched.
+		if d := dedentPersonalRules(u.PersonalRules); d != u.PersonalRules {
+			dedented := *u
+			dedented.PersonalRules = d
+			u = &dedented
+		}
+		var nodeRules string
+		if bundle.DirectNodeAddresses {
+			nodeRules = strings.Join(nodeAddressDirectRules(items), "\n")
+		}
+		switch {
+		case preview != nil && preview.explain:
+			segments := bundle.Segments
+			marked := *u
+			marked.PersonalRules = explainMarkPersonal(preview.nonce, u.PersonalRules)
+			if nodeRules != "" {
+				// Marker index 1 is the generated node rules; the rule sets follow.
+				segments = append([]ruleSegment{{Kind: ruleSourceNodeAddresses, Content: nodeRules}}, segments...)
+				marked.PersonalRules = explainMarkSegment(preview.nonce, 1, nodeRules) + "\n" + marked.PersonalRules
+				bundle.SharedRules = explainMarkSegmentsFrom(preview.nonce, bundle.Segments, 2)
+			} else {
+				bundle.SharedRules = explainMarkSegments(preview.nonce, bundle.Segments)
+			}
+			preview.segments = segments
+			u = &marked
+		case nodeRules != "":
+			withNodes := *u
+			withNodes.PersonalRules = nodeRules
+			if preview != nil {
+				preview.personalOffset = strings.Count(nodeRules, "\n") + 1
+			}
+			if deg != nil {
+				deg.offset = strings.Count(nodeRules, "\n") + 1
+			}
+			if personal := strings.TrimRight(u.PersonalRules, "\n"); strings.TrimSpace(personal) != "" {
+				withNodes.PersonalRules += "\n" + personal
+			}
+			u = &withNodes
+		}
+		lineNames, internalItems := newLineNameCatalog(items, st.SubRegionFlagPrefix, nodes)
+		items = internalItems
+		if ct == domain.ClientSingBox {
+			return s.renderSingBox(ctx, u, tpl, items, bundle.SharedRules, bundle.ProxyGroupOrder, bundle.ProxyGroupMembers, bundle.ProxyGroupOptions, st, lineNames, applied, preview != nil, deg)
+		}
+		if preview != nil && preview.explain {
+			preview.unconfirmed = s.explainUnconfirmedLines(ctx, u, items)
+		}
+		proxies := s.buildProxiesForContext(ctx, u, items, st, preview != nil, applied)
+		generatedLines := emittedProxyNames(proxies, "name")
+		items = emittedRenderItems(items, generatedLines)
+		lineOrigin := markGeneratedLines(proxies, "name", generatedLines)
+		lineNames.origin = lineOrigin
+		proxies, err = appendMihomoRematchOutbounds(proxies, bundle.RematchOutbounds)
+		if err != nil {
+			return nil, err
+		}
+		proxiesYAML, err := yaml.Marshal(proxies)
+		if err != nil {
+			return nil, fmt.Errorf("marshal proxies: %w", err)
+		}
+		in := &mihomoBodyInput{
+			template: tpl, user: u, bundle: bundle, items: items,
+			proxiesYAML: string(proxiesYAML), lineNames: lineNames, generatedLines: generatedLines, lineOrigin: lineOrigin,
+			placeholders: s.profilePlaceholders(u, st), degraded: deg,
+		}
+		var body string
 		if preview != nil {
-			preview.personalOffset = strings.Count(nodeRules, "\n") + 1
+			// A preview renders a draft once, and an explanation marks every rule
+			// with a per-request nonce: neither has rule text worth keeping analysed.
+			body, err = in.full()
+		} else {
+			body, err = s.mihomoBody(in)
 		}
-		if personal := strings.TrimRight(u.PersonalRules, "\n"); strings.TrimSpace(personal) != "" {
-			withNodes.PersonalRules += "\n" + personal
+		if err != nil {
+			return nil, err
 		}
-		u = &withNodes
-	}
-	lineNames, internalItems := newLineNameCatalog(items, st.SubRegionFlagPrefix, nodes)
-	items = internalItems
-	if ct == domain.ClientSingBox {
-		return s.renderSingBox(ctx, u, tpl, items, bundle.SharedRules, bundle.ProxyGroupOrder, bundle.ProxyGroupMembers, bundle.ProxyGroupOptions, st, lineNames, applied, preview != nil)
-	}
-	if preview != nil && preview.explain {
-		preview.unconfirmed = s.explainUnconfirmedLines(ctx, u, items)
-	}
-	proxies := s.buildProxiesForContext(ctx, u, items, st, preview != nil, applied)
-	generatedLines := emittedProxyNames(proxies, "name")
-	items = emittedRenderItems(items, generatedLines)
-	lineOrigin := markGeneratedLines(proxies, "name", generatedLines)
-	lineNames.origin = lineOrigin
-	proxies, err = appendMihomoRematchOutbounds(proxies, bundle.RematchOutbounds)
-	if err != nil {
-		return nil, err
-	}
-	proxiesYAML, err := yaml.Marshal(proxies)
-	if err != nil {
-		return nil, fmt.Errorf("marshal proxies: %w", err)
-	}
-	in := &mihomoBodyInput{
-		template: tpl, user: u, bundle: bundle, items: items,
-		proxiesYAML: string(proxiesYAML), lineNames: lineNames, generatedLines: generatedLines, lineOrigin: lineOrigin,
-		placeholders: s.profilePlaceholders(u, st),
-	}
-	var body string
-	if preview != nil {
-		// A preview renders a draft once, and an explanation marks every rule
-		// with a per-request nonce: neither has rule text worth keeping analysed.
-		body, err = in.full()
-	} else {
-		body, err = s.mihomoBody(in)
-	}
-	if err != nil {
-		return nil, err
-	}
 
-	// Build profile name for Content-Disposition header.
-	profileName := buildProfileName(u, st)
-	encodedName := url.PathEscape(profileName)
+		// Build profile name for Content-Disposition header.
+		profileName := buildProfileName(u, st)
+		encodedName := url.PathEscape(profileName)
 
-	updateInterval := 24
-	if st.SubUpdateIntervalHours > 0 {
-		updateInterval = st.SubUpdateIntervalHours
-	}
+		updateInterval := 24
+		if st.SubUpdateIntervalHours > 0 {
+			updateInterval = st.SubUpdateIntervalHours
+		}
 
-	headers := map[string]string{
-		"Content-Type":            "text/yaml; charset=utf-8",
-		"Profile-Update-Interval": strconv.Itoa(updateInterval),
-		"Content-Disposition":     `attachment; filename*=UTF-8''` + encodedName,
-		"Profile-Title":           profileName,
+		headers := map[string]string{
+			"Content-Type":            "text/yaml; charset=utf-8",
+			"Profile-Update-Interval": strconv.Itoa(updateInterval),
+			"Content-Disposition":     `attachment; filename*=UTF-8''` + encodedName,
+			"Profile-Title":           profileName,
+		}
+		if preview == nil {
+			if info := s.buildSubInfo(ctx, u); info != "" {
+				headers["Subscription-Userinfo"] = info
+			}
+		}
+
+		return &Output{
+			Body:        []byte(body),
+			ContentType: "text/yaml; charset=utf-8",
+			Headers:     headers,
+		}, nil
 	}
-	if preview == nil {
-		if info := s.buildSubInfo(ctx, u); info != "" {
-			headers["Subscription-Userinfo"] = info
+	out, err := run(u, deg)
+	var te *RuleTextError
+	siteError := errors.As(err, &te) && !te.Personal
+	if err != nil && deg != nil && !deg.All && hasPersonal && !siteError && ctx.Err() == nil {
+		// The subscription is the main service: try once without the personal
+		// rules. If that fails too the cause is not theirs, and the first error
+		// is the one reported.
+		fresh := newPersonalDegradation(deg.client)
+		if out2, err2 := run(withPersonal(u, ""), fresh); err2 == nil {
+			fresh.All, fresh.AllCode = true, RuleErrOther
+			*deg = *fresh
+			return out2, nil
 		}
 	}
-
-	return &Output{
-		Body:        []byte(body),
-		ContentType: "text/yaml; charset=utf-8",
-		Headers:     headers,
-	}, nil
+	return out, err
 }
 
 // resolveSeparators returns the separators that should appear when the

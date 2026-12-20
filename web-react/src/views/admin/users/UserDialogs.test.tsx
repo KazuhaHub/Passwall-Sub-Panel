@@ -54,6 +54,34 @@ it('reads the personal rules when opened and saves the trimmed text', async () =
   await waitFor(() => expect(toast).toHaveBeenCalledWith('Personal rules saved', 'success'))
 })
 
+it('tells the admin when the subscription is leaving out some of the user\'s personal rules', async () => {
+  serve([user], { '/admin/users/2/rules': { personal_rules: '- a\n- b', personal_rules_degraded: { all: false, lines: [2] } } })
+  mountPage(<UsersPage />, '/admin/users?user=2')
+  fireEvent.click(await screen.findByRole('button', { name: 'Personal rules' }))
+  const dialog = await screen.findByRole('dialog', { name: /Personal rules — / })
+  const note = await within(dialog).findByTestId('rules-degraded-admin')
+  expect(note.textContent).toContain('2')
+  expect(note.textContent).toMatch(/not in the subscription/)
+})
+
+it('tells the admin which kind of whole-set failure it is', async () => {
+  serve([user], { '/admin/users/2/rules': { personal_rules: '- a', personal_rules_degraded: { all: true, code: 'render', lines: [] } } })
+  mountPage(<UsersPage />, '/admin/users?user=2')
+  fireEvent.click(await screen.findByRole('button', { name: 'Personal rules' }))
+  const dialog = await screen.findByRole('dialog', { name: /Personal rules — / })
+  const note = await within(dialog).findByTestId('rules-degraded-admin')
+  expect(note.textContent).toMatch(/could not be built/)
+})
+
+it('says nothing about dropped rules when none were dropped', async () => {
+  serve([user], { '/admin/users/2/rules': { personal_rules: '- a', personal_rules_degraded: null } })
+  mountPage(<UsersPage />, '/admin/users?user=2')
+  fireEvent.click(await screen.findByRole('button', { name: 'Personal rules' }))
+  const dialog = await screen.findByRole('dialog', { name: /Personal rules — / })
+  await within(dialog).findByDisplayValue('- a')
+  expect(within(dialog).queryByTestId('rules-degraded-admin')).toBeNull()
+})
+
 it('shows what the server could not build from the personal rules, per client, and keeps the text', async () => {
   serve([user], { '/admin/users/2/rules': { personal_rules: '- DOMAIN,a.test,DIRECT' } })
   api.put.mockRejectedValue({ response: { status: 400, data: { code: 'personal_rules_invalid', errors: [

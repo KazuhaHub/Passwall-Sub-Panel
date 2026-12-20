@@ -161,8 +161,13 @@ export async function revokeAllUserPasskeys(id: number) {
 }
 
 export async function getUserRules(id: number) {
-  const { data } = await client.get<{ personal_rules: string }>(`/admin/users/${id}/rules`)
-  return data.personal_rules || ''
+  return (await getUserRulesState(id)).text
+}
+
+/** The stored rules plus what the subscription last left out of them (1-based lines of the stored text; read from memory on the server). */
+export async function getUserRulesState(id: number) {
+  const { data } = await client.get<{ personal_rules: string; personal_rules_degraded?: { all: boolean; code?: string; lines: number[] } | null }>(`/admin/users/${id}/rules`)
+  return { text: data.personal_rules || '', degraded: data.personal_rules_degraded ?? null }
 }
 
 export async function updateUserRules(id: number, personalRules: string) {

@@ -3959,7 +3959,10 @@
         "line_duplicate": "指向的线路名对应多个条目",
         "target_invalid": "目标里不能含有逗号或换行",
         "rule": "无法读作规则"
-      }
+      },
+      "degraded_all": "当前订阅里没有这些个人规则：文本无法解析，全部未生效。",
+      "degraded_lines": "第 {{lines}} 行已失效，当前订阅里没有这些行（和没写过一样）。",
+      "degraded_all_render": "用这些规则无法生成订阅，所以暂时没有使用它们。"
     },
     "reconcile": {
       "trigger": "一键同步 Reconcile",
