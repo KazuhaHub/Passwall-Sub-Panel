@@ -23,6 +23,7 @@ proxy_group_order:
   - '📲 电报消息'
   - 'Ⓜ️ 微软Bing'
   - '📢 谷歌FCM'
+  - '📢 苹果推送'
   # Default: DIRECT
   - '🌏 国内媒体'
   - '📺 哔哩哔哩'
@@ -1778,6 +1779,25 @@ content: |
   - IP-CIDR,173.194.175.188/32,📢 谷歌FCM,no-resolve
   - IP-CIDR,173.194.218.188/32,📢 谷歌FCM,no-resolve
   - IP-CIDR,209.85.233.188/32,📢 谷歌FCM,no-resolve
+  # APNs goes to 📢 苹果推送. An iPhone keeps one long-lived TCP connection to
+  # *.push.apple.com (port 5223, falling back to 443) and every app's
+  # notifications, Telegram included, arrive over it. The apple.com rule below
+  # sends it to 🍎 苹果服务, which defaults to DIRECT, and from mainland China
+  # that direct connection delays or drops notifications. The group defaults
+  # to 🚀 节点选择 and can be set back to DIRECT. The CIDRs are Apple's published
+  # APNs ranges (support.apple.com/en-us/102266), deliberately not 17.0.0.0/8,
+  # which would proxy all Apple traffic. They are no-resolve IP literals, so
+  # they cost no DNS lookup. Both must sit ahead of apple.com and 17.0.0.0/8.
+  - DOMAIN-SUFFIX,push.apple.com,📢 苹果推送
+  - IP-CIDR,17.249.0.0/16,📢 苹果推送,no-resolve
+  - IP-CIDR,17.252.0.0/16,📢 苹果推送,no-resolve
+  - IP-CIDR,17.57.144.0/22,📢 苹果推送,no-resolve
+  - IP-CIDR,17.188.128.0/18,📢 苹果推送,no-resolve
+  - IP-CIDR,17.188.20.0/23,📢 苹果推送,no-resolve
+  - IP-CIDR6,2620:149:a44::/48,📢 苹果推送,no-resolve
+  - IP-CIDR6,2403:300:a42::/48,📢 苹果推送,no-resolve
+  - IP-CIDR6,2403:300:a51::/48,📢 苹果推送,no-resolve
+  - IP-CIDR6,2a01:b740:a42::/48,📢 苹果推送,no-resolve
   - DOMAIN-SUFFIX,265.com,🎯 全球直连
   - DOMAIN-SUFFIX,2mdn.net,🎯 全球直连
   - DOMAIN-SUFFIX,alt1-mtalk.google.com,🎯 全球直连

@@ -21,6 +21,7 @@ export const DEFAULT_PROXY_GROUP_ORDER = [
   '📲 电报消息',
   'Ⓜ️ 微软Bing',
   '📢 谷歌FCM',
+  '📢 苹果推送',
   '🌏 国内媒体',
   '📺 哔哩哔哩',
   'Ⓜ️ 微软云盘',
