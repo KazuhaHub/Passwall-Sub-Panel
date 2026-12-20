@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -1511,6 +1513,54 @@ func (s *Service) GetByUPN(ctx context.Context, upn string) (*domain.User, error
 	return s.users.GetByUPN(ctx, upn)
 }
 
+// trimPersonalRules normalises the stored text, which is read as a YAML list:
+//   - leading blank lines go and trailing whitespace goes;
+//   - the first non-blank line's leading run R of plain spaces is kept only when it can be the list's indent: R is not empty,
+//     what follows it is not whitespace (a tab or a full-width space, which an IME types, is not YAML indentation and makes
+//     the rendered subscription fail to parse), and there is a later line that is neither blank nor a comment and EVERY such
+//     line starts with R. Otherwise all of that line's leading whitespace goes (what strings.TrimSpace always did).
+//
+// Why the last condition: yaml.v3 reads " - a\n- b" as a one-item sequence with no error, so rule b silently vanishes from the
+// subscription, whereas stripping the stray space renders both. Keeping R for "  - a\n  - b" matters the other way round:
+// stripping only line one would make line two read as indented differently.
+//
+// "Whitespace" is Go's unicode.IsSpace on purpose (not U+FEFF); web-react's trimRules uses the same explicit set and the two
+// share a table of cases, so the page and the server cannot disagree about what was stored.
+func trimPersonalRules(s string) string {
+	lines := strings.Split(s, "\n")
+	for len(lines) > 0 && strings.TrimFunc(lines[0], unicode.IsSpace) == "" {
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	first := lines[0]
+	run := first[:len(first)-len(strings.TrimLeft(first, " "))]
+	keep := false
+	if run != "" {
+		if r, _ := utf8.DecodeRuneInString(first[len(run):]); !unicode.IsSpace(r) {
+			keep = true
+			later := false
+			for _, l := range lines[1:] {
+				body := strings.TrimLeftFunc(l, unicode.IsSpace)
+				if strings.TrimFunc(body, unicode.IsSpace) == "" || strings.HasPrefix(body, "#") {
+					continue
+				}
+				later = true
+				if !strings.HasPrefix(l, run) {
+					keep = false
+					break
+				}
+			}
+			keep = keep && later
+		}
+	}
+	if !keep {
+		lines[0] = strings.TrimLeftFunc(first, unicode.IsSpace)
+	}
+	return strings.TrimRightFunc(strings.Join(lines, "\n"), unicode.IsSpace)
+}
+
 // SetPersonalRules updates only the user's subscription-only personal rule
 // fragment. It does not touch 3X-UI because the rules are rendered into the
 // YAML subscription document at request time. For the same reason a change
@@ -1522,17 +1572,22 @@ func (s *Service) SetPersonalRules(ctx context.Context, userID int64, rules stri
 	if err != nil {
 		return err
 	}
-	rules = strings.TrimSpace(rules)
+	rules = trimPersonalRules(rules)
 	if len([]byte(rules)) > maxPersonalRulesBytes {
 		return fmt.Errorf("%w: personal rules too large", domain.ErrValidation)
 	}
 	if u.PersonalRules == rules {
 		return nil
 	}
-	u.PersonalRules = rules
-	if err := s.updateUser(ctx, u); err != nil {
+	// Column-scoped write: the row read above is a snapshot, and a full-row
+	// update would write every other field of it back over whatever another
+	// request changed in the meantime.
+	if err := s.users.UpdatePersonalRules(ctx, userID, rules); err != nil {
 		return err
 	}
+	// The 60 s auth cache holds the user row (personal rules included), so it is
+	// dropped by hand: updateUser did this, the column writer does not.
+	s.invalidateAuth(userID)
 	s.invalidateSubscription(userID)
 	return nil
 }

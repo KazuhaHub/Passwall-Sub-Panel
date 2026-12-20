@@ -21,7 +21,7 @@ import { prepareProbe, routeFor, type MaybeHit, type ProbeInput, type ProbeProbl
 import type { Doc } from '@/utils/ruleset/parse'
 import { ExplainResultView } from './ExplainResultView'
 import { tooLargeText } from './saveFailures'
-import { isBuiltinTarget } from './targets'
+import { isBuiltinTarget } from '@/components/rules/targets'
 import type { RouteExplain } from './useRouteExplain'
 
 export const EMPTY_PROBE: ProbeInput = { address: '', port: '443', network: 'tcp', resolvedIp: '', process: '', srcPort: '', srcIp: '' }

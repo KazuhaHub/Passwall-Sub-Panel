@@ -9,9 +9,9 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import type { Block } from '@/utils/ruleset/blocks'
 import { reviewPaste, scanPaste, type BareDomainType, type PasteEntry, type PasteTarget } from '@/utils/ruleset/detect'
 import type { Doc } from '@/utils/ruleset/parse'
-import { TargetSelect } from './TargetSelect'
-import type { TargetChoices } from './targets'
-import { typeName } from './ruleTypes'
+import { TargetSelect } from '@/components/rules/TargetSelect'
+import type { TargetChoices } from '@/components/rules/targets'
+import { typeName } from '@/components/rules/ruleTypes'
 
 /** What this dialog adds to. A new group needs a target of its own, and says where it goes. */
 export type PasteWhere = { kind: 'into'; block: number } | { kind: 'new'; before: number }

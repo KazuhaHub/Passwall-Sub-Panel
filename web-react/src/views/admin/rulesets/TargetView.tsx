@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import type { Block } from '@/utils/ruleset/blocks'
 import type { Doc } from '@/utils/ruleset/parse'
 import { TABLE_HEIGHT } from './BlockDirectory'
-import { typeName } from './ruleTypes'
+import { typeName } from '@/components/rules/ruleTypes'
 
 interface Row {
   id: number
@@ -54,11 +54,11 @@ export function TargetView({ doc, blocks, target, query, onOpenGroup }: {
     { id: 'group', header: t('admin:rules.targetview.col_group'), accessorFn: r => r.group, meta: { hideable: false, label: t('admin:rules.targetview.col_group'), className: 'w-20 tabular-nums' } },
     { id: 'line', header: t('admin:rules.targetview.col_line'), accessorFn: r => r.line, meta: { label: t('admin:rules.targetview.col_line'), className: 'w-20 tabular-nums text-muted-foreground' } },
     {
-      id: 'type', header: t('admin:rules.matchers.col_type'), accessorFn: r => r.type.toUpperCase(), meta: { hideable: false, label: t('admin:rules.matchers.col_type'), className: 'w-44 whitespace-nowrap' },
+      id: 'type', header: t('common:ruleset.matchers.col_type'), accessorFn: r => r.type.toUpperCase(), meta: { hideable: false, label: t('common:ruleset.matchers.col_type'), className: 'w-44 whitespace-nowrap' },
       cell: ({ row }) => <span title={row.original.type}>{typeName(t, row.original.type, row.original.known)}</span>,
     },
     {
-      id: 'value', header: t('admin:rules.matchers.col_value'), accessorFn: r => r.shown, meta: { hideable: false, label: t('admin:rules.matchers.col_value'), className: 'max-w-0 truncate font-mono text-xs' },
+      id: 'value', header: t('common:ruleset.matchers.col_value'), accessorFn: r => r.shown, meta: { hideable: false, label: t('common:ruleset.matchers.col_value'), className: 'max-w-0 truncate font-mono text-xs' },
       cell: ({ row }) => <span title={row.original.shown}>{row.original.shown}</span>,
     },
     {

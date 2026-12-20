@@ -255,6 +255,54 @@ func TestUpdateServiceStateDoesNotTouchAccountState(t *testing.T) {
 	}
 }
 
+// UpdatePersonalRules is a column-scoped writer: it changes personal_rules and
+// nothing else, so it cannot revert a field another request wrote since the
+// caller read the row.
+func TestUpdatePersonalRulesTouchesOnlyItsColumn(t *testing.T) {
+	db, err := openTestDB(t)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := ensureTestSchema(db); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, _ := db.DB(); sqlDB != nil {
+			_ = sqlDB.Close()
+		}
+	})
+	repo := NewRepos(db).User
+	ctx := context.Background()
+
+	u := &domain.User{
+		UPN: "rules@example.test", PasswordHash: "hash", Role: domain.RoleUser, SubToken: "sub-rules",
+		UUID: "00000000-0000-0000-0000-0000000000dd", GroupID: 1, TrafficResetPeriod: domain.ResetMonthly,
+		Enabled: true, DisplayName: "kept", PersonalRules: "- DOMAIN,old.example,DIRECT",
+	}
+	if err := repo.Create(ctx, u); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := repo.UpdatePersonalRules(ctx, u.ID, "- DOMAIN,new.example,REJECT"); err != nil {
+		t.Fatalf("UpdatePersonalRules: %v", err)
+	}
+	got, err := repo.GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PersonalRules != "- DOMAIN,new.example,REJECT" || got.DisplayName != "kept" || !got.Enabled {
+		t.Fatalf("rules %q, display name %q, enabled %v", got.PersonalRules, got.DisplayName, got.Enabled)
+	}
+	if err := repo.UpdatePersonalRules(ctx, u.ID, ""); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got, _ = repo.GetByID(ctx, u.ID); got.PersonalRules != "" {
+		t.Fatalf("not cleared: %q", got.PersonalRules)
+	}
+	if err := repo.UpdatePersonalRules(ctx, 0, "x"); err == nil {
+		t.Fatal("a zero user ID must be refused")
+	}
+}
+
 // TestBatchUpdateTrafficState pins three properties of the v3.5.0-beta.9
 // batched write that PollOnce now uses end-of-cycle:
 //  1. happy path: every row's traffic-owned columns land

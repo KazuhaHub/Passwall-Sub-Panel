@@ -43,7 +43,7 @@ import { RenameGroupDialog } from './RenameGroupDialog'
 import { RulesTab } from './RulesTab'
 import { mb, tooLargeText } from './saveFailures'
 import { isReservedSlug, newRuleSetPath, ruleSetPath } from './ruleSetRoutes'
-import { isBuiltinTarget } from './targets'
+import { isBuiltinTarget } from '@/components/rules/targets'
 import { useDraftInspection } from './useDraftInspection'
 
 const TABS = ['rules', 'members', 'sub_rules', 'rematches', 'basics'] as const

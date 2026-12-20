@@ -15,9 +15,9 @@ import { IconAdd, IconArrowLeft, IconDelete, IconEdit, IconFile, IconUpload } fr
 import { noteOf, type Block } from '@/utils/ruleset/blocks'
 import type { Doc } from '@/utils/ruleset/parse'
 import { DETAIL_TOOLBAR, PANE_HEIGHT } from './BlockDirectory'
-import { typeName } from './ruleTypes'
-import { TargetSelect } from './TargetSelect'
-import type { TargetChoices } from './targets'
+import { typeName } from '@/components/rules/ruleTypes'
+import { TargetSelect } from '@/components/rules/TargetSelect'
+import type { TargetChoices } from '@/components/rules/targets'
 
 interface Row {
   /** The line's id (not its index: that changes with every edit above it). */
@@ -123,11 +123,11 @@ export function BlockDetail({ doc, block, choices, readOnly, query, phone, onBac
   const columns = useMemo<ColumnDef<Row, any>[]>(() => {
     const cols: ColumnDef<Row, any>[] = [
       {
-        id: 'type', header: t('admin:rules.matchers.col_type'), accessorFn: r => r.type.toUpperCase(), meta: { hideable: false, label: t('admin:rules.matchers.col_type'), className: 'w-44 whitespace-nowrap' },
+        id: 'type', header: t('common:ruleset.matchers.col_type'), accessorFn: r => r.type.toUpperCase(), meta: { hideable: false, label: t('common:ruleset.matchers.col_type'), className: 'w-44 whitespace-nowrap' },
         cell: ({ row }) => <span title={row.original.type}>{typeName(t, row.original.type, row.original.known)}</span>,
       },
       {
-        id: 'value', header: t('admin:rules.matchers.col_value'), accessorFn: r => r.shown, meta: { hideable: false, label: t('admin:rules.matchers.col_value'), className: 'max-w-0 truncate font-mono text-xs' },
+        id: 'value', header: t('common:ruleset.matchers.col_value'), accessorFn: r => r.shown, meta: { hideable: false, label: t('common:ruleset.matchers.col_value'), className: 'max-w-0 truncate font-mono text-xs' },
         cell: ({ row }) => <span title={row.original.shown}>{row.original.shown}</span>,
       },
       {
@@ -266,7 +266,7 @@ export function BlockDetail({ doc, block, choices, readOnly, query, phone, onBac
                 {!readOnly && !noTarget && (
                   // Add is the one button; paste and import sit beside it while the group is wide enough for the whole row, and in a menu under that.
                   <span className="ml-auto flex items-center gap-2">
-                    <Button size="sm" onClick={onAddRow}><IconAdd />{t('admin:rules.matchers.add')}</Button>
+                    <Button size="sm" onClick={onAddRow}><IconAdd />{t('common:ruleset.matchers.add')}</Button>
                     <span className="hidden items-center gap-2 @[46rem]:flex">
                       <Button size="sm" variant="outline" onClick={onPaste}><IconFile />{t('admin:rules.matchers.paste')}</Button>
                       <Button size="sm" variant="outline" onClick={onImport}><IconUpload />{t('admin:rules.matchers.import_file')}</Button>

@@ -6,7 +6,7 @@ import { FormDialog } from '@/components/data/FormDialog'
 import { Field } from '@/components/form/Field'
 import { Input } from '@/components/ui/input'
 import { planRename, type RenamePlan } from '@/utils/ruleset/rename'
-import { newGroupNameProblem } from './targets'
+import { newGroupNameProblem } from '@/components/rules/targets'
 
 /**
  * Renames a proxy group (design 3.11). The dialog is the confirmation: it says how many rule lines and member references
@@ -52,7 +52,7 @@ export function RenameGroupDialog({ draft, from, effective, reserved, templates,
         if (plan && plan.ok) onApply(plan, to)
       }}
     >
-      <Field label={t('admin:rules.rename.new_name')} hint={t('admin:rules.rename.hint')} error={(attempted || !unchanged) && problem ? t(`admin:rules.target.${problem}`) : undefined}>
+      <Field label={t('admin:rules.rename.new_name')} hint={t('admin:rules.rename.hint')} error={(attempted || !unchanged) && problem ? t(`common:ruleset.target.${problem}`) : undefined}>
         <Input value={name} autoFocus onChange={e => setName(e.target.value)} />
       </Field>
       {refused && refused !== 'same' && <p role="alert" className="text-sm text-destructive">{t(`admin:rules.rename.unavailable.${refused}`)}</p>}

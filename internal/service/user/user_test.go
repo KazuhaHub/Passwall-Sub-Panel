@@ -575,6 +575,13 @@ func (r *memoryUserRepo) UpdateServiceState(ctx context.Context, userID int64, r
 	return nil
 }
 
+func (r *memoryUserRepo) UpdatePersonalRules(ctx context.Context, userID int64, rules string) error {
+	if cur, ok := r.byID[userID]; ok {
+		cur.PersonalRules = rules
+	}
+	return nil
+}
+
 // SetServiceStateIfClear / ClearServiceStateIfReason mirror the production
 // conditional writes (same predicates, same "did it write", same refusal of an
 // empty reason), so a service test cannot pass against code that overwrites.

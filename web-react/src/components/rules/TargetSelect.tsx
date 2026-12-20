@@ -26,7 +26,7 @@ export function TargetSelect({ value, onChange, choices, label, allowNew = true,
   allowNew?: boolean
   disabled?: boolean
 }) {
-  const { t } = useTranslation(['admin'])
+  const { t } = useTranslation(['common'])
   // What the select shows is its own state: the caller applies a change later (a button says what it will do), so
   // `value` is only where it starts.
   const [shown, setShown] = useState(value)
@@ -52,23 +52,23 @@ export function TargetSelect({ value, onChange, choices, label, allowNew = true,
           {!known && shown !== '' && <option value={shown}>{shown}</option>}
           {shown === '' && !creating && <option value="" disabled />}
           {choices.groups.length > 0 && (
-            <optgroup label={t('admin:rules.target.groups')}>
+            <optgroup label={t('common:ruleset.target.groups')}>
               {choices.groups.map(g => <option key={g} value={g}>{g}</option>)}
             </optgroup>
           )}
-          <optgroup label={t('admin:rules.target.builtins')}>
-            {BUILTIN_TARGETS.map(b => <option key={b} value={b}>{`${b} · ${t(`admin:rules.target.builtin.${b}`)}`}</option>)}
+          <optgroup label={t('common:ruleset.target.builtins')}>
+            {BUILTIN_TARGETS.map(b => <option key={b} value={b}>{`${b} · ${t(`common:ruleset.target.builtin.${b}`)}`}</option>)}
           </optgroup>
           {choices.rematch.length > 0 && (
-            <optgroup label={t('admin:rules.target.rematch')}>
+            <optgroup label={t('common:ruleset.target.rematch')}>
               {choices.rematch.map(g => <option key={g} value={g}>{g}</option>)}
             </optgroup>
           )}
-          {allowNew && <option value={NEW}>{t('admin:rules.target.new_group')}</option>}
+          {allowNew && <option value={NEW}>{t('common:ruleset.target.new_group')}</option>}
         </NativeSelect>
       </Field>
       {creating && (
-        <Field label={t('admin:rules.target.new_group_name')} errorBlocksSave={false} error={problem ? t(`admin:rules.target.${problem}`) : undefined}>
+        <Field label={t('common:ruleset.target.new_group_name')} errorBlocksSave={false} error={problem ? t(`common:ruleset.target.${problem}`) : undefined}>
           <Input
             value={name}
             autoFocus

@@ -219,6 +219,10 @@ type UserRepo interface {
 	// UpdateServiceState writes the service-level suspension fields without
 	// touching account login state. reason="" means service is active.
 	UpdateServiceState(ctx context.Context, userID int64, reason domain.AutoDisabledReason, detail string, disabledAt *time.Time) error
+	// UpdatePersonalRules writes only users.personal_rules. The self-service
+	// editor saves through it so a save cannot revert a column another request
+	// wrote since the row was read (CLAUDE.md: column-scoped writers).
+	UpdatePersonalRules(ctx context.Context, userID int64, rules string) error
 	// SetServiceStateIfClear writes reason/detail/at ONLY while the row carries
 	// no service reason ('' or NULL) and reports whether it wrote. The location
 	// detector's automatic suspension goes through here so it can never replace

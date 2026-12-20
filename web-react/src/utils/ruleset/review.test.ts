@@ -7,7 +7,7 @@ import { deleteLines, insertRules, moveBlock, moveLinesToBlock, newBlock, replac
 import { foreignOf, listIndent, parseDoc, parseLine, serializeDoc, splitFields } from './parse'
 import { canWriteField } from './scalar'
 import { validateRuleValue } from './validate'
-import { newGroupNameProblem } from '../../views/admin/rulesets/targets'
+import { newGroupNameProblem } from '../../components/rules/targets'
 
 const D = parseDoc
 const text = (d: ReturnType<typeof D>) => serializeDoc(d)

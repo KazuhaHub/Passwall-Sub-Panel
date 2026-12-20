@@ -3,8 +3,8 @@ import { buildBlocks, noteOf } from './blocks'
 import { defaultRulesContent } from './defaultRules.fixture'
 import { diffLines } from './diff'
 import {
-  deleteBlock, deleteLines, editRule, insertRules, mergeBlocks, mergePreview, moveBlock, moveLinesToBlock, moveLinesToNewBlock, newBlock,
-  renameTarget, replaceRange, retargetLines, rewriteRule, setNote, styleNear,
+  appendRule, deleteBlock, deleteLines, duplicateLine, editRule, insertRules, mergeBlocks, mergePreview, moveBlock, moveLine, moveLinesToBlock, moveLinesToNewBlock, newBlock,
+  removeLine, renameTarget, replaceRange, retargetLines, rewriteRule, setNote, styleNear,
 } from './ops'
 import { parseDoc, serializeDoc, type Doc } from './parse'
 
@@ -207,3 +207,41 @@ describe('groups', () => {
 })
 
 function range(from: number, to: number) { return Array.from({ length: to - from }, (_, i) => from + i) }
+
+describe('moveLine and duplicateLine (the flat personal-rules list)', () => {
+  it('moves a line without touching any text', () => {
+    const doc = D('# note\n- DOMAIN,a.example,X\n\n- DOMAIN,b.example,Y\n')
+    expect(text(moveLine(doc, 3, 1))).toBe('# note\n- DOMAIN,b.example,Y\n- DOMAIN,a.example,X\n\n')
+    expect(text(moveLine(doc, 1, 3))).toBe('# note\n\n- DOMAIN,b.example,Y\n- DOMAIN,a.example,X\n')
+    expect(moveLine(doc, 1, 1)).toBe(doc)
+  })
+
+  it('keeps the line ending of a CRLF list when the unterminated last line moves', () => {
+    // The last line has no terminator; a line that moves into its place must lose its \r, and the one that leaves it gains one.
+    const doc = D('- DOMAIN,a.example,X\r\n- DOMAIN,b.example,Y')
+    expect(text(moveLine(doc, 1, 0))).toBe('- DOMAIN,b.example,Y\r\n- DOMAIN,a.example,X')
+    expect(text(moveLine(moveLine(doc, 1, 0), 1, 0))).toBe(text(doc))
+  })
+
+  it('duplicates a line right after itself with a new identity, in the list style', () => {
+    const doc = D('- DOMAIN,a.example,X\r\n- DOMAIN,b.example,Y')
+    const out = duplicateLine(doc, 1)
+    expect(text(out)).toBe('- DOMAIN,a.example,X\r\n- DOMAIN,b.example,Y\r\n- DOMAIN,b.example,Y')
+    expect(new Set(out.lines.map(l => l.id)).size).toBe(3)
+    expect(text(duplicateLine(D('- DOMAIN,a.example,X\n'), 0))).toBe('- DOMAIN,a.example,X\n- DOMAIN,a.example,X\n')
+  })
+})
+
+describe('adding and deleting at the end of a CRLF list with no final newline', () => {
+  const crlf = '- DOMAIN,a.example,X\r\n- DOMAIN,b.example,X'
+
+  it('writes the new last line after a terminated one instead of mixing line endings', () => {
+    const out = appendRule(D(crlf), { type: 'DOMAIN', value: 'z.example' }, 'DIRECT')
+    expect(text(out)).toBe('- DOMAIN,a.example,X\r\n- DOMAIN,b.example,X\r\n- DOMAIN,z.example,DIRECT')
+  })
+
+  it('leaves no stray carriage return on the line that becomes the last', () => {
+    expect(text(removeLine(D(crlf), 1))).toBe('- DOMAIN,a.example,X')
+    expect(text(removeLine(D(crlf), 0))).toBe('- DOMAIN,b.example,X')
+  })
+})

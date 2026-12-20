@@ -4,9 +4,9 @@ import { SINGBOX_TYPES } from '@/utils/ruleset/types'
 /** The name a person reads for a type: "Domain suffix", with the keyword it is written as when it is a known one. */
 export function typeName(t: TFunction, type: string, known: boolean): string {
   const upper = type.toUpperCase()
-  if (!known) return t('admin:rules.types.unknown')
-  if (upper === 'AND' || upper === 'OR' || upper === 'NOT') return t('admin:rules.types.logical')
-  const key = `admin:rules.types.${upper}`
+  if (!known) return t('common:ruleset.types.unknown')
+  if (upper === 'AND' || upper === 'OR' || upper === 'NOT') return t('common:ruleset.types.logical')
+  const key = `common:ruleset.types.${upper}`
   return t(key, { defaultValue: upper })
 }
 

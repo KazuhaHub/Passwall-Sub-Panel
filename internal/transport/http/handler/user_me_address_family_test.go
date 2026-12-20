@@ -35,6 +35,14 @@ func (r *oneUserRepo) Update(_ context.Context, u *domain.User) error {
 	return nil
 }
 
+func (r *oneUserRepo) UpdatePersonalRules(_ context.Context, id int64, rules string) error {
+	if r.u == nil || r.u.ID != id {
+		return domain.ErrNotFound
+	}
+	r.u.PersonalRules = rules
+	return nil
+}
+
 func putSelfFamily(t *testing.T, repo *oneUserRepo, claims *jwtutil.Claims, body string) (int, []int64) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
