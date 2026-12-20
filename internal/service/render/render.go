@@ -244,6 +244,14 @@ func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domai
 	// rules: they differ per node set, and the shared rule text is the key the
 	// analysed rule blocks are cached under (ruleBlockCache), which would
 	// otherwise churn with every group.
+	// The one place the user's text is read for rendering: everything below (the
+	// node-rule join, the explain markers, the template probe, both clients)
+	// sees it dedented, and the stored text is untouched.
+	if d := dedentPersonalRules(u.PersonalRules); d != u.PersonalRules {
+		dedented := *u
+		dedented.PersonalRules = d
+		u = &dedented
+	}
 	var nodeRules string
 	if bundle.DirectNodeAddresses {
 		nodeRules = strings.Join(nodeAddressDirectRules(items), "\n")
@@ -1083,4 +1091,46 @@ func (s *Service) buildSubInfo(_ context.Context, u *domain.User) string {
 		out += fmt.Sprintf("; expire=%d", u.ExpireAt.Unix())
 	}
 	return out
+}
+
+// dedentPersonalRules takes the list's own indent off a personal text that is a
+// YAML sequence ("- " items) indented as a whole, which the editor stores as
+// typed. yaml.v3 reads "- x\n  - a\n  - b" (the generated node rules joined to
+// an indented list, or the placeholder's own line followed by one) as ONE item
+// holding the rest as text, so the rules after the first would silently go.
+//
+// The indent R is the plain-space run of the first line that is neither blank
+// nor a comment; it is removed from every line that starts with it, but only
+// when EVERY non-blank, non-comment line does and the first one is a "- " item.
+// Anything else (a line-by-line text, a ragged indent, a tab) is returned as
+// is. No line is added or removed, so line numbers do not move.
+func dedentPersonalRules(text string) string {
+	lines := strings.Split(text, "\n")
+	run := ""
+	found := false
+	for _, l := range lines {
+		body := strings.TrimLeft(l, " ")
+		if strings.TrimSpace(body) == "" || strings.HasPrefix(body, "#") {
+			continue
+		}
+		if !found {
+			if !strings.HasPrefix(body, "- ") && body != "-" {
+				return text
+			}
+			run = l[:len(l)-len(body)]
+			if run == "" {
+				return text
+			}
+			found = true
+		} else if !strings.HasPrefix(l, run) {
+			return text
+		}
+	}
+	if !found {
+		return text
+	}
+	for i, l := range lines {
+		lines[i] = strings.TrimPrefix(l, run)
+	}
+	return strings.Join(lines, "\n")
 }

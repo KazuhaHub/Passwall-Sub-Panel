@@ -62,6 +62,8 @@ const TrafficView = lazy(viewLoaders['/admin/traffic'])
 const SettingsView = lazy(viewLoaders['/admin/settings'])
 const LanguagePacksView = lazy(viewLoaders['/admin/language-packs'])
 const MeView = lazy(viewLoaders['/user/me'])
+// A page of its own under the portal, not a dialog on it: the list editor needs the width, and a phone needs the room.
+const RulesPage = lazy(() => import('@/views/user/rules/RulesPage'))
 // Dev-only component gallery for the Tailwind/shadcn stack. The condition is a
 // compile-time constant, so a production build drops both the route and the
 // lazy chunk.
@@ -189,6 +191,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="me" replace /> },
           { path: 'me', element: <MeView /> },
+          { path: 'me/rules', element: <RulesPage /> },
           { path: '*', element: <UserNotFound /> },
         ],
       },

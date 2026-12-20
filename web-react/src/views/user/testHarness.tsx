@@ -1,7 +1,7 @@
 import { type ReactElement } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router'
 import { afterEach, beforeEach, vi } from 'vitest'
 import ConfirmHost from '@/components/ConfirmHost'
 import i18n from '@/test/initI18n'
@@ -84,4 +84,20 @@ export async function chooseSecurity(name: string) {
   fireEvent.mouseDown(trigger, { button: 0 })
   fireEvent.click(trigger)
   fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(`^${name}`) }))
+}
+
+function Where() {
+  const loc = useLocation()
+  return <p data-testid="where">{loc.pathname}</p>
+}
+
+/**
+ * Mounts `routes` in a DATA router, which the unsaved-changes guard needs and a MemoryRouter does not give; returns the
+ * router so a test can read where it ended up.
+ */
+export function mountMeRouted(routes: { path: string; element: ReactElement }[], entry = '/user/me') {
+  const router = createMemoryRouter(routes.map(r => ({ ...r, element: <>{r.element}<Where /></> })), { initialEntries: [entry] })
+  const client = makeTestQueryClient()
+  const view = render(<QueryClientProvider client={client}><ConfirmHost /><RouterProvider router={router} /></QueryClientProvider>)
+  return { client, router, ...view }
 }

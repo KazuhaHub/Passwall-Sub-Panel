@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { api, copy, mountMe, profile, serve, snack } from './testHarness'
+import { api, copy, mountMe, mountMeRouted, profile, serve, snack } from './testHarness'
 import MeView from './MeView'
-import enUser from '@/locales/en-US/user.json'
-import zhUser from '@/locales/zh-CN/user.json'
 
 const URL_ = profile.sub_url
 const masked = `https://sub.example.test/${'•'.repeat(16)}`
@@ -47,52 +45,12 @@ describe('the subscription link is a secret', () => {
 })
 
 describe('personal rules', () => {
-  const open = async () => {
+  // The editor is a page of its own now (views/user/rules/RulesPage.test.tsx); here only the door to it is tested.
+  it('opens the rules page instead of a dialog', async () => {
+    const { router } = mountMeRouted([{ path: '/user/me', element: <MeView /> }, { path: '/user/me/rules', element: <p>rules page</p> }])
     fireEvent.click(await screen.findByRole('button', { name: 'Personal rules' }))
-    return screen.findByRole('dialog')
-  }
-
-  it('saves the trimmed text with the same request as before', async () => {
-    serve({ '/user/me/rules': { personal_rules: '- MATCH,DIRECT' } })
-    mountMe(<MeView />)
-    const dialog = await open()
-    const box = await within(dialog).findByDisplayValue('- MATCH,DIRECT')
-    fireEvent.change(box, { target: { value: '  - MATCH,PROXY \n' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/rules', { personal_rules: '- MATCH,PROXY' }, { _skipErrorToast: true }))
-    expect(snack).toHaveBeenCalledWith('Saved', 'success')
-  })
-
-  // Personal rules come before the site rules in the default template, so a MATCH in the example would leave every site
-  // rule unreachable the moment someone saved the example as it stands. Both shipped languages are checked, since only one
-  // of them is mounted here.
-  it('inserts an example that does not end the rule list with MATCH', async () => {
-    serve({ '/user/me/rules': { personal_rules: '' } })
-    mountMe(<MeView />)
-    const dialog = await open()
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Insert example rules' }))
-    const inserted = (within(dialog).getByRole('textbox') as HTMLTextAreaElement).value
-    expect(inserted).toContain('DOMAIN-SUFFIX')
-    expect(inserted).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
-    for (const pack of [enUser, zhUser]) expect(pack.rules.placeholder).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
-  })
-
-  it('keeps OK off until something changed', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } })
-    mountMe(<MeView />)
-    const dialog = await open()
-    await within(dialog).findByDisplayValue('x')
-    expect((within(dialog).getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(true)
-  })
-
-  it('says it is the admin who turned editing off when the server answers 403', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } })
-    api.put.mockRejectedValue({ response: { status: 403 } })
-    mountMe(<MeView />)
-    const dialog = await open()
-    fireEvent.change(await within(dialog).findByDisplayValue('x'), { target: { value: 'y' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
-    await waitFor(() => expect(snack).toHaveBeenCalledWith('Personal rules editing is disabled by admin', 'error'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/user/me/rules'))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   // With self-service off there is nothing to do with an empty list, so the button is left out. Rules an administrator
@@ -117,28 +75,10 @@ describe('personal rules', () => {
     expect(await screen.findByRole('button', { name: 'Personal rules' })).toBeTruthy()
   })
 
-  it('is read-only, with only OK, when the admin turned self-service off', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } }, { can_edit_personal_rules: false, has_personal_rules: true })
+  it('keeps the button for rules an administrator wrote, with self-service off', async () => {
+    serve({}, { can_edit_personal_rules: false, has_personal_rules: true })
     mountMe(<MeView />)
-    const dialog = await open()
-    const box = (await within(dialog).findByDisplayValue('x')) as HTMLTextAreaElement
-    expect(box.readOnly).toBe(true)
-    expect(within(dialog).queryByRole('button', { name: 'Cancel' })).toBeNull()
-    expect(within(dialog).getAllByRole('button', { name: 'OK' })).toHaveLength(1)
-  })
-
-  it('asks before throwing away edits', async () => {
-    serve({ '/user/me/rules': { personal_rules: 'x' } })
-    mountMe(<MeView />)
-    const dialog = await open()
-    fireEvent.change(await within(dialog).findByDisplayValue('x'), { target: { value: 'changed' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    const ask = await screen.findByRole('alertdialog', { name: 'You have unsaved changes' })
-    // Focus starts on the safe answer.
-    expect(within(ask).getByRole('button', { name: 'Cancel' })).toBeTruthy()
-    fireEvent.click(within(ask).getByRole('button', { name: 'Discard changes' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(api.put).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: 'Personal rules' })).toBeTruthy()
   })
 })
 

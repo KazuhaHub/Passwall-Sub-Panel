@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 import { Notice } from '@/components/common/Notice'
 import { Button } from '@/components/ui/button'
 import type { ExplainReason, ExplainResponse, ExplainRuleRef, ExplainWarning } from '@/api/rules'
-import { isBuiltinTarget } from './targets'
+import { isBuiltinTarget } from '@/components/rules/targets'
 
 const SHOWN_ALSO = 8
 const SHOWN_BRANCHES = 5

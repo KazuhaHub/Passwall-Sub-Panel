@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -23,7 +24,6 @@ import { EmergencyCard } from './me/EmergencyCard'
 import { ClientList, RecommendedClient, splitClients } from './me/ImportClients'
 import { PasswordDialog } from './me/PasswordDialog'
 import { QuickLinks } from './me/QuickLinks'
-import { RulesDialog } from './me/RulesDialog'
 import { ServiceBanner } from './me/ServiceBanner'
 import { serviceNotice } from './me/serviceNotice'
 import { ServerStatusTab } from './me/ServerStatusTab'
@@ -49,6 +49,7 @@ type Tab = (typeof TABS)[number]
  */
 export default function MeView() {
   const { t } = useMeT()
+  const navigate = useNavigate()
   const [rawTab, setTab] = useTabParam<Tab>('tab', 'overview', TABS)
   const scope = useQueryScope()
   const queryClient = useQueryClient()
@@ -63,7 +64,6 @@ export default function MeView() {
   const [twoFAOpen, setTwoFAOpen] = useState(false)
   const [passkeyOpen, setPasskeyOpen] = useState(false)
   const [recoveryOpen, setRecoveryOpen] = useState(false)
-  const [rulesOpen, setRulesOpen] = useState(false)
   // Bumped on every reload so the subscription card re-hides its link (see SubscriptionCard).
   const [maskSignal, setMaskSignal] = useState(0)
 
@@ -199,7 +199,7 @@ export default function MeView() {
           <div className="flex flex-col gap-4 sm:gap-6 md:flex-row md:items-start">
             <div className="contents md:flex md:min-w-0 md:flex-[1.5] md:flex-col md:gap-6">
               <div className="order-1 md:order-none">
-                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={showRules ? () => setRulesOpen(true) : undefined}
+                <SubscriptionCard subUrl={profile.sub_url} maskSignal={maskSignal} onReset={reset} onOpenRules={showRules ? () => navigate('/user/me/rules') : undefined}
                   ipVersion={profile.sub_address_family === undefined ? undefined : { value: profile.sub_address_family, fallback: profile.sub_address_family_default ?? '', onChange: saveIpVersion }} />
               </div>
               {quickLinks.length > 0 && <div className="order-3 md:order-none"><QuickLinks links={quickLinks} /></div>}
@@ -222,7 +222,6 @@ export default function MeView() {
 
       <AnnouncementPopup announcement={announcement} />
       <PasswordDialog open={pwdOpen} onClose={() => setPwdOpen(false)} />
-      <RulesDialog open={rulesOpen} canEdit={profile.can_edit_personal_rules} onClose={() => setRulesOpen(false)} />
       <TwoFactorDialog
         open={twoFAOpen} enabled={!!profile.totp_enabled} hasPasskey={passkeyCount > 0}
         onClose={() => setTwoFAOpen(false)} onChanged={() => { void load() }}

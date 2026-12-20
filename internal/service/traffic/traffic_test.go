@@ -88,6 +88,13 @@ func (r *fakeUserRepo) UpdateServiceState(ctx context.Context, userID int64, rea
 	return nil
 }
 
+func (r *fakeUserRepo) UpdatePersonalRules(ctx context.Context, userID int64, rules string) error {
+	if cur, ok := r.users[userID]; ok {
+		cur.PersonalRules = rules
+	}
+	return nil
+}
+
 // SetServiceStateIfClear / ClearServiceStateIfReason mirror the production
 // conditional writes: the same predicates, the same "did it write" answer,
 // the same refusal of an empty reason. A fake that wrote unconditionally

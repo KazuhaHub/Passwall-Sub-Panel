@@ -327,6 +327,19 @@ func (r *userRepo) UpdateServiceState(ctx context.Context, userID int64, reason 
 		}).Error
 }
 
+// UpdatePersonalRules writes the one column. A full-row Save would write back every
+// field of the snapshot the caller read, which is how a save of rules once could
+// have undone an admin's edit made a moment earlier.
+func (r *userRepo) UpdatePersonalRules(ctx context.Context, userID int64, rules string) error {
+	if userID == 0 {
+		return fmt.Errorf("UpdatePersonalRules requires a non-zero user ID")
+	}
+	return r.db.WithContext(ctx).
+		Model(&userRow{}).
+		Where("id = ?", userID).
+		Update("personal_rules", rules).Error
+}
+
 // SetServiceStateIfClear is UpdateServiceState behind a predicate: one
 // conditional UPDATE, so "the row was clear" and "I wrote it" are the same
 // atomic fact on every dialect. A read-then-write would let an admin pause

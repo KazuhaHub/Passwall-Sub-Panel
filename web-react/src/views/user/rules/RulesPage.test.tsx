@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import enUser from '@/locales/en-US/user.json'
+import zhUser from '@/locales/zh-CN/user.json'
+import { api, mountMeRouted, serve, snack } from '../testHarness'
+import RulesPage from './RulesPage'
+
+const mount = (text: string, prof: Record<string, unknown> = {}) => {
+  serve({ '/user/me/rules': { personal_rules: text } }, prof)
+  return mountMeRouted([{ path: '/user/me/rules', element: <RulesPage /> }], '/user/me/rules')
+}
+const textBox = () => screen.getByRole('textbox') as HTMLTextAreaElement
+const goText = async () => { fireEvent.click(await screen.findByRole('tab', { name: 'Text' })); return textBox() }
+const goList = () => fireEvent.click(screen.getByRole('tab', { name: 'List' }))
+const type = (value: string) => fireEvent.change(textBox(), { target: { value } })
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+// Opens a row's ⋮ menu the way the portal's other menu tests do.
+const openMenu = (line: number) => {
+  const trigger = screen.getByRole('button', { name: `More actions for line ${line}` })
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' })
+  fireEvent.mouseDown(trigger, { button: 0 })
+  fireEvent.click(trigger)
+}
+const requests = () => api.get.mock.calls.length + api.put.mock.calls.length + api.post.mock.calls.length
+
+// What a person might have: a comment, blank lines, a quoted entry the list cannot read, CRLF line ends and no final newline.
+const MIXED = "# mine\r\n\r\n- DOMAIN-SUFFIX,a.example,DIRECT\r\n- 'DOMAIN,quoted.example,DIRECT' # why\r\n\r\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"
+
+describe('the rules page', () => {
+  it('shows the rules as rows: what they match and where they go', async () => {
+    mount(MIXED)
+    expect(await screen.findByText('a.example')).toBeTruthy()
+    expect(screen.getByText('Domain suffix')).toBeTruthy()
+    expect(screen.getByText('10.0.0.0/8')).toBeTruthy()
+    expect(screen.getByText('no-resolve')).toBeTruthy()
+    // A comment is drawn, a line the list cannot read is drawn as it is and says so, blank lines are not drawn.
+    expect(screen.getByText('# mine')).toBeTruthy()
+    expect(screen.getByText("- 'DOMAIN,quoted.example,DIRECT' # why")).toBeTruthy()
+    expect(screen.getByText('Line not recognised')).toBeTruthy()
+    expect(document.querySelectorAll('li[data-line]')).toHaveLength(4)
+  })
+
+  it('goes List to Text to List without changing a byte, and an edit changes only the lines it names', async () => {
+    mount(MIXED)
+    await screen.findByText('a.example')
+    // (A text area reports its value with line ends normalised, so CRLF is compared through what is sent to the server.)
+    const lf = (s: string) => s.replace(/\r\n/g, '\n')
+    expect((await goText()).value).toBe(lf(MIXED))
+    goList()
+    await screen.findByText('a.example')
+    expect((await goText()).value).toBe(lf(MIXED))
+    goList()
+    // Moving the rule on line 3 down swaps it with the next row that is drawn (the quoted line); the rest keeps its exact text.
+    fireEvent.click(await screen.findByRole('button', { name: 'Move line 3 down' }))
+    await goText()
+    goList()
+    await goText()
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+      '/user/me/rules',
+      { personal_rules: "# mine\r\n\r\n- 'DOMAIN,quoted.example,DIRECT' # why\r\n- DOMAIN-SUFFIX,a.example,DIRECT\r\n\r\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve" },
+      { _skipErrorToast: true },
+    ))
+  })
+
+  it('checks nothing while typing, and sends nothing until Save is clicked', async () => {
+    mount('- DOMAIN,a.example,DIRECT')
+    await goText()
+    const before = requests()
+    type('- IP-CIDR,10.0.0.0/99,DIRECT\n- MATCH,DIRECT')
+    type('- IP-CIDR,10.0.0.0/99,DIRECT\n- MATCH,DIRECT\n- DOMAIN-REGEX,^a$,DIRECT')
+    expect(screen.queryByTestId('rules-issues')).toBeNull()
+    expect(requests()).toBe(before)
+    save()
+    expect(await screen.findByTestId('rules-issues')).toBeTruthy()
+    // Changing the text again takes the findings away: they were about text that is no longer there.
+    type('- IP-CIDR,10.0.0.0/8,DIRECT')
+    expect(screen.queryByTestId('rules-issues')).toBeNull()
+  })
+
+  it('does not save a value that is wrong, and says which line', async () => {
+    mount('- DOMAIN,a.example,DIRECT')
+    await goText()
+    type('- DOMAIN,a.example,DIRECT\n- IP-CIDR,10.0.0.0/99,DIRECT')
+    save()
+    const bar = await screen.findByTestId('rules-issues')
+    expect(within(bar).getByText('Line 2')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('asks "Save anyway?" before saving a list with MATCH, and sends nothing if declined', async () => {
+    mount('')
+    await goText()
+    type('  - MATCH,DIRECT \n')
+    save()
+    const ask = await screen.findByRole('alertdialog', { name: 'Save anyway?' })
+    expect(api.put).not.toHaveBeenCalled()
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(api.put).not.toHaveBeenCalled()
+    save()
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Save anyway' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/rules', { personal_rules: '- MATCH,DIRECT' }, { _skipErrorToast: true }))
+    expect(snack).toHaveBeenCalledWith('Saved', 'success')
+  })
+
+  it('saves information-only findings without asking, and keeps showing them', async () => {
+    mount('')
+    await goText()
+    type('- DOMAIN-REGEX,^a$,DIRECT')
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/rules', { personal_rules: '- DOMAIN-REGEX,^a$,DIRECT' }, { _skipErrorToast: true }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByTestId('rules-issues')).toBeTruthy()
+    // What was saved is the new baseline: nothing left to save.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true))
+  })
+
+  it('says it is the admin who turned editing off when the server answers 403', async () => {
+    mount('x')
+    api.put.mockRejectedValue({ response: { status: 403 } })
+    await goText()
+    type('- DOMAIN,a.example,DIRECT')
+    save()
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Personal rules editing is disabled by admin', 'error'))
+    // The page now matches what the server said: read-only, nothing left to save.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull())
+    expect((await goText()).readOnly).toBe(true)
+  })
+
+  it('shows the stored rules read-only, with no way to edit or save, when the admin turned self-service off', async () => {
+    mount('- DOMAIN,a.example,DIRECT', { can_edit_personal_rules: false, has_personal_rules: true })
+    expect(await screen.findByText('a.example')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add rule' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Move line/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Edit line/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^More actions/ })).toBeNull()
+    expect(screen.getByText(/Personal rules editing is disabled|turned off|self-service/i)).toBeTruthy()
+    expect((await goText()).readOnly).toBe(true)
+  })
+
+  it('opens the text view with a notice when a line is outside what the list can show', async () => {
+    mount('- DOMAIN,a.example,DIRECT\n  continued: on')
+    expect(await screen.findByText(/The list view cannot show some lines/)).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'List' }).getAttribute('aria-disabled')).toBe('true')
+    expect(textBox().value).toBe('- DOMAIN,a.example,DIRECT\n  continued: on')
+    expect(screen.getByText(/Line 2:/)).toBeTruthy()
+  })
+
+  it('starts an empty list from a quick-add that opens the form already filled in', async () => {
+    mount('')
+    fireEvent.click(await screen.findByRole('button', { name: 'Send a site direct' }))
+    const dialog = await screen.findByRole('dialog')
+    expect((within(dialog).getByLabelText('Goes to') as HTMLSelectElement).value).toBe('DIRECT')
+    fireEvent.change(within(dialog).getByLabelText('Match'), { target: { value: 'example.org' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText('example.org')).toBeTruthy()
+    expect((await goText()).value).toBe('- DOMAIN-SUFFIX,example.org,DIRECT\n')
+  })
+
+  it('adds, edits, duplicates and deletes a rule from the list', async () => {
+    mount('- DOMAIN-SUFFIX,a.example,Proxy\n')
+    await screen.findByText('a.example')
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }))
+    let dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Match'), { target: { value: 'b.example' } })
+    // The groups the list already uses are offered, so a typo does not quietly make a new one.
+    expect((within(dialog).getByLabelText('Goes to') as HTMLSelectElement).textContent).toContain('Proxy')
+    fireEvent.change(within(dialog).getByLabelText('Goes to'), { target: { value: 'Proxy' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    await screen.findByText('b.example')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit line 1' }))
+    dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Match'), { target: { value: 'c.example' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await screen.findByText('c.example')
+
+    openMenu(2)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await waitFor(() => expect(screen.getAllByText('b.example')).toHaveLength(2))
+
+    openMenu(3)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await waitFor(() => expect(screen.getAllByText('b.example')).toHaveLength(1))
+    expect((await goText()).value).toBe('- DOMAIN-SUFFIX,c.example,Proxy\n- DOMAIN-SUFFIX,b.example,Proxy\n')
+  })
+
+  it('locks editing while a save is in flight, and never loses what is typed meanwhile', async () => {
+    mount('- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,DIRECT')
+    let finish: () => void = () => {}
+    api.put.mockImplementation(() => new Promise(resolve => { finish = () => resolve({ data: {} }) }))
+    await screen.findByText('a.example')
+    fireEvent.click(screen.getByRole('button', { name: 'Move line 2 up' }))
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    // The list's controls are off while the request runs.
+    expect((screen.getByRole('button', { name: 'Add rule' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Move line 1 down' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Edit line 1' }) as HTMLButtonElement).disabled).toBe(true)
+    const box = await goText()
+    expect(box.disabled).toBe(true)
+    // Even if a change got through, the success path keeps it and leaves the page dirty instead of overwriting it.
+    fireEvent.change(box, { target: { value: '- DOMAIN,typed.example,DIRECT' } })
+    finish()
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Saved', 'success'))
+    expect(textBox().value).toBe('- DOMAIN,typed.example,DIRECT')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps the first line indent through a save, so the list stays a list', async () => {
+    mount('\n  - DOMAIN,a.example,DIRECT\n  - DOMAIN,b.example,DIRECT\n\n')
+    await screen.findByText('a.example')
+    fireEvent.click(screen.getByRole('button', { name: 'Move line 3 up' }))
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/user/me/rules', { personal_rules: '  - DOMAIN,b.example,DIRECT\n  - DOMAIN,a.example,DIRECT' }, { _skipErrorToast: true }))
+    // Still readable as a list (no line was read as indented differently).
+    expect(screen.getByRole('tab', { name: 'List' }).getAttribute('aria-disabled')).not.toBe('true')
+    expect(document.querySelectorAll('li[data-line]').length).toBeGreaterThan(0)
+  })
+
+  it('moves keyboard focus with the line, so the next Enter moves the same line again', async () => {
+    mount('- DOMAIN,a.example,X\n- DOMAIN,b.example,X\n- DOMAIN,c.example,X\n- DOMAIN,d.example,X')
+    await screen.findByText('a.example')
+    const press = (name: string) => { const b = screen.getByRole('button', { name }); b.focus(); fireEvent.click(b) }
+    press('Move line 3 up')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move line 2 up' })))
+    // At the first slot "up" is off, so focus goes to the other move button of that row.
+    press('Move line 2 up')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move line 1 down' })))
+    press('Move line 1 down')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move line 2 down' })))
+    press('Move line 2 down')
+    press('Move line 3 down')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move line 4 up' })))
+  })
+
+  it('after a 403 keeps the draft guarded and says plainly that it was not saved', async () => {
+    const { router } = mount('- DOMAIN,a.example,DIRECT')
+    api.put.mockRejectedValue({ response: { status: 403 } })
+    await goText()
+    type('- DOMAIN,b.example,DIRECT')
+    save()
+    expect(await screen.findByText(/was NOT saved/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    // Leaving would lose that text, so the page still asks first.
+    void router.navigate('/user/me')
+    expect(await screen.findByRole('alertdialog', { name: 'You have unsaved changes' })).toBeTruthy()
+    expect(router.state.location.pathname).toBe('/user/me/rules')
+  })
+
+  it('does not leave a pending focus behind when a move changes nothing', async () => {
+    mount('- DOMAIN,a.example,X\n- DOMAIN,a.example,X\n- DOMAIN,b.example,X')
+    await screen.findAllByText('a.example')
+    const down = screen.getByRole('button', { name: 'Move line 1 down' })
+    down.focus()
+    fireEvent.click(down)
+    // Two equal lines swapped: the text is the same, so nothing is drawn again and nothing should wait to take focus later.
+    openMenu(3)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByText('b.example')).toBeNull())
+    await new Promise(r => setTimeout(r, 50))
+    expect(document.activeElement?.getAttribute('data-move')).toBeNull()
+  })
+
+  it('offers an example that does not end the list with MATCH, in both shipped languages', async () => {
+    mount('')
+    await goText()
+    fireEvent.click(screen.getByRole('button', { name: 'Insert example rules' }))
+    expect(textBox().value).toContain('DOMAIN-SUFFIX')
+    // Personal rules come before the site rules in the default template, so a MATCH here would leave every site rule unreachable.
+    for (const text of [textBox().value, enUser.rules.placeholder, zhUser.rules.placeholder]) expect(text).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+  })
+})

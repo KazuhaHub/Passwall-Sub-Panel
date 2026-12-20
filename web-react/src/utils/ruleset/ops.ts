@@ -147,6 +147,55 @@ export function insertRules(doc: Doc, at: number, rules: readonly NewRule[], tar
   return splice(doc, at, 0, rules.map(r => ({ raw: formatRule(r, target, style) })))
 }
 
+/**
+ * When the document has no final newline, its last line is the one with no terminator. A line that moves into that place
+ * must not keep a `\r`, and the line that leaves it needs one if the document is CRLF, or the two lines would swap their
+ * endings along with their text. Nothing else about a line is touched.
+ */
+function settleTail(doc: Doc, lines: Raw[]): Raw[] {
+  if (doc.trailingNewline || doc.lines.length === 0 || lines.length === 0) return lines
+  const crlf = doc.lines.slice(0, -1).some(l => l.raw.endsWith('\r'))
+  if (!crlf) return lines
+  const oldLast = doc.lines[doc.lines.length - 1].id
+  return lines.map((l, i) => {
+    if (i === lines.length - 1) return l.raw.endsWith('\r') ? { raw: l.raw.slice(0, -1), id: l.id } : l
+    return l.id === oldLast && !l.raw.endsWith('\r') ? { raw: l.raw + '\r', id: l.id } : l
+  })
+}
+
+/** Moves line `from` so that it sits at index `to` of the result, text unchanged (a flat list has no groups to move between). */
+export function moveLine(doc: Doc, from: number, to: number): Doc {
+  if (from === to || from < 0 || from >= doc.lines.length || to < 0 || to >= doc.lines.length) return doc
+  const lines: Raw[] = doc.lines.slice()
+  const [moved] = lines.splice(from, 1)
+  lines.splice(to, 0, moved)
+  return build(doc, settleTail(doc, lines))
+}
+
+/**
+ * Adds a rule as the last line, for a flat list (the personal rules). Unlike `insertRules` (the admin editor's, whose tests pin
+ * that an edit leaves the old last line's bytes alone) it settles the line endings at the tail, so a CRLF list with no final
+ * newline does not end up with one line ending of each kind.
+ */
+export function appendRule(doc: Doc, rule: NewRule, target: string): Doc {
+  const lines: Raw[] = [...doc.lines, { raw: formatRule(rule, target, styleNear(doc, doc.lines.length)) }]
+  return build(doc, settleTail(doc, lines), doc.lines.length === 0 ? true : doc.trailingNewline)
+}
+
+/** Removes line `i`, settling the tail the same way (deleting the unterminated last line must not leave a `\r` on the new one). */
+export function removeLine(doc: Doc, i: number): Doc {
+  if (i < 0 || i >= doc.lines.length) return doc
+  return build(doc, settleTail(doc, doc.lines.filter((_, k) => k !== i)))
+}
+
+/** Writes line `i` again right after itself; the copy is a line of its own (a new id). */
+export function duplicateLine(doc: Doc, i: number): Doc {
+  if (i < 0 || i >= doc.lines.length) return doc
+  const lines: Raw[] = doc.lines.slice()
+  lines.splice(i + 1, 0, { raw: doc.lines[i].raw })
+  return build(doc, settleTail(doc, lines))
+}
+
 export function deleteLines(doc: Doc, lines: readonly number[]): Doc {
   if (lines.length === 0) return doc
   const drop = new Set(lines)

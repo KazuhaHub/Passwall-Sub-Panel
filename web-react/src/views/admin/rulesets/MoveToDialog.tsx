@@ -5,8 +5,8 @@ import { FormDialog } from '@/components/data/FormDialog'
 import { Field } from '@/components/form/Field'
 import { NativeSelect } from '@/components/ui/native-select'
 import type { Block } from '@/utils/ruleset/blocks'
-import { TargetSelect } from './TargetSelect'
-import type { TargetChoices } from './targets'
+import { TargetSelect } from '@/components/rules/TargetSelect'
+import type { TargetChoices } from '@/components/rules/targets'
 
 /** What the dialog decided: a group to move into, a position, or a new group (with its target) before a position. */
 export type MoveChoice =
