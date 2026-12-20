@@ -32,9 +32,12 @@ type UserMeHandler struct {
 	settings ports.ScopedSettings
 	group    *group.Service
 	render   *render.Service
-	twofa    *twofa.Service
-	passkey  *passkey.Service
-	enroll   *authpolicy.Service
+	// previewer renders the personal-rules context and checks; nil in a
+	// handler built without a render service (tests), where checks are skipped.
+	previewer rulesPreviewer
+	twofa     *twofa.Service
+	passkey   *passkey.Service
+	enroll    *authpolicy.Service
 	// legal is optional: unset, nobody is ever pending.
 	legal *legal.Service
 }
@@ -91,7 +94,17 @@ func (h *UserMeHandler) AcceptLegal(c *gin.Context) {
 }
 
 func NewUserMeHandler(userSvc *user.Service, trafficSvc *traffic.Service, settings ports.ScopedSettings, groupSvc *group.Service, twofaSvc *twofa.Service, passkeySvc *passkey.Service, enroll *authpolicy.Service, renderSvc *render.Service) *UserMeHandler {
-	return &UserMeHandler{user: userSvc, traffic: trafficSvc, settings: settings, group: groupSvc, twofa: twofaSvc, passkey: passkeySvc, enroll: enroll, render: renderSvc}
+	h := &UserMeHandler{user: userSvc, traffic: trafficSvc, settings: settings, group: groupSvc, twofa: twofaSvc, passkey: passkeySvc, enroll: enroll, render: renderSvc}
+	if renderSvc != nil { // a nil *Service inside the interface would not be nil
+		h.previewer = renderSvc
+	}
+	return h
+}
+
+// WithRulesPreviewer replaces the personal-rules previewer (tests).
+func (h *UserMeHandler) WithRulesPreviewer(p rulesPreviewer) *UserMeHandler {
+	h.previewer = p
+	return h
 }
 
 func (h *UserMeHandler) Profile(c *gin.Context) {
@@ -628,6 +641,15 @@ func (h *UserMeHandler) PutRules(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	// Check what would be stored, before anything is: a text that cannot render
+	// would break the user's own subscription. A clear (empty text) and a save
+	// that changes nothing cannot newly break anything, so they skip the
+	// render. The user's token is spent here, the admin path has none.
+	if text := user.TrimPersonalRules(req.PersonalRules); text != "" && text != u.PersonalRules {
+		if !checkPersonalRulesBeforeSave(c, h.previewer, u, text, true) {
+			return
+		}
 	}
 	if err := h.user.SetPersonalRules(c.Request.Context(), claims.UserID, req.PersonalRules); err != nil {
 		switch {

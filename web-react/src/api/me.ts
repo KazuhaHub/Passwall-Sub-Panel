@@ -156,6 +156,36 @@ export async function getMyRules() {
   return data.personal_rules || ''
 }
 
+/** Where the template puts the personal rules, relative to the site rules. `absent`: it does not use them at all. */
+export type RulesPlacement = 'before_common' | 'after_common' | 'absent'
+
+/** What the rules editor needs from the subscription (GET /user/me/rules/context). */
+export interface RulesContext {
+  personal_rules: string
+  can_edit: boolean
+  /** Proxy groups of the user's subscription, in its order, without their own rules. */
+  groups: string[]
+  builtins: string[]
+  /** Visible line names; only used to recognise a rule that targets a line. */
+  lines: string[]
+  placement: RulesPlacement
+}
+
+/** One preview render on the server; 429 when asked too often (the page reads Retry-After from the error). */
+export async function getMyRulesContext() {
+  const { data } = await client.get<RulesContext>('/user/me/rules/context', { _skipErrorToast: true })
+  return data
+}
+
+/** What a 400 from PUT /user/me/rules carries when the text cannot be rendered: one entry per client that failed. */
+export interface RulesServerError {
+  client: 'mihomo' | 'sing-box' | string
+  /** 1-based in the text that was sent; 0 when the failure has no line. */
+  line: number
+  code: string
+  message: string
+}
+
 export async function updateMyRules(personalRules: string) {
   // Skip the global error toast: saveRules() localizes the failure itself
   // (the backend's "disabled by admin" string is hardcoded English).

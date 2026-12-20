@@ -93,6 +93,8 @@ type AdminUserHandler struct {
 	async    AsyncDispatcher
 	twofa    *twofa.Service
 	passkey  *passkey.Service
+	// previewer checks personal rules before they are saved (nil: no check).
+	previewer rulesPreviewer
 
 	// shared + panels serve /limit-enforcement only, and are late-bound
 	// (WithLimitEnforcement) because every other route here works without
@@ -119,6 +121,13 @@ func (h *AdminUserHandler) WithMembershipPreview(previewer MembershipPreviewer) 
 
 func NewAdminUserHandler(userSvc *user.Service, settings ports.SettingsRepo, mailerSvc *mailer.Service, async AsyncDispatcher, twofaSvc *twofa.Service, passkeySvc *passkey.Service) *AdminUserHandler {
 	return &AdminUserHandler{user: userSvc, settings: settings, mailer: mailerSvc, async: async, twofa: twofaSvc, passkey: passkeySvc}
+}
+
+// WithRulesPreviewer wires the render-backed check run before personal rules
+// are saved. A nil previewer leaves saving unchecked.
+func (h *AdminUserHandler) WithRulesPreviewer(p rulesPreviewer) *AdminUserHandler {
+	h.previewer = p
+	return h
 }
 
 // WithLimitEnforcement wires the two reads /limit-enforcement needs: which
@@ -712,6 +721,20 @@ func (h *AdminUserHandler) PutRules(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if text := user.TrimPersonalRules(req.PersonalRules); text != "" {
+		target, err := h.user.Get(c.Request.Context(), id)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
+				return
+			}
+			respondError(c, err)
+			return
+		}
+		if text != target.PersonalRules && !checkPersonalRulesBeforeSave(c, h.previewer, target, text, false) {
+			return
+		}
 	}
 	if err := h.user.SetPersonalRules(c.Request.Context(), id, req.PersonalRules); err != nil {
 		switch {

@@ -42,6 +42,11 @@ export const profile = {
 export const zeroUsage = { user_id: 1, permanent_total_bytes: 0, period_used_bytes: 0, today_used_bytes: 0 }
 
 /** Serves the reads the page makes; a test overrides only what it is about. A URL it does not list fails loudly. */
+/** What GET /user/me/rules/context answers by default: one group, nothing odd about the template. */
+export const rulesContext = {
+  personal_rules: '', can_edit: true, groups: ['Proxy'], builtins: ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'], lines: ['Tokyo'], placement: 'before_common',
+}
+
 export function serve(over: Record<string, unknown> = {}, prof: Record<string, unknown> = {}) {
   const values: Record<string, unknown> = {
     '/user/me': { ...profile, ...prof },
@@ -49,6 +54,7 @@ export function serve(over: Record<string, unknown> = {}, prof: Record<string, u
     '/user/me/traffic/history': { points: [], items: [] },
     '/user/me/server-status': { nodes: [] },
     '/user/me/rules': { personal_rules: '' },
+    '/user/me/rules/context': rulesContext,
     ...over,
   }
   api.get.mockImplementation(async (url: string) => {

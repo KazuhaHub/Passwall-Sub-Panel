@@ -473,6 +473,10 @@ func NewRouter(d Deps) stdhttp.Handler {
 		userGroup.GET("/sync-status", userMe.SyncStatus)
 		userGroup.GET("/rules", userMe.GetRules)
 		userGroup.PUT("/rules", userMe.PutRules)
+		userGroup.GET("/rules/context", userMe.RulesContext)
+		// A POST only because it carries the draft: it renders and writes
+		// nothing, so it stays out of the audit like the admin previews.
+		previewPOST(userGroup, "/rules/check", userMe.CheckRules)
 		// The caller's own address-family preference for the subscription
 		// (ADR 0045); open to every role like the rest of /user/me.
 		userGroup.PUT("/sub-address-family", userMe.PutSubAddressFamily)
@@ -526,6 +530,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 	{
 		users := handler.NewAdminUserHandler(d.User, d.Repos.Settings, d.Mail, d.Async, twofaSvc, passkeySvc).
 			WithLimitEnforcement(d.SharedClients, d.Repos.XUIPanel)
+		if d.Render != nil {
+			users.WithRulesPreviewer(d.Render)
+		}
 		if d.Group != nil {
 			users.WithMembershipPreview(d.Group)
 		}

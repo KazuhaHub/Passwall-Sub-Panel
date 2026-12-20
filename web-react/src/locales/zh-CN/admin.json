@@ -3972,7 +3972,21 @@
       "saved": "个人规则已保存",
       "reset": "撤销修改",
       "save": "保存",
-      "hint": "添加到该用户的订阅中，每行一条规则。"
+      "hint": "添加到该用户的订阅中，每行一条规则。",
+      "errors_title": "这些规则未保存：用它们无法生成订阅",
+      "error_line": "第 {{line}} 行",
+      "client": {
+        "mihomo": "Mihomo",
+        "singbox": "sing-box"
+      },
+      "reason": {
+        "yaml": "不是有效的列表写法",
+        "not_string": "不是一条普通规则（是映射或嵌套列表）",
+        "line_unavailable": "指向的线路已停用或已删除",
+        "line_duplicate": "指向的线路名对应多个条目",
+        "target_invalid": "目标里不能含有逗号或换行",
+        "rule": "无法读作规则"
+      }
     },
     "reconcile": {
       "trigger": "一键同步 Reconcile",

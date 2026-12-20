@@ -1561,6 +1561,20 @@ func trimPersonalRules(s string) string {
 	return strings.TrimRightFunc(strings.Join(lines, "\n"), unicode.IsSpace)
 }
 
+// CheckPersonalRulesSize is the size limit SetPersonalRules enforces, for callers
+// that must refuse a text before spending a render on it.
+func CheckPersonalRulesSize(trimmed string) error {
+	if len([]byte(trimmed)) > maxPersonalRulesBytes {
+		return fmt.Errorf("%w: personal rules too large", domain.ErrValidation)
+	}
+	return nil
+}
+
+// TrimPersonalRules is what SetPersonalRules stores for a text. The save-time
+// check trims first and renders that, so the line numbers it reports are the
+// stored text's, which is what the editor shows after the save.
+func TrimPersonalRules(s string) string { return trimPersonalRules(s) }
+
 // SetPersonalRules updates only the user's subscription-only personal rule
 // fragment. It does not touch 3X-UI because the rules are rendered into the
 // YAML subscription document at request time. For the same reason a change
@@ -1573,8 +1587,8 @@ func (s *Service) SetPersonalRules(ctx context.Context, userID int64, rules stri
 		return err
 	}
 	rules = trimPersonalRules(rules)
-	if len([]byte(rules)) > maxPersonalRulesBytes {
-		return fmt.Errorf("%w: personal rules too large", domain.ErrValidation)
+	if err := CheckPersonalRulesSize(rules); err != nil {
+		return err
 	}
 	if u.PersonalRules == rules {
 		return nil

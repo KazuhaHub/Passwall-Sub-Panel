@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { getMyRules, updateMyRules } from '@/api/me'
+import { getMyRules, getMyRulesContext, updateMyRules, type RulesContext, type RulesServerError } from '@/api/me'
 import { confirm } from '@/components/ConfirmHost'
 import { AsyncButton } from '@/components/common/AsyncButton'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -20,14 +20,23 @@ import { useUnsavedChanges } from '@/hooks/useUnsavedChanges'
 import { IconArrowLeft } from '@/lib/icons'
 import { useMyProfile } from '@/query/me'
 import { useQueryScope } from '@/query/useQueryScope'
+import { canWriteField } from '@/utils/ruleset/scalar'
 import { appendRule, duplicateLine, editRule, moveLine, removeLine } from '@/utils/ruleset/ops'
 import { parseDoc, serializeDoc, type Doc } from '@/utils/ruleset/parse'
 import { useMeT } from '../me/useMeT'
 import { IssueBar } from './IssueBar'
 import { RulesList, type QuickKind } from './RulesList'
-import { collectIssues, trimRules, type Issue } from './rulesIssues'
+import { collectIssues, leadingBlankLines, serverIssues, trimRules, type Issue } from './rulesIssues'
 
 type View = 'list' | 'text'
+
+/** Seconds a 429 says to wait: Retry-After, else the body's retry_after, else a few. */
+function retrySeconds(e: unknown): number {
+  const r = (e as { response?: { headers?: Record<string, string>; data?: { retry_after?: number } } })?.response
+  const header = Number(r?.headers?.['retry-after'])
+  return Number.isFinite(header) && header > 0 ? header : (r?.data?.retry_after ?? 5)
+}
+const statusOf = (e: unknown) => (e as { response?: { status?: number } })?.response?.status
 type Dialog = { mode: 'add'; initial: RuleDraft; target: string } | { mode: 'edit'; index: number }
 
 /**
@@ -54,6 +63,9 @@ export default function RulesPage() {
   const [saved, setSaved] = useState('')
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
+  // What the subscription offers as targets and where the template puts these rules. null until it has loaded, and after a
+  // failure: the page then works with what the text itself shows, and the server's save-time check still holds.
+  const [ctx, setCtx] = useState<RulesContext | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [view, setView] = useState<View>('list')
   const [issues, setIssues] = useState<Issue[] | null>(null)
@@ -76,6 +88,15 @@ export default function RulesPage() {
       .then(r => { if (live) { setDraft(r); setSaved(r); setReady(true) } })
       .catch(e => { if (live) setLoadError(e) })
     return () => { live = false }
+  }, [attempt])
+
+  useEffect(() => {
+    let live = true
+    getMyRulesContext()
+      .then(r => { if (live) setCtx(r) })
+      .catch(e => { if (live && statusOf(e) === 429) pushSnack(t('rules.rate_limited', { seconds: retrySeconds(e) }), 'warning') })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- t is stable per language and a change of it is no reason to ask again
   }, [attempt])
 
   const doc = useMemo(() => parseDoc(draft), [draft])
@@ -107,16 +128,21 @@ export default function RulesPage() {
     ;(same && !same.disabled ? same : pick(want.dir === 'up' ? 'down' : 'up'))?.focus()
   }, [draft])
 
-  // Groups the list already sends traffic to, in the order they first appear. The server-provided list of the subscriber's own
-  // groups comes in a later phase; until then a new target is either one of these, a built-in, or a deliberate new name.
+  // The subscription's own groups when the server has answered; until then (or if it never does) the groups the list already
+  // sends traffic to, in the order they first appear. Lines are never offered: a rule bound to a line breaks when it stops.
   const choices: TargetChoices = useMemo(() => {
+    if (ctx) return { groups: ctx.groups, rematch: [] }
     const groups: string[] = []
     for (const l of doc.lines) {
       const target = l.kind === 'rule' ? l.rule?.target : undefined
       if (target && !isBuiltinTarget(target) && !groups.includes(target)) groups.push(target)
     }
     return { groups, rematch: [] }
-  }, [doc])
+  }, [doc, ctx])
+  // Where a new rule goes by default, and what the examples name: the subscription's first group, else straight out.
+  // A name the line format cannot hold (a comma, " #", a quote...) is not put into text we write: the example goes direct.
+  const firstGroup = ctx?.groups[0] && !canWriteField(ctx.groups[0]) ? ctx.groups[0] : undefined
+  const example = t('rules.example', { group: firstGroup ?? 'DIRECT', interpolation: { escapeValue: false } })
 
   // The text view mounts lazily, so a reveal asked while it is still loading is retried until the editor answers.
   const revealInText = useCallback((line: number) => {
@@ -154,7 +180,7 @@ export default function RulesPage() {
   }
 
   function quick(kind: QuickKind) {
-    setDialog({ mode: 'add', initial: { type: 'DOMAIN-SUFFIX', value: '', options: [] }, target: kind === 'direct' ? 'DIRECT' : kind === 'block' ? 'REJECT' : '' })
+    setDialog({ mode: 'add', initial: { type: 'DOMAIN-SUFFIX', value: '', options: [] }, target: kind === 'direct' ? 'DIRECT' : kind === 'block' ? 'REJECT' : firstGroup ?? '' })
   }
 
   function submitRule(rule: RuleDraft) {
@@ -168,7 +194,7 @@ export default function RulesPage() {
 
   async function save() {
     if (!canEdit || busy) return
-    const found = collectIssues(doc)
+    const found = collectIssues(doc, ctx ? { groups: ctx.groups, builtins: ctx.builtins, lines: ctx.lines } : null)
     setIssues(found)
     if (found.some(i => i.severity === 'blocking')) return
     if (found.some(i => i.severity === 'warning')) {
@@ -188,9 +214,19 @@ export default function RulesPage() {
       pushSnack(t('rules.saved'), 'success')
     } catch (e) {
       // 403 = the admin turned self-service editing off. The backend's own text is English only, so it is said here.
-      const status = (e as { response?: { status?: number } })?.response?.status
-      if (status === 403) { setForbidden(true); void profileQuery.refetch() }
-      pushSnack(status === 403 ? t('rules.disabled_toast') : t('rules.save_failed'), 'error')
+      const status = statusOf(e)
+      const body = (e as { response?: { data?: { code?: string; errors?: RulesServerError[] } } })?.response?.data
+      if (status === 400 && body?.code === 'personal_rules_invalid' && body.errors?.length) {
+        // The server rendered the text and it does not build: the same bar, the same click-to-line, nothing was saved. Its line
+        // numbers count from the trimmed text, which the blank lines cut off the top moved.
+        if (draftRef.current === sentFrom) setIssues(serverIssues(body.errors, leadingBlankLines(sentFrom)))
+        pushSnack(t('rules.not_built'), 'error')
+      } else if (status === 429) {
+        pushSnack(t('rules.rate_limited', { seconds: retrySeconds(e) }), 'warning')
+      } else {
+        if (status === 403) { setForbidden(true); void profileQuery.refetch() }
+        pushSnack(status === 403 ? t('rules.disabled_toast') : t('rules.save_failed'), 'error')
+      }
     } finally { setBusy(false) }
   }
 
@@ -236,6 +272,7 @@ export default function RulesPage() {
             </ul>
           </Notice>
         )}
+        {ctx?.placement === 'absent' && <Notice tone="warning">{t('rules.placement_absent')}</Notice>}
         {forbidden && dirty && <Notice tone="danger">{t('rules.not_saved_notice')}</Notice>}
         {issues && <IssueBar issues={issues} t={t} onShow={show} />}
 
@@ -250,11 +287,11 @@ export default function RulesPage() {
             <div className="overflow-hidden rounded-lg border">
               <LazyCodeEditor
                 ref={editor} value={draft} onChange={change} language="plain" tabMovesFocus wrap readOnly={!canEdit} disabled={busy}
-                ariaLabel={t('rules.title')} placeholder={t('rules.placeholder')} minRows={12} maxRows={32}
+                ariaLabel={t('rules.title')} placeholder={example} minRows={12} maxRows={32}
               />
             </div>
             {/* One click to a starting point that can then be changed, instead of staring at the placeholder. */}
-            {exampleShown && <div><Button type="button" variant="outline" disabled={busy} onClick={() => change(t('rules.placeholder'))}>{t('rules.insert_example')}</Button></div>}
+            {exampleShown && <div><Button type="button" variant="outline" disabled={busy} onClick={() => change(example)}>{t('rules.insert_example')}</Button></div>}
           </div>
         )}
       </div>

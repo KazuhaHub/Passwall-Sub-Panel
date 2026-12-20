@@ -12,7 +12,8 @@ export type IssueSeverity = 'blocking' | 'warning' | 'info'
  */
 export interface Issue {
   severity: IssueSeverity
-  code: 'value' | 'match' | 'shadowed' | 'singbox' | 'unparsed'
+  code: 'value' | 'match' | 'shadowed' | 'singbox' | 'unparsed' | 'target_new' | 'target_line' | 'server'
+  /** Index in the document; -1 for a server finding that names no line. */
   line: number
   /** `value`: which problem, as the key under `common:ruleset.validate`. */
   problem?: ValueProblem
@@ -20,6 +21,72 @@ export interface Issue {
   by?: number
   /** `singbox`: the type sing-box skips. */
   type?: string
+  /** `target_new` / `target_line`: the target as written. */
+  name?: string
+  /** `target_new`: the existing group whose name is closest, when one is close. */
+  near?: string
+  /** `server`: the server's code (yaml, not_string, line_unavailable, ...) and the clients that failed on it. */
+  serverCode?: string
+  clients?: string[]
+}
+
+/** What the page knows about the subscription's targets (GET /user/me/rules/context); absent until it has loaded. */
+export interface TargetContext { groups: readonly string[]; builtins: readonly string[]; lines: readonly string[] }
+
+function distance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]
+    prev[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j]
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1))
+      diag = up
+    }
+  }
+  return prev[b.length]
+}
+
+/**
+ * The existing group a mistyped target most likely meant: same name ignoring case and surrounding space, one containing the other,
+ * or a few edits apart (a third of the length at most, so a short name must be nearly identical). null when nothing is close.
+ */
+export function nearestGroup(name: string, groups: readonly string[]): string | null {
+  const n = name.trim().toLowerCase()
+  if (!n) return null
+  let best: string | null = null
+  let bestScore = Infinity
+  for (const g of groups) {
+    const x = g.trim().toLowerCase()
+    const d = x === n ? 0 : (x.includes(n) || n.includes(x)) && Math.min(x.length, n.length) >= 2 ? 1 : distance(x, n)
+    if (d <= Math.max(1, Math.floor(Math.max(x.length, n.length) / 3)) && d < bestScore) { best = g; bestScore = d }
+  }
+  return best
+}
+
+/** How many blank lines trimRules takes off the top: the server counts its lines from after them. */
+export function leadingBlankLines(s: string): number {
+  const lines = s.split('\n')
+  let n = 0
+  while (n < lines.length && BLANK.test(lines[n])) n++
+  return n
+}
+
+/**
+ * The server's findings (a 400 from PUT /user/me/rules) as issues of the document that was sent. `lead` is leadingBlankLines of
+ * the draft: the server numbers the trimmed text. Both clients usually fail on the same line for the same reason, so those are
+ * one finding naming both.
+ */
+export function serverIssues(errors: readonly { client: string; line: number; code: string }[], lead: number): Issue[] {
+  const merged = new Map<string, Issue>()
+  for (const e of errors) {
+    const line = e.line >= 1 ? e.line - 1 + lead : -1
+    const key = `${line}/${e.code}`
+    const found = merged.get(key)
+    if (found) found.clients = [...(found.clients ?? []), e.client]
+    else merged.set(key, { severity: 'blocking', code: 'server', line, serverCode: e.code, clients: [e.client] })
+  }
+  return [...merged.values()].sort((a, b) => a.line - b.line)
 }
 
 // Go's unicode.IsSpace, spelled out. Not `\s`: that includes U+FEFF and leaves out U+0085, and the server must read the same text.
@@ -64,7 +131,7 @@ const ORDER: Record<IssueSeverity, number> = { blocking: 0, warning: 1, info: 2 
  * the editor does not claim to understand. A document with a foreign line (see parse.ts) is checked line by line only, since
  * statements about order are unreliable there (findShadowed already declines).
  */
-export function collectIssues(doc: Doc): Issue[] {
+export function collectIssues(doc: Doc, targets?: TargetContext | null): Issue[] {
   const out: Issue[] = []
   doc.lines.forEach((l, line) => {
     // Kept as written, but the editor does not understand it, so nobody can say what it does to the subscription.
@@ -75,6 +142,13 @@ export function collectIssues(doc: Doc): Issue[] {
     if (rule.structured) {
       const problem = validateRuleValue(rule.type, rule.value)
       if (problem) out.push({ severity: 'blocking', code: 'value', line, problem })
+    }
+    // A target the subscription does not have. Mihomo refuses a rule whose group is missing, so the server makes the group;
+    // that is only what was meant when the person chose "new group", hence a warning to confirm. A line name is the older habit
+    // and breaks quietly when the line is stopped, hence a note pointing at groups.
+    if (targets && rule.structured && rule.target && !targets.builtins.includes(rule.target) && !targets.groups.includes(rule.target)) {
+      if (targets.lines.includes(rule.target)) out.push({ severity: 'info', code: 'target_line', line, name: rule.target })
+      else out.push({ severity: 'warning', code: 'target_new', line, name: rule.target, near: nearestGroup(rule.target, targets.groups) ?? undefined })
     }
     if (upper === 'MATCH') out.push({ severity: 'warning', code: 'match', line })
     if (!singboxSupports(upper)) out.push({ severity: 'info', code: 'singbox', line, type: rule.type })

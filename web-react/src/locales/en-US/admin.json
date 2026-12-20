@@ -3992,7 +3992,21 @@
       "saved": "Personal rules saved",
       "reset": "Revert",
       "save": "Save",
-      "hint": "Added to this user's subscription. One rule per line."
+      "hint": "Added to this user's subscription. One rule per line.",
+      "errors_title": "These rules were not saved: the subscription cannot be built with them",
+      "error_line": "Line {{line}}",
+      "client": {
+        "mihomo": "Mihomo",
+        "singbox": "sing-box"
+      },
+      "reason": {
+        "yaml": "not valid list syntax",
+        "not_string": "not a plain rule (a map or a nested list)",
+        "line_unavailable": "names a line that is stopped or removed",
+        "line_duplicate": "names a line that more than one entry answers to",
+        "target_invalid": "the target cannot contain a comma or a line break",
+        "rule": "cannot be read as a rule"
+      }
     },
     "reconcile": {
       "trigger": "Reconcile",
