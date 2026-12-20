@@ -26,7 +26,8 @@ var readOnlyPreviewRoutes = []string{
 	"/nodes/separator/group-preview",
 	"/nodes/setup-preview",
 	"/rules/check",
-	"/rules/explain",
+	"/rules/explain", // the admin route ...
+	"/rules/explain", // ... and the signed-in person's own (/api/user/me/rules/explain)
 	"/rules/inspect-proxy-groups",
 	"/rules/preview-proxy-groups",
 	"/users/:id/group-preview",

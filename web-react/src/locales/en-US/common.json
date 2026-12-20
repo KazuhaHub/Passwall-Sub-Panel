@@ -373,6 +373,71 @@
       "edit_title": "Edit rule",
       "col_target": "Goes to",
       "add_rule": "Add rule"
+    },
+    "explain": {
+      "action": {
+        "DIRECT": "sent directly",
+        "REJECT": "rejected",
+        "REJECT-DROP": "dropped"
+      },
+      "also_matching": "{{count}} more rules also match but come later, so they don't apply:",
+      "also_may_apply": "{{count}} more rules also match and may apply:",
+      "branch_else": "If none of them match, matching continues:",
+      "branch_if_match": "If it matches → {{target}}",
+      "continues_title": "This rule may not be the last word",
+      "go_to_line": "Go to line {{line}}",
+      "goes_builtin": "Traffic is {{action}}.",
+      "goes_group": "Traffic goes to proxy group {{target}}.",
+      "more_count": "{{count}} more",
+      "no_certain": "No rule is certain to match.",
+      "no_match": "No rule matches. Mihomo sends the connection DIRECT.",
+      "uncertain_body": "These rules can't be evaluated here, and one of them may match first:",
+      "uncertain_title": "This result is not certain",
+      "source": {
+        "personal": "Personal rules",
+        "subscription_domain": "Direct subscription domain rule",
+        "node_addresses": "DIRECT node address rule",
+        "rule_set": "Rule set {{name}}",
+        "template": "The template"
+      },
+      "server": {
+        "stale": "The draft or the values above have changed since this answer. Press Test to run it again.",
+        "passed": "{{rule}} ({{where}}) matches, but its target is PASS, so it is skipped and matching continues.",
+        "reason": {
+          "client_data": "Needs data from the client (GeoIP, GeoSite or a rule provider), so it can't be checked here.",
+          "resolve": "An IP rule: Mihomo resolves the domain here. Enter the resolved IP under More conditions for a definite result.",
+          "input": "Needs a condition that wasn't entered (see More conditions).",
+          "regex": "Has a regular expression that can't be run safely here.",
+          "sub_rule": "Jumps into a sub-rule, which can't be followed here.",
+          "unsupported": "A rule type that can't be evaluated here."
+        },
+        "via": {
+          "pass": "{{target}} can send matching on to the rules below (its current choice may be PASS). The rules below may apply.",
+          "rematch": "{{target}} leads to a Rematch outbound, which sends matching back to the rules. The rules below may apply.",
+          "udp_unsupported_proxy": "Over UDP, Mihomo skips a proxy that can't carry UDP and tries the next rule, so the rules below may apply.",
+          "unknown_target": "{{target}} isn't defined in the subscription, so Mihomo skips the rule and carries on. The rules below may apply."
+        },
+        "warning": {
+          "draft_not_in_template": "This rule set isn't in the chosen template, so it is not part of the answer.",
+          "draft_disabled": "The draft is turned off, and a template skips a rule set that is off, so it is not part of the answer.",
+          "unconfirmed_lines": "Some of this user's lines on Passwall Node servers aren't confirmed yet. The real subscription leaves those lines out, so a rule that targets one may behave differently there."
+        },
+        "personal": {
+          "included": "This user's personal rules are included.",
+          "no_user": "No user is chosen, so personal rules aren't included.",
+          "not_in_template": "The template has no place for personal rules, so this user's personal rules are not part of the answer."
+        },
+        "goes_group_default": "Traffic goes to proxy group {{target}}. Its default choice is {{default}}; subscribers can change it in their client."
+      },
+      "line": "Line {{line}}",
+      "problem": {
+        "address_invalid": "Enter a domain or an IP address, without a URL, port or spaces",
+        "port_invalid": "The port must be a number from 0 to 65535",
+        "resolved_invalid": "The resolved IP isn't a valid address",
+        "src_invalid": "The source port or source IP isn't valid",
+        "address_empty": "Enter a domain or an IP address",
+        "address_idn": "Enter the punycode (xn--) form of the name; names with non-ASCII letters aren't evaluated here"
+      }
     }
   }
 }

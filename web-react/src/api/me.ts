@@ -7,6 +7,7 @@ import type {
 
 import { client } from './client'
 import type { PasskeyCredential, SubAddressFamily, UserAccess } from './types'
+import type { ExplainProbe, ExplainResult, ExplainRuleRef, ExplainWarning } from './rules'
 
 export interface SubImportClient {
   name: string
@@ -184,6 +185,31 @@ export interface RulesServerError {
   line: number
   code: string
   message: string
+}
+
+/** The signed-in person's own answer to "where does this connection go" (POST /user/me/rules/explain): no group, template or user id. */
+export interface MyExplainResponse {
+  client_type: string
+  personal_rules: 'included' | 'not_in_template'
+  warnings?: ExplainWarning[]
+  probe: ExplainProbe
+  total_rules: number
+  default_outbound: string
+  result: ExplainResult
+  branches: ExplainRuleRef[]
+  branches_total: number
+  also_matching: ExplainRuleRef[]
+  also_matching_total: number
+  pass_skipped?: ExplainRuleRef[]
+}
+
+/**
+ * Walks the person's own subscription for one connection, with the rules they have typed in place of the saved ones (omit the text
+ * to use the saved ones). A render on the server, so only ever on demand; failures are worded by the caller (no toast).
+ */
+export async function explainMyRules(req: { personal_rules?: string; probe: Pick<ExplainProbe, 'host' | 'network' | 'port'> }, signal?: AbortSignal) {
+  const { data } = await client.post<MyExplainResponse>('/user/me/rules/explain', req, { signal, _skipErrorToast: true })
+  return data
 }
 
 export async function updateMyRules(personalRules: string) {

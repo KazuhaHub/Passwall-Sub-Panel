@@ -820,6 +820,7 @@ type resolvedRuleBundle struct {
 type ruleSegment struct {
 	Kind    string // ruleSourceSubscriptionDomain, ruleSourceNodeAddresses (explain only) or ruleSourceRuleSet
 	Slug    string // rule set slug
+	Name    string // rule set name, for what a person is shown
 	Content string
 }
 
@@ -873,7 +874,7 @@ func (s *Service) resolveRuleBundle(ctx context.Context, tpl *domain.Template, s
 		}
 		if content != "" {
 			sharedParts = append(sharedParts, content)
-			segments = append(segments, ruleSegment{Kind: ruleSourceRuleSet, Slug: slug, Content: rs.Content})
+			segments = append(segments, ruleSegment{Kind: ruleSourceRuleSet, Slug: slug, Name: rs.Name, Content: rs.Content})
 		}
 		if clientType == domain.ClientMihomo {
 			for _, subRule := range rs.MihomoSubRules {

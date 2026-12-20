@@ -14,6 +14,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/jwtutil"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/rulematch"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/render"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/user"
@@ -23,12 +24,16 @@ import (
 // fakePreviewer answers the three previewer calls from fields, and records
 // what it was asked to check.
 type fakePreviewer struct {
-	issues  []render.PersonalRuleIssue
-	err     error
-	allow   bool
-	retry   time.Duration
-	checked []string
-	allowed int
+	issues         []render.PersonalRuleIssue
+	err            error
+	allow          bool
+	retry          time.Duration
+	checked        []string
+	allowed        int
+	explainedFor   *domain.User
+	explainedDraft *string
+	explainedProbe rulematch.ProbeInput
+	explained      int
 }
 
 func (f *fakePreviewer) PersonalRulesContext(context.Context, *domain.User) (*render.PersonalRulesContext, error) {
@@ -41,6 +46,15 @@ func (f *fakePreviewer) PersonalRulesContext(context.Context, *domain.User) (*re
 func (f *fakePreviewer) CheckPersonalRules(_ context.Context, _ *domain.User, draft string) ([]render.PersonalRuleIssue, error) {
 	f.checked = append(f.checked, draft)
 	return f.issues, f.err
+}
+
+func (f *fakePreviewer) ExplainOwnRoute(_ context.Context, u *domain.User, draft *string, probe rulematch.ProbeInput) (*render.UserExplainResponse, error) {
+	f.explained++
+	f.explainedFor, f.explainedDraft, f.explainedProbe = u, draft, probe
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &render.UserExplainResponse{ClientType: "mihomo", PersonalRules: "included", DefaultOutbound: "DIRECT"}, nil
 }
 
 func (f *fakePreviewer) AllowPreview(int64) (time.Duration, bool) {
@@ -60,6 +74,7 @@ func meRulesRouter(repo *oneUserRepo, p rulesPreviewer, on bool) *gin.Engine {
 	r.PUT("/rules", h.PutRules)
 	r.GET("/rules/context", h.RulesContext)
 	r.POST("/rules/check", h.CheckRules)
+	r.POST("/rules/explain", h.ExplainRules)
 	return r
 }
 
@@ -210,5 +225,69 @@ func TestOversizedRulesAreRefusedBeforeAnyRender(t *testing.T) {
 	}
 	if p.allowed != 0 || len(p.checked) != 0 {
 		t.Fatalf("a refused text was rendered or spent a token: allowed=%d checked=%d", p.allowed, len(p.checked))
+	}
+}
+
+const explainBody = `{"personal_rules":"\n  - DOMAIN,a.example,DIRECT  \n","probe":{"host":"a.example","port":443},"user_id":99,"group_id":7,"template_slug":"other"}`
+
+// The caller is always the signed-in account and the template is the default
+// one: whatever the body names is not read. The draft is trimmed as a save
+// would trim it, and a read-only account may still test.
+func TestExplainRulesIsAlwaysAboutTheCaller(t *testing.T) {
+	repo := &oneUserRepo{u: &domain.User{ID: 5, Role: domain.RoleUser, PersonalRules: "- stored"}}
+	p := &fakePreviewer{allow: true}
+	for _, canEdit := range []bool{true, false} {
+		p.explained = 0
+		w := do(meRulesRouter(repo, p, canEdit), http.MethodPost, "/rules/explain", explainBody)
+		if w.Code != http.StatusOK || p.explained != 1 {
+			t.Fatalf("canEdit=%v: %d %s", canEdit, w.Code, w.Body)
+		}
+		if p.explainedFor.ID != 5 {
+			t.Fatalf("explained user %d, not the caller", p.explainedFor.ID)
+		}
+		if p.explainedDraft == nil || *p.explainedDraft != "- DOMAIN,a.example,DIRECT" {
+			t.Fatalf("draft %v", p.explainedDraft)
+		}
+		if p.explainedProbe.Host != "a.example" || p.explainedProbe.Port != 443 {
+			t.Fatalf("probe %+v", p.explainedProbe)
+		}
+		if strings.Contains(w.Body.String(), "template_slug") || strings.Contains(w.Body.String(), "group_id") {
+			t.Fatalf("answer names a template or group: %s", w.Body)
+		}
+	}
+	// No draft means the stored text.
+	w := do(meRulesRouter(repo, p, true), http.MethodPost, "/rules/explain", `{"probe":{"host":"a.example"}}`)
+	if w.Code != http.StatusOK || p.explainedDraft != nil {
+		t.Fatalf("no draft: %d, draft %v", w.Code, p.explainedDraft)
+	}
+}
+
+func TestExplainRulesLimits(t *testing.T) {
+	repo := &oneUserRepo{u: &domain.User{ID: 5, Role: domain.RoleUser}}
+	over := &fakePreviewer{allow: false, retry: 2 * time.Second}
+	if w := do(meRulesRouter(repo, over, true), http.MethodPost, "/rules/explain", explainBody); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" || over.explained != 0 {
+		t.Fatalf("over budget: %d %q", w.Code, w.Header().Get("Retry-After"))
+	}
+	busy := &fakePreviewer{allow: true, err: render.ErrPreviewBusy}
+	if w := do(meRulesRouter(repo, busy, true), http.MethodPost, "/rules/explain", explainBody); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "3" {
+		t.Fatalf("busy: %d %q", w.Code, w.Header().Get("Retry-After"))
+	}
+	big, _ := json.Marshal(map[string]any{"personal_rules": "- a\n" + strings.Repeat("# x\n", 20000), "probe": map[string]any{"host": "a.example"}})
+	ok := &fakePreviewer{allow: true}
+	if w := do(meRulesRouter(repo, ok, true), http.MethodPost, "/rules/explain", string(big)); w.Code != http.StatusBadRequest || ok.allowed != 0 || ok.explained != 0 {
+		t.Fatalf("oversized: %d allowed=%d explained=%d", w.Code, ok.allowed, ok.explained)
+	}
+}
+
+func TestExplainRulesMapsErrors(t *testing.T) {
+	repo := &oneUserRepo{u: &domain.User{ID: 5, Role: domain.RoleUser}}
+	unsupported := &fakePreviewer{allow: true, err: render.ErrExplainUnsupportedClient}
+	w := do(meRulesRouter(repo, unsupported, true), http.MethodPost, "/rules/explain", explainBody)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "explain_unsupported_client") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	bad := &fakePreviewer{allow: true, err: &domain.CodedValidationError{Code: "explain_host_required", Msg: "host required"}}
+	if w := do(meRulesRouter(repo, bad, true), http.MethodPost, "/rules/explain", explainBody); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "explain_host_required") {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

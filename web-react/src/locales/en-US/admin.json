@@ -2564,33 +2564,6 @@
         "answer_local": "Answer from this rule set's draft only, worked out in your browser.",
         "scope_short": "Runs the template's whole subscription, with your draft in place of the saved rule set.",
         "scope_note": "Walks the subscription a Mihomo client of this template gets, with your draft in place of the saved rule set. It doesn't look up DNS and doesn't follow a subscriber's own choice in a proxy group.",
-        "stale": "The draft or the values above have changed since this answer. Press Test to run it again.",
-        "goes_group_default": "Traffic goes to proxy group {{target}}. Its default choice is {{default}}; subscribers can change it in their client.",
-        "passed": "{{rule}} ({{where}}) matches, but its target is PASS, so it is skipped and matching continues.",
-        "warning": {
-          "draft_not_in_template": "This rule set isn't in the chosen template, so it is not part of the answer.",
-          "draft_disabled": "The draft is turned off, and a template skips a rule set that is off, so it is not part of the answer.",
-          "unconfirmed_lines": "Some of this user's lines on Passwall Node servers aren't confirmed yet. The real subscription leaves those lines out, so a rule that targets one may behave differently there."
-        },
-        "personal": {
-          "included": "This user's personal rules are included.",
-          "no_user": "No user is chosen, so personal rules aren't included.",
-          "not_in_template": "The template has no place for personal rules, so this user's personal rules are not part of the answer."
-        },
-        "via": {
-          "pass": "{{target}} can send matching on to the rules below (its current choice may be PASS). The rules below may apply.",
-          "rematch": "{{target}} leads to a Rematch outbound, which sends matching back to the rules. The rules below may apply.",
-          "udp_unsupported_proxy": "Over UDP, Mihomo skips a proxy that can't carry UDP and tries the next rule, so the rules below may apply.",
-          "unknown_target": "{{target}} isn't defined in the subscription, so Mihomo skips the rule and carries on. The rules below may apply."
-        },
-        "reason": {
-          "client_data": "Needs data from the client (GeoIP, GeoSite or a rule provider), so it can't be checked here.",
-          "resolve": "An IP rule: Mihomo resolves the domain here. Enter the resolved IP under More conditions for a definite result.",
-          "input": "Needs a condition that wasn't entered (see More conditions).",
-          "regex": "Has a regular expression that can't be run safely here.",
-          "sub_rule": "Jumps into a sub-rule, which can't be followed here.",
-          "unsupported": "A rule type that can't be evaluated here."
-        },
         "error": {
           "not_found": "The template or the user was not found. It may have been deleted; reload the page.",
           "unsupported_client": "This template isn't a Mihomo template, so it can't be tested.",

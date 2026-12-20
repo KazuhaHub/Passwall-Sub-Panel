@@ -477,6 +477,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 		// A POST only because it carries the draft: it renders and writes
 		// nothing, so it stays out of the audit like the admin previews.
 		previewPOST(userGroup, "/rules/check", userMe.CheckRules)
+		// Where would a connection go in my own subscription, with or without
+		// the rules I have not saved yet. Open to a read-only account too.
+		previewPOST(userGroup, "/rules/explain", userMe.ExplainRules)
 		// The caller's own address-family preference for the subscription
 		// (ADR 0045); open to every role like the rest of /user/me.
 		userGroup.PUT("/sub-address-family", userMe.PutSubAddressFamily)
