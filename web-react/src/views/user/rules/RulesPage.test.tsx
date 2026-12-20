@@ -402,6 +402,20 @@ describe('the "where does this go" test area', () => {
     expect(screen.getByText(/Traffic is sent directly/)).toBeTruthy()
   })
 
+  it('shows rule-set hits, which the user answer sends without a line number', async () => {
+    mount('- DOMAIN,stored.example,DIRECT')
+    // The answer a real panel gives: rule-set refs carry the set's name but no line.
+    api.post.mockResolvedValue({ data: answer({
+      also_matching: [{ source: 'rule_set', rule_set: 'Default Rules', rule: 'MATCH,Fish', target: 'Fish', status: 'unreachable' }],
+      also_matching_total: 1,
+      pass_skipped: [{ source: 'rule_set', rule_set: 'Default Rules', rule: 'DOMAIN,x,PASS', target: 'PASS' }],
+    }) })
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'a.example' } })
+    runTest()
+    expect(await screen.findByText('MATCH,Fish', { selector: 'code' })).toBeTruthy()
+    expect(screen.queryByText(/line undefined/i)).toBeNull()
+  })
+
   it('does not call the server for an address that is not one, and says why', async () => {
     mount('')
     fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'https://a.example/x' } })

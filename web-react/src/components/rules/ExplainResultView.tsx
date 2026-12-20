@@ -41,23 +41,28 @@ export function ExplainResultView({ t, response, draftSlug = '', draftName = '',
   const [allAlso, setAllAlso] = useState(false)
   const first = result.rule !== undefined ? (result as ExplainRuleRef) : null
 
+  // The admin answer always numbers a rule; the portal's answer omits the line for anything but
+  // the person's own rules (a rule-set line number tells them nothing they can open), so a missing
+  // line reads as 0, "no line to show".
+  const lineOf = (r: ExplainRuleRef) => r.line ?? 0
   const sourceLabel = (r: ExplainRuleRef) => (r.source === 'rule_set'
     ? t('common:ruleset.explain.source.rule_set', { name: r.rule_set === draftSlug ? (draftName || draftSlug) : r.rule_set })
     : t(`common:ruleset.explain.source.${r.source}`))
   // Only a line of this rule set can be opened here; the line is 1-based in the response and counted from 0 by the editor.
-  const own = (r: ExplainRuleRef) => r.source === 'rule_set' && r.rule_set === draftSlug && r.line > 0 && onJump !== undefined
+  const own = (r: ExplainRuleRef) => r.source === 'rule_set' && r.rule_set === draftSlug && lineOf(r) > 0 && onJump !== undefined
   const where = (r: ExplainRuleRef): ReactNode => {
-    const label = t('common:ruleset.explain.line', { line: r.line.toLocaleString() })
+    const line = lineOf(r)
+    const label = t('common:ruleset.explain.line', { line: line.toLocaleString() })
     return (
       <span className="flex flex-wrap items-center gap-x-1.5 text-xs">
         <span className="font-medium">{sourceLabel(r)}</span>
-        {r.line > 0 && r.source !== 'subscription_domain' && r.source !== 'node_addresses' && (
+        {line > 0 && r.source !== 'subscription_domain' && r.source !== 'node_addresses' && (
           <>
             <span aria-hidden className="text-muted-foreground">·</span>
             {r.source === 'personal' && onJumpPersonal
-              ? <button type="button" className="font-medium underline underline-offset-4" aria-label={t('common:ruleset.explain.go_to_line', { line: r.line.toLocaleString() })} onClick={() => onJumpPersonal(r.line)}>{label}</button>
+              ? <button type="button" className="font-medium underline underline-offset-4" aria-label={t('common:ruleset.explain.go_to_line', { line: line.toLocaleString() })} onClick={() => onJumpPersonal(line)}>{label}</button>
               : own(r)
-              ? <button type="button" className="font-medium underline underline-offset-4" aria-label={t('common:ruleset.explain.go_to_line', { line: r.line.toLocaleString() })} onClick={() => onJump!(r.line - 1)}>{label}</button>
+              ? <button type="button" className="font-medium underline underline-offset-4" aria-label={t('common:ruleset.explain.go_to_line', { line: line.toLocaleString() })} onClick={() => onJump!(line - 1)}>{label}</button>
               : <span className="text-muted-foreground">{label}</span>}
           </>
         )}
@@ -112,7 +117,7 @@ export function ExplainResultView({ t, response, draftSlug = '', draftName = '',
       )}
 
       {passed.map((p, i) => (
-        <p key={`p${i}`} className="text-xs text-muted-foreground">{t('common:ruleset.explain.server.passed', { rule: p.rule, where: p.line > 0 && p.source !== 'subscription_domain' && p.source !== 'node_addresses' ? `${sourceLabel(p)} · ${t('common:ruleset.explain.line', { line: p.line.toLocaleString() })}` : sourceLabel(p) })}</p>
+        <p key={`p${i}`} className="text-xs text-muted-foreground">{t('common:ruleset.explain.server.passed', { rule: p.rule, where: lineOf(p) > 0 && p.source !== 'subscription_domain' && p.source !== 'node_addresses' ? `${sourceLabel(p)} · ${t('common:ruleset.explain.line', { line: lineOf(p).toLocaleString() })}` : sourceLabel(p) })}</p>
       ))}
 
       {first ? (

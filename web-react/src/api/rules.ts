@@ -254,8 +254,8 @@ export interface ExplainRuleRef {
   source: ExplainSource
   /** The slug, for `source: 'rule_set'`. */
   rule_set?: string
-  /** 1-based, within the source; 0 when it could not be located. */
-  line: number
+  /** 1-based, within the source; 0 when it could not be located. Absent in the portal's answer for anything but the person's own rules. */
+  line?: number
   rule: string
   target: string
   reason?: ExplainReason
