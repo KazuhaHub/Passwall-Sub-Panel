@@ -88,7 +88,10 @@
     "ip_version_both": "One entry for each",
     "ip_version_hint": "A node without the chosen address keeps its original entry. The change takes effect at your next subscription update.",
     "ip_version_saved": "Saved",
-    "ip_version_failed": "The IP version could not be saved. Please try again."
+    "ip_version_failed": "The IP version could not be saved. Please try again.",
+    "rules_degraded": "Some of your personal rules are not in your subscription.",
+    "rules_degraded_all": "None of your personal rules are in your subscription.",
+    "rules_degraded_open": "Review your rules"
   },
   "actions": {
     "change_password": "Change password",
@@ -262,6 +265,12 @@
       "too_large": "The rules are too large to test.",
       "unsupported": "This subscription cannot be tested.",
       "failed": "The test could not run. Try again."
+    },
+    "degraded": {
+      "lines_title": "These lines are not in your subscription right now, as if they had never been written. Fix or remove them:",
+      "line": "Line {{line}}",
+      "all": "None of your personal rules are in your subscription right now, because the text cannot be read. Fix it and save.",
+      "all_render": "The subscription could not be built with your personal rules, so they are left out for now. Review them and save again."
     }
   },
   "emergency": {

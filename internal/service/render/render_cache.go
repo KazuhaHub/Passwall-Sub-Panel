@@ -336,6 +336,11 @@ func (s *Service) InvalidateUser(userID int64) {
 	if s != nil && s.cache != nil {
 		s.cache.clearUser(userID)
 	}
+	// The user's rules or lines changed: what the last render dropped may no
+	// longer be true, and the next render says so afresh.
+	if s != nil {
+		s.forgetDegradation(userID)
+	}
 }
 
 // InvalidateAll drops every rendered subscription variant. Incrementing the
@@ -344,5 +349,8 @@ func (s *Service) InvalidateUser(userID int64) {
 func (s *Service) InvalidateAll() {
 	if s != nil && s.cache != nil {
 		s.cache.clear()
+	}
+	if s != nil {
+		s.forgetAllDegradation()
 	}
 }

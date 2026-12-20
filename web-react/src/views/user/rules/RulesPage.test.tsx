@@ -423,6 +423,19 @@ describe('the "where does this go" test area', () => {
     expect(document.querySelector('li[data-line="3"]')!.className).toContain('ring-2')
   })
 
+  it('moves a skipped PASS rule to the draft\'s own line as well', async () => {
+    mount('')
+    api.post.mockResolvedValue({ data: answer({ pass_skipped: [{ source: 'personal', line: 1, rule: 'DOMAIN,skip.example,PASS' }] }) })
+    await goText()
+    type('\n\n- DOMAIN,skip.example,PASS\n- DOMAIN,b.example,DIRECT')
+    goList()
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'skip.example' } })
+    runTest()
+    const note = await screen.findByText(/target is PASS/)
+    expect(note.textContent).toMatch(/\b3\b/)
+    expect(note.textContent).not.toMatch(/\b1\b/)
+  })
+
   it('answers with the retry time on a 429, and keeps working read-only', async () => {
     mount('- DOMAIN,a.example,DIRECT', { can_edit_personal_rules: false, has_personal_rules: true })
     api.post.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '6' }, data: {} } })
@@ -446,5 +459,100 @@ describe('the "where does this go" test area', () => {
     expect(screen.queryByText(/changed since this answer/)).toBeNull()
     fireEvent.change(address(), { target: { value: 'c.example' } })
     expect(screen.getByText(/changed since this answer/)).toBeTruthy()
+  })
+})
+
+describe('personal rules the subscription has dropped', () => {
+  const lost = (over: Record<string, unknown> = {}) => ({ ...rulesContext, degraded: { all: false, lines: [{ line: 2, code: 'line_unavailable', client: 'mihomo' }, { line: 2, code: 'line_unavailable', client: 'sing-box' }], ...over } })
+
+  it('says which line is no longer in the subscription, once however many clients dropped it, and reveals it on click', async () => {
+    mount('- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,Gone', {}, lost())
+    const note = await screen.findByTestId('rules-degraded')
+    expect(within(note).getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(within(note).getByRole('button', { name: 'Line 2' }))
+    expect(document.querySelector('li[data-line="1"]')!.className).toContain('ring-2')
+    expect(note.textContent).toMatch(/not in your subscription/)
+  })
+
+  it('has a whole-set variant', async () => {
+    mount('- a', {}, lost({ all: true, code: 'yaml', lines: [] }))
+    expect((await screen.findByTestId('rules-degraded')).textContent).toMatch(/None of your personal rules/)
+  })
+
+  it('does not bring the notice back after a save moved the rules', async () => {
+    mount('- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,Gone\n- DOMAIN,c.example,DIRECT', {}, lost())
+    await screen.findByTestId('rules-degraded')
+    await goText()
+    type('- DOMAIN,a.example,DIRECT\n- DOMAIN,c.example,DIRECT')
+    // Typing hides it (the numbers would describe text that is gone); saving must not bring the old ones back.
+    expect(screen.queryByTestId('rules-degraded')).toBeNull()
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.queryByTestId('rules-degraded')).toBeNull()
+  })
+
+  it('ignores a context answer that was asked before a save and lands after it', async () => {
+    serve({ '/user/me/rules': { personal_rules: '- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,Gone' }, '/user/me/rules/context': lost() })
+    // The context request is held back; the rules themselves load at once.
+    let release: (v: { data: unknown }) => void = () => {}
+    const base = api.get.getMockImplementation()!
+    api.get.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url === '/user/me/rules/context') return new Promise(r => { release = r })
+      return base(url, ...rest)
+    })
+    mountMeRouted([{ path: '/user/me/rules', element: <RulesPage /> }], '/user/me/rules')
+    await goText()
+    type('- DOMAIN,a.example,DIRECT')
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true))
+    release({ data: lost() })
+    await new Promise(r => setTimeout(r, 20))
+    expect(screen.queryByTestId('rules-degraded')).toBeNull()
+  })
+
+  it('refreshes the profile after a save, so the card notice clears', async () => {
+    mount('- DOMAIN,a.example,DIRECT', {}, lost())
+    await goText()
+    type('- DOMAIN,c.example,DIRECT')
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    await waitFor(() => expect(api.get.mock.calls.filter(c => c[0] === '/user/me').length).toBeGreaterThan(1))
+  })
+
+  it('counts the blank lines above the rules when it points at a line', async () => {
+    mount('- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,Gone', {}, lost())
+    await screen.findByTestId('rules-degraded')
+    await goText()
+    type('\n\n- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,Gone')
+    goList()
+    fireEvent.click(within(await screen.findByTestId('rules-degraded')).getByRole('button', { name: 'Line 2' }))
+    expect(document.querySelector('li[data-line="3"]')!.className).toContain('ring-2')
+  })
+
+  it('says why when the whole set is left out: unreadable text, or a subscription that could not be built', async () => {
+    mount('- a', {}, lost({ all: true, code: 'yaml', lines: [] }))
+    expect((await screen.findByTestId('rules-degraded')).textContent).toMatch(/cannot be read/)
+  })
+
+  it('says it differently when the subscription could not be built with the rules', async () => {
+    mount('- a', {}, lost({ all: true, code: 'render', lines: [] }))
+    const note = (await screen.findByTestId('rules-degraded')).textContent ?? ''
+    expect(note).toMatch(/could not be built/)
+    expect(note).not.toMatch(/cannot be read/)
+  })
+
+  it('shows nothing when nothing was dropped', async () => {
+    mount('- DOMAIN,a.example,DIRECT', {}, { ...rulesContext, degraded: null })
+    await screen.findByText('a.example')
+    expect(screen.queryByTestId('rules-degraded')).toBeNull()
+  })
+
+  it('has the same words in both languages', () => {
+    for (const pack of [enUser, zhUser] as unknown as { rules: { degraded: Record<string, string> }, sub: Record<string, string> }[]) {
+      for (const k of ['line', 'all', 'all_render', 'lines_title']) expect(pack.rules.degraded[k], k).toBeTruthy()
+      for (const k of ['rules_degraded', 'rules_degraded_all', 'rules_degraded_open']) expect(pack.sub[k], k).toBeTruthy()
+    }
   })
 })

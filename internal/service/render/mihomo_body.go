@@ -26,6 +26,8 @@ type mihomoBodyInput struct {
 	// placeholders are resolved once per render: one of them is the current
 	// time, and two assemblies of one render must see the same value.
 	placeholders map[string]string
+	// degraded, when set, lets a personal rule that cannot be prepared be left out.
+	degraded *personalDegradation
 }
 
 func (in *mihomoBodyInput) compose(groups, common, personal, subRules string) string {
@@ -94,7 +96,7 @@ func (in *mihomoBodyInput) full() (string, error) {
 	for name := range configuredGroupNames(bundle.ProxyGroupMembers, bundle.ProxyGroupOptions) {
 		fixedNames[name] = true
 	}
-	personal, err := lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines, true)
+	personal, err := lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines, in.degraded, true)
 	if err != nil {
 		return "", err
 	}

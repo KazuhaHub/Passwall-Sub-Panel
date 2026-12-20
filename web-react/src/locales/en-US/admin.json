@@ -3979,7 +3979,10 @@
         "line_duplicate": "names a line that more than one entry answers to",
         "target_invalid": "the target cannot contain a comma or a line break",
         "rule": "cannot be read as a rule"
-      }
+      },
+      "degraded_all": "None of these rules are in the subscription, because the text cannot be read.",
+      "degraded_lines": "Lines {{lines}} are not in the subscription right now, as if they had never been written.",
+      "degraded_all_render": "The subscription could not be built with these rules, so they are left out for now."
     },
     "reconcile": {
       "trigger": "Reconcile",

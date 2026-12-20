@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -130,6 +131,7 @@ func (h *UserMeHandler) RulesContext(c *gin.Context) {
 		"builtins":       pc.Builtins,
 		"lines":          pc.Lines,
 		"placement":      pc.Placement,
+		"degraded":       pc.Degraded,
 	})
 }
 
@@ -219,4 +221,43 @@ func (h *UserMeHandler) ExplainRules(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// degradationReader is what the last subscription renders dropped from a
+// user's personal rules, held in memory by the render service.
+type degradationReader interface {
+	PersonalDegradationOf(userID int64) *render.PersonalDegradation
+}
+
+// DegradedFlag is the profile's short form of a degradation: whether all
+// personal rules were left out, or which lines of the user's text were (each
+// once, however many clients dropped it).
+type DegradedFlag struct {
+	All bool `json:"all"`
+	// Code says why when All: yaml (the text cannot be read) or anything else (the
+	// subscription could not be built with the rules).
+	Code  string `json:"code,omitempty"`
+	Lines []int  `json:"lines"`
+}
+
+// degradedFlag reads the flag for the profile. It never renders: the portal
+// asks on every visit, and a render per visit is not worth a notice.
+func degradedFlag(r degradationReader, userID int64) *DegradedFlag {
+	if r == nil {
+		return nil
+	}
+	d := r.PersonalDegradationOf(userID)
+	if d == nil || (!d.All && len(d.Lines) == 0) {
+		return nil
+	}
+	out := &DegradedFlag{All: d.All, Code: d.AllCode, Lines: []int{}}
+	seen := map[int]bool{}
+	for _, l := range d.Lines {
+		if !seen[l.Line] {
+			seen[l.Line] = true
+			out.Lines = append(out.Lines, l.Line)
+		}
+	}
+	sort.Ints(out.Lines)
+	return out
 }

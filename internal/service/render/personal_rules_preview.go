@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -39,6 +40,10 @@ type PersonalRulesContext struct {
 	// whose target is a line (an old habit) and suggest a group instead.
 	Lines     []string `json:"lines"`
 	Placement string   `json:"placement"`
+	// Degraded is what a subscription render leaves out of the STORED personal
+	// rules right now (see personal_degrade.go); nil when nothing, and always nil
+	// for a person with no personal rules, whose context costs no extra render.
+	Degraded *PersonalDegradation `json:"degraded"`
 }
 
 // PersonalRuleIssue is one reason a draft would not render.
@@ -106,6 +111,9 @@ func (s *Service) PersonalRulesContext(ctx context.Context, u *domain.User) (*Pe
 	}
 	for _, p := range doc.Proxies {
 		out.Lines = append(out.Lines, p.Name)
+	}
+	if strings.TrimSpace(u.PersonalRules) != "" {
+		out.Degraded = s.previewDegradation(ctx, u)
 	}
 	return out, nil
 }
@@ -182,4 +190,34 @@ func personalYAMLError(text string) *RuleTextError {
 		line, _ = strconv.Atoi(m[1])
 	}
 	return ruleTextError(RuleErrYAML, line, fmt.Errorf("parse subscription rule fragment: %w", err))
+}
+
+// previewDegradation renders the user's stored personal rules for both clients
+// the way /sub does (dropping what cannot be prepared) and returns what was
+// dropped, or nil. A client whose render fails for another reason, or has no
+// template, says nothing. Both renders run inside the caller's preview slot:
+// this is the cost of the portal asking: two renders (one per client), each
+// loading from the database once and building its body once, or twice when
+// nothing says which personal rule broke it (the retry rebuilds only the body).
+// Only someone who has personal rules pays it.
+func (s *Service) previewDegradation(ctx context.Context, u *domain.User) *PersonalDegradation {
+	total := &PersonalDegradation{Lines: []DroppedLine{}}
+	for _, ct := range []domain.ClientType{domain.ClientMihomo, domain.ClientSingBox} {
+		tpl, err := s.repos.Template.GetDefault(ctx, ct)
+		if err != nil || tpl == nil {
+			continue
+		}
+		pc := &previewContext{template: tpl, degrade: true}
+		if _, err := s.renderForContext(ctx, u, ct, pc); err != nil || pc.degradation == nil {
+			continue
+		}
+		if pc.degradation.All {
+			total.All, total.AllCode = true, pc.degradation.AllCode
+		}
+		total.Lines = append(total.Lines, pc.degradation.Lines...)
+	}
+	if !total.any() {
+		return nil
+	}
+	return total
 }

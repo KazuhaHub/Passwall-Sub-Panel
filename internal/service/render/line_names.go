@@ -452,9 +452,15 @@ func ruleTextError(code string, line int, err error) *RuleTextError {
 
 // preparePersonalRules is prepareRules for the user's own text: the same work,
 // with a failure marked so its line number can be corrected for the node
-// rules rendered in front of it.
-func (c *lineNameCatalog) preparePersonalRules(content string, fixed, available map[string]bool, rawPolicy ...bool) (string, error) {
-	out, err := c.prepareRules(content, fixed, available, rawPolicy...)
+// rules rendered in front of it. When deg is armed (a subscription render, see
+// personalDegradation) a rule that cannot be prepared is dropped, as if it had
+// never been written, instead of failing the render.
+func (c *lineNameCatalog) preparePersonalRules(content string, fixed, available map[string]bool, deg *personalDegradation, rawPolicy ...bool) (string, error) {
+	var drop func(*RuleTextError) bool
+	if deg.armed() {
+		drop = deg.drop
+	}
+	out, err := c.prepareRulesDropping(content, fixed, available, drop, rawPolicy...)
 	var te *RuleTextError
 	if errors.As(err, &te) {
 		te.Personal = true
@@ -463,6 +469,15 @@ func (c *lineNameCatalog) preparePersonalRules(content string, fixed, available 
 }
 
 func (c *lineNameCatalog) prepareRules(content string, fixed, available map[string]bool, rawPolicy ...bool) (string, error) {
+	return c.prepareRulesDropping(content, fixed, available, nil, rawPolicy...)
+}
+
+// prepareRulesDropping is prepareRules with an optional way out for a rule that
+// fails while being prepared: drop is told about the failure and, when it
+// returns true, that one rule is left out (a list item removed, or a text line
+// blanked) and the rest go on. Failures with no rule to point at (the text is
+// not YAML) are always returned.
+func (c *lineNameCatalog) prepareRulesDropping(content string, fixed, available map[string]bool, drop func(*RuleTextError) bool, rawPolicy ...bool) (string, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(content), &document); err != nil {
 		line := 0
@@ -471,25 +486,50 @@ func (c *lineNameCatalog) prepareRules(content string, fixed, available map[stri
 		}
 		return "", ruleTextError(RuleErrYAML, line, fmt.Errorf("parse subscription rule fragment: %w", err))
 	}
+	resolve := func(name string) (string, error) { return c.resolve(name, fixed, available) }
 	if len(document.Content) == 1 && document.Content[0].Kind == yaml.SequenceNode {
+		kept := document.Content[0].Content[:0:0]
+		dropped := false
 		for _, rule := range document.Content[0].Content {
 			if rule.Kind != yaml.ScalarNode {
-				return "", ruleTextError(RuleErrNotString, rule.Line, fmt.Errorf("subscription rule must be a string"))
+				te := ruleTextError(RuleErrNotString, rule.Line, fmt.Errorf("subscription rule must be a string"))
+				if drop != nil && drop(te) {
+					dropped = true
+					continue
+				}
+				return "", te
 			}
-			rewritten, err := rewriteRuleTarget(rule.Value, func(name string) (string, error) { return c.resolve(name, fixed, available) }, rawPolicy...)
+			rewritten, err := rewriteRuleTarget(rule.Value, resolve, rawPolicy...)
 			if err != nil {
-				return "", ruleTextError(RuleErrOther, rule.Line, err)
+				te := ruleTextError(RuleErrOther, rule.Line, err)
+				if drop != nil && drop(te) {
+					dropped = true
+					continue
+				}
+				return "", te
 			}
 			rule.Value = rewritten
+			kept = append(kept, rule)
 		}
+		if dropped && len(kept) == 0 {
+			// Every rule was dropped: an empty list marshals to "[]", which is not nothing. Only then: a list that
+			// was empty to begin with keeps its old output.
+			return "", nil
+		}
+		document.Content[0].Content = kept
 		raw, err := yaml.Marshal(&document)
 		return string(raw), err
 	}
 	lines := strings.Split(content, "\n")
 	for index, line := range lines {
-		rewritten, err := rewriteRuleTarget(line, func(name string) (string, error) { return c.resolve(name, fixed, available) }, rawPolicy...)
+		rewritten, err := rewriteRuleTarget(line, resolve, rawPolicy...)
 		if err != nil {
-			return "", ruleTextError(RuleErrOther, index+1, err)
+			te := ruleTextError(RuleErrOther, index+1, err)
+			if drop != nil && drop(te) {
+				lines[index] = ""
+				continue
+			}
+			return "", te
 		}
 		lines[index] = rewritten
 	}

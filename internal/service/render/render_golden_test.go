@@ -278,6 +278,11 @@ func renderGoldenScenarios() []goldenScenario {
 		{name: "personal-whitespace-only", shared: "- MATCH,国外媒体", personal: "  \n\n"},
 		{name: "personal-comment-only", shared: "- MATCH,国外媒体", personal: "# nothing yet\n"},
 		{name: "shared-empty", shared: "", personal: "- MATCH,DIRECT"},
+		// A site rule set that is an empty list. Alone its bytes are exactly those of a7ee79fe. Beside personal rules the
+		// template no longer parses, which used to be a 500 and is now the subscription without the personal rules (the
+		// generic retry of P4), the one deliberate difference.
+		{name: "shared-empty-list", shared: "[]", personal: "- MATCH,DIRECT"},
+		{name: "shared-empty-list-no-personal", shared: "[]"},
 		{name: "shared-comment-only", shared: "# nothing\n", personal: "- MATCH,DIRECT"},
 		{name: "shared-flow-sequence", shared: "['DOMAIN,a.example,国外媒体', 'MATCH,国外媒体']"},
 		{name: "shared-plain-lines", shared: "DOMAIN,a.example,国外媒体\nMATCH,国外媒体"},

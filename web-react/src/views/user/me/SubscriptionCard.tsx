@@ -32,13 +32,15 @@ const DECOY = 'https://subscription.example.invalid/0123456789abcdef0123456789ab
  * `maskSignal` changes whenever the profile is reloaded, which re-hides the link: after a credential reset the link is a
  * different one, and leaving the "shown" flag on would display the new secret the moment it arrives.
  */
-export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, ipVersion }: {
+export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, rulesDegraded, ipVersion }: {
   subUrl: string
   maskSignal: number
   /** Confirms, resets and reloads; the returned promise keeps the button busy until it is all done. */
   onReset: () => Promise<void>
   /** Opens the personal rules; absent when there is nothing to show there, and the button is then left out. */
   onOpenRules?: () => void
+  /** The subscription is leaving out some (or all) of the person's personal rules; a short notice with a way to the rules page. */
+  rulesDegraded?: { all: boolean }
   /** The IP version preference; absent when the server does not offer it, and the picker is then left out. */
   ipVersion?: { value: SubAddressFamily | ''; fallback: SubAddressFamily | ''; onChange: (next: SubAddressFamily | '') => Promise<void> }
 }) {
@@ -86,6 +88,12 @@ export function SubscriptionCard({ subUrl, maskSignal, onReset, onOpenRules, ipV
             <CopyButton value={subUrl} name={t('sub.title')} size="icon" />
           </div>
           <p className="mt-3 text-xs text-muted-foreground">{revealed ? t('sub.qr_hint') : t('sub.masked_hint')}</p>
+          {rulesDegraded && onOpenRules && (
+            <p data-testid="rules-degraded-note" className="mt-2 text-xs text-warning-ink">
+              {t(rulesDegraded.all ? 'sub.rules_degraded_all' : 'sub.rules_degraded')}{' '}
+              <button type="button" className="font-medium underline underline-offset-4" onClick={onOpenRules}>{t('sub.rules_degraded_open')}</button>
+            </p>
+          )}
           {/* The actions sit under the hint, in the column the taller QR frame leaves empty anyway, rather than in a footer band. */}
           <div className="mt-auto flex flex-wrap justify-end gap-1 pt-4">
             {onOpenRules && <Button variant="ghost" size="sm" onClick={onOpenRules}><IconRules />{t('actions.personal_rules')}</Button>}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { getMyRules, getMyRulesContext, updateMyRules, type RulesContext, type RulesServerError } from '@/api/me'
 import { confirm } from '@/components/ConfirmHost'
@@ -18,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges'
 import { IconArrowLeft } from '@/lib/icons'
+import { meKeys } from '@/query/keys'
 import { useMyProfile } from '@/query/me'
 import { useQueryScope } from '@/query/useQueryScope'
 import { canWriteField } from '@/utils/ruleset/scalar'
@@ -56,6 +58,7 @@ export default function RulesPage() {
   const { t: tc } = useTranslation('common')
   const scope = useQueryScope()
   const profileQuery = useMyProfile(scope)
+  const queryClient = useQueryClient()
   // Set when a save is refused with 403: the administrator switched self-service off after this page loaded.
   const [forbidden, setForbidden] = useState(false)
   const canEdit = !!profileQuery.data?.can_edit_personal_rules && !forbidden
@@ -91,10 +94,14 @@ export default function RulesPage() {
     return () => { live = false }
   }, [attempt])
 
+  // Counts successful saves. A context answer asked before a save describes the rules as they were then, so its
+  // `degraded` is dropped when a save has gone through since (the rest of it, groups and the like, is still good).
+  const saves = useRef(0)
   useEffect(() => {
     let live = true
+    const askedAt = saves.current
     getMyRulesContext()
-      .then(r => { if (live) setCtx(r) })
+      .then(r => { if (live) setCtx(saves.current === askedAt ? r : { ...r, degraded: null }) })
       .catch(e => { if (live && statusOf(e) === 429) pushSnack(t('rules.rate_limited', { seconds: retrySeconds(e) }), 'warning') })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t is stable per language and a change of it is no reason to ask again
@@ -155,6 +162,12 @@ export default function RulesPage() {
     go()
   }, [])
 
+  // What the subscription dropped from the STORED rules. Its line numbers are the stored text's, so it is shown only
+  // while the draft is still that text: after an edit the numbers would point at the wrong lines.
+  const degraded = ctx?.degraded
+  const degradedLines = degraded && !dirty
+    ? { all: degraded.all, lines: [...new Set(degraded.lines.map(l => l.line))].sort((a, b) => a - b) }
+    : null
   function showLine(line: number) {
     if (shown === 'text') { revealInText(line + 1); return }
     setHighlight(line)
@@ -209,6 +222,12 @@ export default function RulesPage() {
     try {
       await updateMyRules(next)
       setSaved(next)
+      // The server cleared what it had recorded as dropped when the rules were saved, so the notice from the context
+      // fetched before is about text that is gone. Cleared here rather than refetching the context (a preview render and
+      // a token); the next visit asks again. The profile's copy (the card on the overview, cached for 30 s) is refreshed.
+      saves.current += 1
+      setCtx(c => (c ? { ...c, degraded: null } : c))
+      void queryClient.invalidateQueries({ queryKey: meKeys.profile(scope) })
       // The server stores the trimmed text, so the box shows what is stored, but only if nothing was typed since the click:
       // otherwise the newer text stays, and stays unsaved. Trimming moves line numbers only when blank lines were cut off the
       // top, in which case the findings (which named the old numbers) go.
@@ -272,6 +291,20 @@ export default function RulesPage() {
               {doc.foreign.slice(0, 6).map(f => <li key={f.id}>{t('rules.foreign_line', { line: f.line + 1, why: t(`rules.foreign_reason.${f.reason}`) })}</li>)}
               {doc.foreign.length > 6 && <li>{t('rules.foreign_more', { count: doc.foreign.length - 6 })}</li>}
             </ul>
+          </Notice>
+        )}
+        {degradedLines && (
+          <Notice tone="warning" testId="rules-degraded">
+            {degradedLines.all ? <p>{t(degraded?.code === 'yaml' ? 'rules.degraded.all' : 'rules.degraded.all_render')}</p> : (
+              <div>
+                <p>{t('rules.degraded.lines_title')}</p>
+                <p className="mt-1 flex flex-wrap gap-2">
+                  {degradedLines.lines.map(n => (
+                    <button key={n} type="button" className="font-medium underline underline-offset-4" onClick={() => showLine(n - 1 + leadingBlankLines(draft))}>{t('rules.degraded.line', { line: n })}</button>
+                  ))}
+                </p>
+              </div>
+            )}
           </Notice>
         )}
         {ctx?.placement === 'absent' && <Notice tone="warning">{t('rules.placement_absent')}</Notice>}

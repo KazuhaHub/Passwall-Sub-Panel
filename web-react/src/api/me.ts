@@ -92,6 +92,8 @@ export interface MeProfile {
   can_edit_personal_rules: boolean
   /** The account has personal rules stored. Absent from an older server, where the rules button is always shown. */
   has_personal_rules?: boolean
+  /** What the last subscription renders left out of the personal rules (a line taken offline since they were saved); null when nothing. Read from memory on the server. */
+  personal_rules_degraded?: { all: boolean; code?: string; lines: number[] } | null
   /** totp_available: the admin has enabled 2FA panel-wide AND this account has a
    *  local password (SSO-only accounts can't enroll). totp_enabled: current state. */
   totp_available?: boolean
@@ -170,6 +172,8 @@ export interface RulesContext {
   /** Visible line names; only used to recognise a rule that targets a line. */
   lines: string[]
   placement: RulesPlacement
+  /** What a subscription render leaves out of the STORED rules right now; lines are 1-based in the stored text, one entry per client. */
+  degraded?: { all: boolean; code?: string; lines: { line: number; code: string; client: string }[] } | null
 }
 
 /** One preview render on the server; 429 when asked too often (the page reads Retry-After from the error). */

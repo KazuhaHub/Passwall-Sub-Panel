@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { User } from '@/api/types'
-import { getUserRules, updateUserRules } from '@/api/users'
+import { getUserRulesState, updateUserRules } from '@/api/users'
 import { AsyncButton } from '@/components/common/AsyncButton'
 import { confirm } from '@/components/ConfirmHost'
 import { LazyCodeEditor } from '@/components/LazyCodeEditor'
@@ -25,12 +25,13 @@ export function RulesDialog({ user, onClose }: { user: User; onClose: () => void
   const [saving, setSaving] = useState(false)
   // What a refused save said (400 personal_rules_invalid), for the text that was sent; cleared on the next edit.
   const [problems, setProblems] = useState<{ client: string; line: number; code: string }[]>([])
+  const [degraded, setDegraded] = useState<{ all: boolean; code?: string; lines: number[] } | null>(null)
   const dirty = text.trim() !== saved.trim()
 
   useEffect(() => {
     let live = true
-    getUserRules(user.id)
-      .then(v => { if (live) { setText(v); setSaved(v) } })
+    getUserRulesState(user.id)
+      .then(v => { if (live) { setText(v.text); setSaved(v.text); setDegraded(v.degraded) } })
       .catch(() => { /* reported by the request layer; the empty box would read as "no rules", so close */ if (live) onClose() })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
@@ -69,6 +70,11 @@ export function RulesDialog({ user, onClose }: { user: User; onClose: () => void
           ? <LoadingState />
           : <LazyCodeEditor language="plain" tabMovesFocus minRows={12} ariaLabel={t('users.rules.title', { upn: user.upn })} value={text}
               onChange={v => { setText(v); setProblems([]) }} placeholder={t('users.rules.placeholder')} />}
+        {degraded && !dirty && (
+          <p role="status" data-testid="rules-degraded-admin" className="text-sm text-warning-ink">
+            {degraded.all ? t(degraded.code === 'yaml' ? 'users.rules.degraded_all' : 'users.rules.degraded_all_render') : t('users.rules.degraded_lines', { lines: degraded.lines.join(', ') })}
+          </p>
+        )}
         {problems.length > 0 && (
           <div role="alert" data-testid="rules-server-errors" className="text-sm text-destructive">
             <p className="font-medium">{t('users.rules.errors_title')}</p>

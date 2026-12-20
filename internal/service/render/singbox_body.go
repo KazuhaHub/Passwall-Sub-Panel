@@ -32,6 +32,7 @@ type singBoxBodyInput struct {
 	lineOrigin     string
 	// placeholders are resolved once per render; see mihomoBodyInput.
 	placeholders map[string]string
+	degraded     *personalDegradation
 }
 
 // templateNames reads the outbound tags the template defines itself from a
@@ -106,7 +107,7 @@ func (in *singBoxBodyInput) full() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	personal, err := in.lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines)
+	personal, err := in.lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines, in.degraded)
 	if err != nil {
 		return "", err
 	}

@@ -705,7 +705,13 @@ func (h *AdminUserHandler) GetRules(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"personal_rules": u.PersonalRules})
+	// personal_rules_degraded is what the last subscription renders left out of
+	// these rules, for the dialog to show (read from memory, no render).
+	var reader degradationReader
+	if r, ok := h.previewer.(degradationReader); ok {
+		reader = r
+	}
+	c.JSON(http.StatusOK, gin.H{"personal_rules": u.PersonalRules, "personal_rules_degraded": degradedFlag(reader, u.ID)})
 }
 
 func (h *AdminUserHandler) PutRules(c *gin.Context) {
