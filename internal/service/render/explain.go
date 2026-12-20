@@ -50,6 +50,10 @@ type ExplainRequest struct {
 	UserID  int64
 	GroupID int64
 	Probe   rulematch.ProbeInput
+	// PersonalDraft, when set, is walked in place of the user's stored personal
+	// rules (UserID must be set). The caller trims and size-checks it exactly as
+	// a save would, so the lines reported are the stored text's lines.
+	PersonalDraft *string
 }
 
 // ExplainRuleRef points at one rule of the assembled subscription.
@@ -58,10 +62,13 @@ type ExplainRuleRef struct {
 	RuleSet string `json:"rule_set,omitempty"`
 	// Line is the 1-based line within the source (the rule set's content, the
 	// personal rules, the template); 0 when it could not be located.
-	Line   int    `json:"line"`
-	Rule   string `json:"rule"`
-	Target string `json:"target"`
-	Reason string `json:"reason,omitempty"` // undecided lines: why
+	Line int `json:"line"`
+	// RuleSetName is the rule set's display name (not serialised: the admin
+	// answer names the slug; ExplainOwnRoute shows the name).
+	RuleSetName string `json:"-"`
+	Rule        string `json:"rule"`
+	Target      string `json:"target"`
+	Reason      string `json:"reason,omitempty"` // undecided lines: why
 	// Status for lines below the first match: "unreachable" (the first match is
 	// final and nothing undecided stands above it) or "possible".
 	Status string `json:"status,omitempty"`
@@ -306,6 +313,7 @@ type explainEntry struct {
 	text    string
 	source  string
 	ruleSet string
+	setName string
 	line    int
 }
 
@@ -340,6 +348,9 @@ func (s *Service) ExplainRoute(ctx context.Context, req ExplainRequest) (*Explai
 		}
 		user = *found
 		resp.UserID, resp.PersonalRules = found.ID, "included"
+		if req.PersonalDraft != nil {
+			user.PersonalRules = *req.PersonalDraft
+		}
 	} else {
 		gid := req.GroupID
 		if gid <= 0 {
@@ -428,7 +439,7 @@ func (s *Service) ExplainRoute(ctx context.Context, req ExplainRequest) (*Explai
 				e.source = ruleSourceNodeAddresses
 				e.line = segs[current].count
 			default:
-				e.source, e.ruleSet = ruleSourceRuleSet, pc.segments[current-1].Slug
+				e.source, e.ruleSet, e.setName = ruleSourceRuleSet, pc.segments[current-1].Slug, pc.segments[current-1].Name
 			}
 		}
 		entries = append(entries, e)
@@ -440,6 +451,9 @@ func (s *Service) ExplainRoute(ctx context.Context, req ExplainRequest) (*Explai
 		var content string
 		switch {
 		case idx == 0:
+			// user.PersonalRules is the draft when one was given (set above),
+			// so the lines named are the draft's. The render dedents its copy;
+			// entryLines already reads an indented item.
 			content = user.PersonalRules
 		case pc.segments[idx-1].Kind == ruleSourceRuleSet:
 			content = pc.segments[idx-1].Content
@@ -476,7 +490,7 @@ func (s *Service) ExplainRoute(ctx context.Context, req ExplainRequest) (*Explai
 
 	ref := func(h rulematch.Hit) ExplainRuleRef {
 		e := entries[h.Index]
-		return ExplainRuleRef{Source: e.source, RuleSet: e.ruleSet, Line: e.line, Rule: e.text, Target: h.Target, Reason: string(h.Reason)}
+		return ExplainRuleRef{Source: e.source, RuleSet: e.ruleSet, RuleSetName: e.setName, Line: e.line, Rule: e.text, Target: h.Target, Reason: string(h.Reason)}
 	}
 	resp.TotalRules = len(entries)
 	resp.DefaultOutbound = "DIRECT"

@@ -10,7 +10,7 @@ const mount = (text: string, prof: Record<string, unknown> = {}, context: unknow
   serve({ '/user/me/rules': { personal_rules: text }, '/user/me/rules/context': context }, prof)
   return mountMeRouted([{ path: '/user/me/rules', element: <RulesPage /> }], '/user/me/rules')
 }
-const textBox = () => screen.getByRole('textbox') as HTMLTextAreaElement
+const textBox = () => screen.getByRole('textbox', { name: 'My personal rules' }) as HTMLTextAreaElement
 const goText = async () => { fireEvent.click(await screen.findByRole('tab', { name: 'Text' })); return textBox() }
 const goList = () => fireEvent.click(screen.getByRole('tab', { name: 'List' }))
 const type = (value: string) => fireEvent.change(textBox(), { target: { value } })
@@ -374,5 +374,91 @@ describe('the rules page with the subscription\'s context', () => {
     save()
     await waitFor(() => expect(api.put).toHaveBeenCalled())
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})
+
+const answer = (over: Record<string, unknown> = {}) => ({
+  client_type: 'mihomo', personal_rules: 'included', probe: { host: 'a.example', network: 'tcp', port: 443 }, total_rules: 10, default_outbound: 'DIRECT',
+  result: { state: 'matched', certain: true, source: 'personal', line: 2, rule: 'DOMAIN,a.example,DIRECT', target: 'DIRECT' },
+  branches: [], branches_total: 0, also_matching: [], also_matching_total: 0, ...over,
+})
+const address = () => screen.getByLabelText('Address') as HTMLInputElement
+const runTest = () => fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+const explainCalls = () => api.post.mock.calls.filter(c => c[0] === '/user/me/rules/explain')
+
+describe('the "where does this go" test area', () => {
+  it('asks only when Test is clicked, and sends the unsaved draft with the connection', async () => {
+    mount('- DOMAIN,stored.example,DIRECT')
+    api.post.mockResolvedValue({ data: answer() })
+    await goText()
+    type('- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,REJECT')
+    fireEvent.change(address(), { target: { value: 'A.example' } })
+    fireEvent.change(screen.getByLabelText('Port'), { target: { value: '8443' } })
+    expect(explainCalls()).toHaveLength(0)
+    runTest()
+    await waitFor(() => expect(explainCalls()).toHaveLength(1))
+    expect(explainCalls()[0][1]).toEqual({ personal_rules: '- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,REJECT', probe: { host: 'a.example', network: 'tcp', port: 8443 } })
+    expect(await screen.findByText('DOMAIN,a.example,DIRECT', { selector: 'code' })).toBeTruthy()
+    expect(screen.getByText(/Traffic is sent directly/)).toBeTruthy()
+  })
+
+  it('shows rule-set hits, which the user answer sends without a line number', async () => {
+    mount('- DOMAIN,stored.example,DIRECT')
+    // The answer a real panel gives: rule-set refs carry the set's name but no line.
+    api.post.mockResolvedValue({ data: answer({
+      also_matching: [{ source: 'rule_set', rule_set: 'Default Rules', rule: 'MATCH,Fish', target: 'Fish', status: 'unreachable' }],
+      also_matching_total: 1,
+      pass_skipped: [{ source: 'rule_set', rule_set: 'Default Rules', rule: 'DOMAIN,x,PASS', target: 'PASS' }],
+    }) })
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'a.example' } })
+    runTest()
+    expect(await screen.findByText('MATCH,Fish', { selector: 'code' })).toBeTruthy()
+    expect(screen.queryByText(/line undefined/i)).toBeNull()
+  })
+
+  it('does not call the server for an address that is not one, and says why', async () => {
+    mount('')
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'https://a.example/x' } })
+    runTest()
+    expect(await screen.findByText(/Enter a domain or an IP address, without a URL/)).toBeTruthy()
+    expect(explainCalls()).toHaveLength(0)
+  })
+
+  it('points a personal-rule hit at the person\'s own line, past the blank lines the save would cut', async () => {
+    mount('')
+    // The server numbers the trimmed text: its line 2 is the draft's line 4 (two blank lines on top).
+    api.post.mockResolvedValue({ data: answer({ result: { state: 'matched', certain: true, source: 'personal', line: 2, rule: 'DOMAIN,b.example,DIRECT', target: 'DIRECT' } }) })
+    await goText()
+    type('\n\n- DOMAIN,a.example,DIRECT\n- DOMAIN,b.example,DIRECT')
+    goList()
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'b.example' } })
+    runTest()
+    fireEvent.click(await screen.findByRole('button', { name: 'Go to line 4' }))
+    expect(document.querySelector('li[data-line="3"]')!.className).toContain('ring-2')
+  })
+
+  it('answers with the retry time on a 429, and keeps working read-only', async () => {
+    mount('- DOMAIN,a.example,DIRECT', { can_edit_personal_rules: false, has_personal_rules: true })
+    api.post.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '6' }, data: {} } })
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'a.example' } })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    runTest()
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Too many checks in a short time. Try again in 6 s.', 'warning'))
+    api.post.mockResolvedValue({ data: answer() })
+    runTest()
+    expect(await screen.findByText(/Traffic is sent directly/)).toBeTruthy()
+    // What was asked is the stored text, since a read-only page has nothing else.
+    expect(explainCalls()[1][1]).toMatchObject({ personal_rules: '- DOMAIN,a.example,DIRECT' })
+  })
+
+  it('says the answer is old once the draft or the address changes', async () => {
+    mount('- DOMAIN,a.example,DIRECT')
+    api.post.mockResolvedValue({ data: answer() })
+    fireEvent.change(await screen.findByLabelText('Address'), { target: { value: 'a.example' } })
+    runTest()
+    await screen.findByText(/Traffic is sent directly/)
+    expect(screen.queryByText(/changed since this answer/)).toBeNull()
+    fireEvent.change(address(), { target: { value: 'c.example' } })
+    expect(screen.getByText(/changed since this answer/)).toBeTruthy()
   })
 })

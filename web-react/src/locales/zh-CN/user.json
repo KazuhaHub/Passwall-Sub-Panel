@@ -249,7 +249,20 @@
     "rate_limited": "检查太频繁，请 {{seconds}} 秒后再试。",
     "placement_absent": "订阅模板没有使用个人规则，所以你在这里的修改不会生效。请联系管理员。",
     "example": "- DOMAIN-SUFFIX,openai.com,{{group}}\n- DOMAIN-KEYWORD,github,{{group}}\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-    "not_built": "未保存：用这段文字无法生成你的订阅，请看上方列出的问题。"
+    "not_built": "未保存：用这段文字无法生成你的订阅，请看上方列出的问题。",
+    "test": {
+      "title": "测试去向",
+      "hint": "输入域名或 IP，看哪条规则最先命中、流量去哪里。用的是上面的规则，不管保存与否。",
+      "address": "地址",
+      "address_placeholder": "域名或 IP",
+      "port": "端口",
+      "network": "网络",
+      "run": "测试",
+      "empty": "点“测试”，看第一条命中的规则。",
+      "too_large": "规则太大，无法测试。",
+      "unsupported": "这份订阅无法测试。",
+      "failed": "测试没能运行，请再试一次。"
+    }
   },
   "trend": {
     "title": "流量趋势",

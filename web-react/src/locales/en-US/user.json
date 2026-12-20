@@ -249,7 +249,20 @@
     "rate_limited": "Too many checks in a short time. Try again in {{seconds}} s.",
     "placement_absent": "The subscription template does not use personal rules, so what you change here will not take effect. Contact an administrator.",
     "example": "- DOMAIN-SUFFIX,openai.com,{{group}}\n- DOMAIN-KEYWORD,github,{{group}}\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-    "not_built": "Not saved: your subscription cannot be built with this text. See what is listed above."
+    "not_built": "Not saved: your subscription cannot be built with this text. See what is listed above.",
+    "test": {
+      "title": "Test where traffic goes",
+      "hint": "Type a domain or an IP to see which rule decides it and where it goes, using the rules as they are above, saved or not.",
+      "address": "Address",
+      "address_placeholder": "Domain or IP",
+      "port": "Port",
+      "network": "Network",
+      "run": "Test",
+      "empty": "Press Test to see which rule matches first.",
+      "too_large": "The rules are too large to test.",
+      "unsupported": "This subscription cannot be tested.",
+      "failed": "The test could not run. Try again."
+    }
   },
   "emergency": {
     "title": "Emergency access",

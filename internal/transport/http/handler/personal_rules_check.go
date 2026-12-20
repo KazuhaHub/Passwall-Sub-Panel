@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/rulematch"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/render"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/user"
@@ -20,6 +21,7 @@ import (
 // editor needs, the render check, and the per-user preview budget.
 type rulesPreviewer interface {
 	PersonalRulesContext(ctx context.Context, u *domain.User) (*render.PersonalRulesContext, error)
+	ExplainOwnRoute(ctx context.Context, u *domain.User, draft *string, probe rulematch.ProbeInput) (*render.UserExplainResponse, error)
 	CheckPersonalRules(ctx context.Context, u *domain.User, draft string) ([]render.PersonalRuleIssue, error)
 	AllowPreview(userID int64) (time.Duration, bool)
 }
@@ -165,4 +167,56 @@ func (h *UserMeHandler) CheckRules(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": len(issues) == 0, "errors": issues})
+}
+
+// ExplainRules is POST /api/user/me/rules/explain: where would this connection
+// go in MY subscription, optionally with the rules I have typed but not saved.
+// The account is the session's and the template is the default Mihomo one; a
+// user_id, group_id or template_slug in the body is not read (the struct does
+// not have them). A read-only account may test: it changes nothing. One preview
+// render, so it spends a token and a slot, and the draft is trimmed and
+// size-checked exactly as a save would.
+func (h *UserMeHandler) ExplainRules(c *gin.Context) {
+	u, _ := h.loadRulesCaller(c)
+	if u == nil {
+		return
+	}
+	var req struct {
+		PersonalRules *string         `json:"personal_rules"`
+		Probe         explainProbeDTO `json:"probe"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		if middleware.AbortBodyTooLarge(c, err) {
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	var draft *string
+	if req.PersonalRules != nil {
+		text := user.TrimPersonalRules(*req.PersonalRules)
+		if err := user.CheckPersonalRulesSize(text); err != nil {
+			respondError(c, err)
+			return
+		}
+		draft = &text
+	}
+	if h.previewer == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Rule preview unavailable"})
+		return
+	}
+	if retry, ok := h.previewer.AllowPreview(u.ID); !ok {
+		respondRulesThrottled(c, retry)
+		return
+	}
+	out, err := h.previewer.ExplainOwnRoute(c.Request.Context(), u, draft, rulematch.ProbeInput(req.Probe))
+	if err != nil {
+		if errors.Is(err, render.ErrExplainUnsupportedClient) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "explain_unsupported_client"})
+			return
+		}
+		respondPreviewError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
 }

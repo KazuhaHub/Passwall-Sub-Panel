@@ -25,6 +25,7 @@ import { appendRule, duplicateLine, editRule, moveLine, removeLine } from '@/uti
 import { parseDoc, serializeDoc, type Doc } from '@/utils/ruleset/parse'
 import { useMeT } from '../me/useMeT'
 import { IssueBar } from './IssueBar'
+import { RouteTest } from './RouteTest'
 import { RulesList, type QuickKind } from './RulesList'
 import { collectIssues, leadingBlankLines, serverIssues, trimRules, type Issue } from './rulesIssues'
 
@@ -154,11 +155,12 @@ export default function RulesPage() {
     go()
   }, [])
 
-  function show(i: Issue) {
-    if (shown === 'text') { revealInText(i.line + 1); return }
-    setHighlight(i.line)
-    listBox.current?.querySelector(`[data-line="${i.line}"]`)?.scrollIntoView?.({ block: 'center' })
+  function showLine(line: number) {
+    if (shown === 'text') { revealInText(line + 1); return }
+    setHighlight(line)
+    listBox.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView?.({ block: 'center' })
   }
+  const show = (i: Issue) => showLine(i.line)
 
   function guarded(edit: () => void) {
     try { edit() } catch { pushSnack(t('rules.edit_failed'), 'error') }
@@ -295,6 +297,9 @@ export default function RulesPage() {
           </div>
         )}
       </div>
+
+      {/* Open to a read-only account too: it changes nothing, and it asks only when Test is clicked. */}
+      <div className="mt-4"><RouteTest t={t} draft={draft} onShowLine={showLine} /></div>
 
       {dialog && (() => {
         if (dialog.mode === 'add') {

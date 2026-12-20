@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/rulematch"
 )
 
 // The editor keeps a list that is indented as a whole exactly as typed. yaml.v3
@@ -75,5 +76,30 @@ func TestDedentPersonalRules(t *testing.T) {
 		if strings.Count(dedentPersonalRules(c.in), "\n") != strings.Count(c.in, "\n") {
 			t.Errorf("%q: a line was added or removed", c.in)
 		}
+	}
+}
+
+func strp(s string) *string { return &s }
+
+// A draft replaces the stored personal rules for the walk, and the lines it
+// reports are the draft's own, indent or not.
+func TestExplainPersonalDraftReplacesStoredRules(t *testing.T) {
+	rs := ruleSet("common", "- MATCH,G", direct("G"))
+	s, u := explainFixture(t, rs)
+	u.PersonalRules = "- DOMAIN,old.example,REJECT"
+	draft := "  - DOMAIN,skip.example,DIRECT\n  - DOMAIN,new.example,DIRECT"
+
+	got := explain(t, s, ExplainRequest{UserID: u.ID, PersonalDraft: strp(draft), Probe: rulematch.ProbeInput{Host: "new.example", Port: 443}})
+	if r := got.Result; r.Source != "personal" || r.Line != 2 || r.Target != "DIRECT" || r.Rule != "DOMAIN,new.example,DIRECT" {
+		t.Fatalf("draft not walked: %+v", r)
+	}
+	got = explain(t, s, ExplainRequest{UserID: u.ID, PersonalDraft: strp(draft), Probe: rulematch.ProbeInput{Host: "old.example", Port: 443}})
+	if r := got.Result; r.Source == "personal" {
+		t.Fatalf("the stored text was still walked: %+v", r)
+	}
+	// Without a draft the stored text is what is walked, as before.
+	got = explain(t, s, ExplainRequest{UserID: u.ID, Probe: rulematch.ProbeInput{Host: "old.example", Port: 443}})
+	if r := got.Result; r.Source != "personal" || r.Target != "REJECT" {
+		t.Fatalf("stored text: %+v", r)
 	}
 }

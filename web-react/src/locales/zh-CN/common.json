@@ -368,6 +368,71 @@
       "edit_title": "编辑规则",
       "col_target": "去向",
       "add_rule": "添加规则"
+    },
+    "explain": {
+      "action": {
+        "DIRECT": "直连",
+        "REJECT": "被拒绝",
+        "REJECT-DROP": "被丢弃"
+      },
+      "also_matching": "另有 {{count}} 条规则也能匹配，但排在后面不会生效：",
+      "also_may_apply": "另有 {{count}} 条规则也能匹配，可能会生效：",
+      "branch_else": "若它们都没有命中，继续向下：",
+      "branch_if_match": "若命中 → {{target}}",
+      "continues_title": "这条规则可能不是最终结果",
+      "go_to_line": "转到第 {{line}} 行",
+      "goes_builtin": "流量{{action}}。",
+      "goes_group": "流量交给代理组 {{target}}。",
+      "more_count": "还有 {{count}} 条",
+      "no_certain": "没有一条规则能确定命中。",
+      "no_match": "没有规则命中，Mihomo 会直连。",
+      "uncertain_body": "下列规则无法在这里判断，其中任何一条都可能先命中：",
+      "uncertain_title": "结果不确定",
+      "source": {
+        "personal": "个人规则",
+        "subscription_domain": "DIRECT 订阅域名规则",
+        "node_addresses": "DIRECT 节点地址规则",
+        "rule_set": "规则集 {{name}}",
+        "template": "配置方案"
+      },
+      "server": {
+        "stale": "草稿或上面的内容在得出这个结果之后已更改。点击“测试”重新运行。",
+        "passed": "{{rule}}（{{where}}）命中，但目标是 PASS，会被跳过并继续匹配。",
+        "reason": {
+          "client_data": "需要客户端的数据（GeoIP、GeoSite 或规则提供者），此处无法判断。",
+          "resolve": "IP 规则：Mihomo 会在此处解析域名。在“更多条件”里填写解析得到的 IP 可得到确定结果。",
+          "input": "需要一个没有填写的条件（见“更多条件”）。",
+          "regex": "含有无法在此安全运行的正则表达式。",
+          "sub_rule": "会跳转到子规则，此处无法跟进。",
+          "unsupported": "此处无法判断的规则类型。"
+        },
+        "via": {
+          "pass": "{{target}} 可能把匹配继续交给下面的规则（它当前的选择可能是 PASS）。下面的规则也可能生效。",
+          "rematch": "{{target}} 会走到 Rematch 出站，把匹配交回规则列表。下面的规则也可能生效。",
+          "udp_unsupported_proxy": "走 UDP 时，Mihomo 会跳过不支持 UDP 的代理并尝试下一条规则，所以下面的规则也可能生效。",
+          "unknown_target": "订阅中没有定义 {{target}}，Mihomo 会跳过这条规则继续匹配。下面的规则也可能生效。"
+        },
+        "warning": {
+          "draft_not_in_template": "本规则集不在所选配置方案中，因此不参与这个结果。",
+          "draft_disabled": "草稿处于关闭状态，而配置方案会跳过关闭的规则集，因此不参与这个结果。",
+          "unconfirmed_lines": "该用户在 Passwall Node 服务器上的部分线路尚未确认。实际订阅会省略这些线路，所以指向它们的规则在那里的表现可能不同。"
+        },
+        "personal": {
+          "included": "已包含该用户的个人规则。",
+          "no_user": "没有选择用户，因此不含个人规则。",
+          "not_in_template": "该配置方案没有放置个人规则的位置，因此该用户的个人规则不参与这个结果。"
+        },
+        "goes_group_default": "流量交给代理组 {{target}}；该组默认选择 {{default}}，订阅用户可以在客户端更改。"
+      },
+      "line": "第 {{line}} 行",
+      "problem": {
+        "address_invalid": "请输入域名或 IP，不要带网址、端口或空格",
+        "port_invalid": "端口必须是 0 到 65535 的数字",
+        "resolved_invalid": "解析得到的 IP 格式不正确",
+        "src_invalid": "来源端口或来源 IP 格式不正确",
+        "address_empty": "请输入域名或 IP",
+        "address_idn": "请输入域名的 punycode（xn--）形式，含非 ASCII 字符的域名无法在这里判断"
+      }
     }
   }
 }
