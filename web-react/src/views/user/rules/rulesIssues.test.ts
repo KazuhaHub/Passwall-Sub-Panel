@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseDoc } from '@/utils/ruleset/parse'
-import { collectIssues, trimRules } from './rulesIssues'
+import { collectIssues, leadingBlankLines, nearestGroup, serverIssues, trimRules, type TargetContext } from './rulesIssues'
 
 const issues = (s: string) => collectIssues(parseDoc(s))
 
@@ -69,5 +69,52 @@ const TRIM_CASES: [string, string, string][] = [
 describe('trimRules', () => {
   it.each(TRIM_CASES)('%s', (_name, input, want) => {
     expect(trimRules(input)).toBe(want)
+  })
+})
+
+describe('what the subscription knows about targets', () => {
+  const targets: TargetContext = { groups: ['Proxy', '🎬 Media'], builtins: ['DIRECT', 'REJECT'], lines: ['Tokyo'] }
+  const found = (s: string) => collectIssues(parseDoc(s), targets)
+
+  it('says nothing about a group, a built-in, or any target while the subscription is not known', () => {
+    expect(found('- DOMAIN,a.example,Proxy\n- DOMAIN,b.example,DIRECT\n')).toEqual([])
+    expect(collectIssues(parseDoc('- DOMAIN,a.example,Nowhere\n'))).toEqual([])
+  })
+
+  it('warns that an unknown target creates a group, and names the nearest existing one', () => {
+    expect(found('- DOMAIN,a.example,Proxxy\n')).toEqual([{ severity: 'warning', code: 'target_new', line: 0, name: 'Proxxy', near: 'Proxy' }])
+    expect(found('- DOMAIN,a.example,Gaming\n')).toEqual([{ severity: 'warning', code: 'target_new', line: 0, name: 'Gaming', near: undefined }])
+  })
+
+  it('notes a target that is a line and suggests a group, without asking for confirmation', () => {
+    expect(found('- DOMAIN,a.example,Tokyo\n')).toEqual([{ severity: 'info', code: 'target_line', line: 0, name: 'Tokyo' }])
+  })
+
+  it('finds the nearest group by case, containment or a few edits, and by nothing else', () => {
+    expect(nearestGroup('proxy', ['Proxy'])).toBe('Proxy')
+    expect(nearestGroup('Media', ['🎬 Media'])).toBe('🎬 Media')
+    expect(nearestGroup('Prxy', ['Proxy', 'Other'])).toBe('Proxy')
+    expect(nearestGroup('Gaming', ['Proxy'])).toBeNull()
+    expect(nearestGroup('', ['Proxy'])).toBeNull()
+  })
+})
+
+describe('the server\'s findings', () => {
+  it('count from the trimmed text, so the blank lines cut off the top are added back', () => {
+    expect(leadingBlankLines('\n \n- a')).toBe(2)
+    expect(leadingBlankLines('- a')).toBe(0)
+    expect(serverIssues([{ client: 'mihomo', line: 2, code: 'not_string' }], 2)).toEqual([
+      { severity: 'blocking', code: 'server', line: 3, serverCode: 'not_string', clients: ['mihomo'] },
+    ])
+  })
+
+  it('are one finding when both clients fail on the same line, and keep a line-less one', () => {
+    const found = serverIssues([
+      { client: 'mihomo', line: 1, code: 'yaml' }, { client: 'sing-box', line: 1, code: 'yaml' }, { client: 'sing-box', line: 0, code: 'rule' },
+    ], 0)
+    expect(found).toEqual([
+      { severity: 'blocking', code: 'server', line: -1, serverCode: 'rule', clients: ['sing-box'] },
+      { severity: 'blocking', code: 'server', line: 0, serverCode: 'yaml', clients: ['mihomo', 'sing-box'] },
+    ])
   })
 })

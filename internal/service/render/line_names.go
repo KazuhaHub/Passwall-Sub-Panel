@@ -3,9 +3,12 @@ package render
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -182,7 +185,7 @@ func (c *lineNameCatalog) resolve(name string, fixed, available map[string]bool)
 	}
 	if _, internal := c.lines[name]; internal {
 		if !available[name] {
-			return "", fmt.Errorf("unavailable subscription line %q", c.lines[name].base)
+			return "", &lineRefError{code: RuleErrLineUnavailable, msg: fmt.Sprintf("unavailable subscription line %q", c.lines[name].base)}
 		}
 		return name, nil
 	}
@@ -194,11 +197,11 @@ func (c *lineNameCatalog) resolve(name string, fixed, available map[string]bool)
 			identities = append(identities, fmt.Sprintf("%d:%s", line.nodeID, line.variantID()))
 		}
 		sort.Strings(identities)
-		return "", fmt.Errorf("ambiguous subscription line %q (%s); use an explicit line reference", name, strings.Join(identities, ", "))
+		return "", &lineRefError{code: RuleErrLineDuplicate, msg: fmt.Sprintf("ambiguous subscription line %q (%s); use an explicit line reference", name, strings.Join(identities, ", "))}
 	}
 	if len(aliases) == 1 {
 		if !available[aliases[0]] {
-			return "", fmt.Errorf("unavailable subscription line %q", name)
+			return "", &lineRefError{code: RuleErrLineUnavailable, msg: fmt.Sprintf("unavailable subscription line %q", name)}
 		}
 		return aliases[0], nil
 	}
@@ -401,19 +404,81 @@ func ruleFieldSpans(line string) [][2]int {
 	return append(spans, [2]int{start, len(line)})
 }
 
+// Stable codes of a RuleTextError. The page maps them to its own wording; the
+// message is only the server's English text for logs and API readers.
+const (
+	RuleErrYAML            = "yaml"             // the text is not valid YAML
+	RuleErrNotString       = "not_string"       // a YAML list item that is not a string
+	RuleErrLineUnavailable = "line_unavailable" // names a subscription line that is stopped or deleted
+	RuleErrLineDuplicate   = "line_duplicate"   // names a line that more than one entry answers to
+	RuleErrTarget          = "target_invalid"   // the target cannot be written into a rule
+	RuleErrOther           = "rule"
+)
+
+// lineRefError is a resolve failure that knows its code, so prepareRules can
+// report it without parsing the message.
+type lineRefError struct{ code, msg string }
+
+func (e *lineRefError) Error() string { return e.msg }
+
+// RuleTextError is a rule text that cannot be prepared, with where in the text.
+// Error() is exactly the message prepareRules always returned, so what site
+// rules (and every errors.Is / log reader) see is unchanged; Code and Line are
+// for the personal-rules check. Line is 1-based in the text prepareRules was
+// given, 0 when unknown.
+type RuleTextError struct {
+	Code string
+	Line int
+	// Personal is set for the user's own text; Line is then corrected for the
+	// rules the render prepends (see previewContext.personalOffset).
+	Personal bool
+	err      error
+}
+
+func (e *RuleTextError) Error() string { return e.err.Error() }
+func (e *RuleTextError) Unwrap() error { return e.err }
+
+var yamlLineRE = regexp.MustCompile(`line (\d+)`)
+
+func ruleTextError(code string, line int, err error) *RuleTextError {
+	var ref *lineRefError
+	if errors.As(err, &ref) {
+		code = ref.code
+	} else if code == RuleErrOther && strings.Contains(err.Error(), "cannot contain a comma or newline") {
+		code = RuleErrTarget
+	}
+	return &RuleTextError{Code: code, Line: line, err: err}
+}
+
+// preparePersonalRules is prepareRules for the user's own text: the same work,
+// with a failure marked so its line number can be corrected for the node
+// rules rendered in front of it.
+func (c *lineNameCatalog) preparePersonalRules(content string, fixed, available map[string]bool, rawPolicy ...bool) (string, error) {
+	out, err := c.prepareRules(content, fixed, available, rawPolicy...)
+	var te *RuleTextError
+	if errors.As(err, &te) {
+		te.Personal = true
+	}
+	return out, err
+}
+
 func (c *lineNameCatalog) prepareRules(content string, fixed, available map[string]bool, rawPolicy ...bool) (string, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(content), &document); err != nil {
-		return "", fmt.Errorf("parse subscription rule fragment: %w", err)
+		line := 0
+		if m := yamlLineRE.FindStringSubmatch(err.Error()); m != nil {
+			line, _ = strconv.Atoi(m[1])
+		}
+		return "", ruleTextError(RuleErrYAML, line, fmt.Errorf("parse subscription rule fragment: %w", err))
 	}
 	if len(document.Content) == 1 && document.Content[0].Kind == yaml.SequenceNode {
 		for _, rule := range document.Content[0].Content {
 			if rule.Kind != yaml.ScalarNode {
-				return "", fmt.Errorf("subscription rule must be a string")
+				return "", ruleTextError(RuleErrNotString, rule.Line, fmt.Errorf("subscription rule must be a string"))
 			}
 			rewritten, err := rewriteRuleTarget(rule.Value, func(name string) (string, error) { return c.resolve(name, fixed, available) }, rawPolicy...)
 			if err != nil {
-				return "", err
+				return "", ruleTextError(RuleErrOther, rule.Line, err)
 			}
 			rule.Value = rewritten
 		}
@@ -424,7 +489,7 @@ func (c *lineNameCatalog) prepareRules(content string, fixed, available map[stri
 	for index, line := range lines {
 		rewritten, err := rewriteRuleTarget(line, func(name string) (string, error) { return c.resolve(name, fixed, available) }, rawPolicy...)
 		if err != nil {
-			return "", err
+			return "", ruleTextError(RuleErrOther, index+1, err)
 		}
 		lines[index] = rewritten
 	}

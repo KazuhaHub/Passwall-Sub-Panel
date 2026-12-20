@@ -172,7 +172,6 @@
   "rules": {
     "readonly_hint": "Self-service editing has been disabled by an administrator. This view is read-only; contact an administrator to request changes.",
     "title": "My personal rules",
-    "placeholder": "- DOMAIN-SUFFIX,openai.com,🚀 节点选择\n- DOMAIN-KEYWORD,github,🚀 节点选择\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
     "hint": "These rules come before the site rules; the first match wins.",
     "insert_example": "Insert example rules",
     "saved": "Saved",
@@ -224,13 +223,33 @@
       "match": "MATCH ends the whole list: the site rules that come after your personal rules will never apply",
       "shadowed": "Never matches: line {{by}} already decides this traffic",
       "singbox": "sing-box does not support the {{type}} type; clients that use sing-box ignore this line",
-      "unparsed": "This line is not recognised as a rule. It is saved as written, but there is no telling whether it has any effect on the subscription"
+      "unparsed": "This line is not recognised as a rule. It is saved as written, but there is no telling whether it has any effect on the subscription",
+      "target_line": "\"{{name}}\" is a line, not a proxy group. A rule tied to a line stops working when that line is stopped or renamed; point it at a group instead.",
+      "target_new": "There is no group named \"{{name}}\" in your subscription. Saving creates it.",
+      "target_new_near": "There is no group named \"{{name}}\" in your subscription. Saving creates it. Did you mean \"{{near}}\"?",
+      "server": "Your subscription cannot be built with this line ({{clients}}): {{why}}"
     },
     "save_anyway_title": "Save anyway?",
     "save_anyway_message": "There are things to look at in the list (shown above). Saving changes your subscription right away.",
     "save_anyway_confirm": "Save anyway",
     "edit_failed": "This rule cannot be written as a list entry. Edit it in the text view.",
-    "not_saved_notice": "Editing was turned off by the administrator, so the text shown below was NOT saved."
+    "not_saved_notice": "Editing was turned off by the administrator, so the text shown below was NOT saved.",
+    "server": {
+      "yaml": "it is not valid list syntax",
+      "not_string": "it is not a plain rule (a map or a nested list)",
+      "line_unavailable": "it names a line that is stopped or removed",
+      "line_duplicate": "it names a line that more than one entry answers to",
+      "target_invalid": "its target cannot contain a comma or a line break",
+      "rule": "it cannot be read as a rule"
+    },
+    "client": {
+      "mihomo": "Mihomo",
+      "singbox": "sing-box"
+    },
+    "rate_limited": "Too many checks in a short time. Try again in {{seconds}} s.",
+    "placement_absent": "The subscription template does not use personal rules, so what you change here will not take effect. Contact an administrator.",
+    "example": "- DOMAIN-SUFFIX,openai.com,{{group}}\n- DOMAIN-KEYWORD,github,{{group}}\n- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+    "not_built": "Not saved: your subscription cannot be built with this text. See what is listed above."
   },
   "emergency": {
     "title": "Emergency access",

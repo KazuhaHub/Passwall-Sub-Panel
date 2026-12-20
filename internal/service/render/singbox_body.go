@@ -106,7 +106,7 @@ func (in *singBoxBodyInput) full() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	personal, err := in.lineNames.prepareRules(in.user.PersonalRules, fixedNames, in.generatedLines)
+	personal, err := in.lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines)
 	if err != nil {
 		return "", err
 	}

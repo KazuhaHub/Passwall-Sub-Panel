@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { discardChangesConfirm } from '../accessControl/confirmCopy'
 import { useAdminT } from './useAdminT'
 
+const REASONS = ['yaml', 'not_string', 'line_unavailable', 'line_duplicate', 'target_invalid']
+
 /**
  * One user's personal rules, appended to their subscription: one rule per line. Read when the dialog opens; Save
  * is off until the text differs from what was stored, and closing with edits asks first.
@@ -21,6 +23,8 @@ export function RulesDialog({ user, onClose }: { user: User; onClose: () => void
   const [saved, setSaved] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // What a refused save said (400 personal_rules_invalid), for the text that was sent; cleared on the next edit.
+  const [problems, setProblems] = useState<{ client: string; line: number; code: string }[]>([])
   const dirty = text.trim() !== saved.trim()
 
   useEffect(() => {
@@ -47,7 +51,11 @@ export function RulesDialog({ user, onClose }: { user: User; onClose: () => void
       await updateUserRules(user.id, v)
       pushSnack(t('users.rules.saved'), 'success')
       onClose()
-    } catch { /* reported by the request layer; the text is kept */ } finally { setSaving(false) }
+    } catch (e) {
+      // The request layer toasts the failure; a refusal that names lines is also listed, since a toast cannot point at them.
+      const body = (e as { response?: { status?: number; data?: { code?: string; errors?: { client: string; line: number; code: string }[] } } })?.response
+      if (body?.status === 400 && body.data?.code === 'personal_rules_invalid') setProblems(body.data.errors ?? [])
+    } finally { setSaving(false) }
   }
 
   return (
@@ -60,7 +68,21 @@ export function RulesDialog({ user, onClose }: { user: User; onClose: () => void
         {loading
           ? <LoadingState />
           : <LazyCodeEditor language="plain" tabMovesFocus minRows={12} ariaLabel={t('users.rules.title', { upn: user.upn })} value={text}
-              onChange={setText} placeholder={t('users.rules.placeholder')} />}
+              onChange={v => { setText(v); setProblems([]) }} placeholder={t('users.rules.placeholder')} />}
+        {problems.length > 0 && (
+          <div role="alert" data-testid="rules-server-errors" className="text-sm text-destructive">
+            <p className="font-medium">{t('users.rules.errors_title')}</p>
+            <ul className="mt-1 list-disc pl-5">
+              {problems.map((p, i) => (
+                <li key={i}>
+                  {p.line > 0 && <span className="font-medium tabular-nums">{t('users.rules.error_line', { line: p.line })}{' · '}</span>}
+                  {t(`users.rules.client.${p.client === 'sing-box' ? 'singbox' : 'mihomo'}`)}{' · '}
+                  <code>{p.code}</code>{' · '}{t(`users.rules.reason.${REASONS.includes(p.code) ? p.code : 'rule'}`)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" disabled={loading || saving || !dirty} onClick={() => setText(saved)}>{t('users.rules.reset')}</Button>
           <Button variant="outline" disabled={saving} onClick={() => void close()}>{t('common:actions.cancel')}</Button>

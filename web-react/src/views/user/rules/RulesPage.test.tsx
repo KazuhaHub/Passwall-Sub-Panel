@@ -3,11 +3,11 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import enUser from '@/locales/en-US/user.json'
 import zhUser from '@/locales/zh-CN/user.json'
-import { api, mountMeRouted, serve, snack } from '../testHarness'
+import { api, mountMeRouted, rulesContext, serve, snack } from '../testHarness'
 import RulesPage from './RulesPage'
 
-const mount = (text: string, prof: Record<string, unknown> = {}) => {
-  serve({ '/user/me/rules': { personal_rules: text } }, prof)
+const mount = (text: string, prof: Record<string, unknown> = {}, context: unknown = rulesContext) => {
+  serve({ '/user/me/rules': { personal_rules: text }, '/user/me/rules/context': context }, prof)
   return mountMeRouted([{ path: '/user/me/rules', element: <RulesPage /> }], '/user/me/rules')
 }
 const textBox = () => screen.getByRole('textbox') as HTMLTextAreaElement
@@ -272,6 +272,107 @@ describe('the rules page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Insert example rules' }))
     expect(textBox().value).toContain('DOMAIN-SUFFIX')
     // Personal rules come before the site rules in the default template, so a MATCH here would leave every site rule unreachable.
-    for (const text of [textBox().value, enUser.rules.placeholder, zhUser.rules.placeholder]) expect(text).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+    for (const text of [textBox().value, enUser.rules.example, zhUser.rules.example]) expect(text).not.toMatch(/^\s*-?\s*['"]?MATCH\s*,/m)
+  })
+})
+
+describe('the rules page with the subscription\'s context', () => {
+  it('reads the context on open and offers its groups, never its lines, as targets', async () => {
+    mount('', {}, { ...rulesContext, groups: ['Proxy', 'Media'], lines: ['Tokyo'] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Send a site through the proxy' }))
+    const dialog = await screen.findByRole('dialog')
+    const select = within(dialog).getByRole('combobox', { name: /Goes to/i }) as HTMLSelectElement
+    const options = Array.from(select.options).map(o => o.value)
+    expect(options).toEqual(expect.arrayContaining(['Proxy', 'Media', 'DIRECT']))
+    expect(options).not.toContain('Tokyo')
+    expect(select.value).toBe('Proxy')
+    expect(api.get).toHaveBeenCalledWith('/user/me/rules/context', expect.anything())
+  })
+
+  it('builds the example from the first group, or sends it direct when there is none', async () => {
+    mount('', {}, { ...rulesContext, groups: ['🚀 Fast'] })
+    await goText()
+    fireEvent.click(screen.getByRole('button', { name: 'Insert example rules' }))
+    expect(textBox().value).toContain('openai.com,🚀 Fast')
+    expect(textBox().value).not.toContain('节点选择')
+  })
+
+  it('does not put a group name into the example that the line format cannot hold', async () => {
+    for (const name of ['A, B', 'Fast #1', 'say "hi"']) {
+      const { unmount } = mount('', {}, { ...rulesContext, groups: [name] })
+      await goText()
+      fireEvent.click(screen.getByRole('button', { name: 'Insert example rules' }))
+      expect(textBox().value).toContain('openai.com,DIRECT')
+      expect(textBox().value).not.toContain(name)
+      unmount()
+    }
+  })
+
+  it('example without any group goes direct', async () => {
+    mount('', {}, { ...rulesContext, groups: [] })
+    await goText()
+    fireEvent.click(screen.getByRole('button', { name: 'Insert example rules' }))
+    expect(textBox().value).toContain('openai.com,DIRECT')
+  })
+
+  it('says at the top that changes will not take effect when the template does not use personal rules', async () => {
+    mount('- DOMAIN,a.example,DIRECT', {}, { ...rulesContext, placement: 'absent' })
+    expect(await screen.findByText(/does not use personal rules/)).toBeTruthy()
+  })
+
+  it('asks before saving a target that does not exist, suggesting the nearest group', async () => {
+    mount('')
+    await goText()
+    type('- DOMAIN,a.example,Proxxy')
+    save()
+    const ask = await screen.findByRole('alertdialog', { name: 'Save anyway?' })
+    expect(screen.getByText(/Did you mean "Proxy"\?/)).toBeTruthy()
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('notes a line used as a target and saves without asking', async () => {
+    mount('')
+    await goText()
+    type('- DOMAIN,a.example,Tokyo')
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByText(/"Tokyo" is a line, not a proxy group/)).toBeTruthy()
+  })
+
+  it('shows what the server could not build, on the line it names, and keeps the text unsaved', async () => {
+    mount('')
+    api.put.mockRejectedValue({ response: { status: 400, data: { code: 'personal_rules_invalid', errors: [
+      { client: 'mihomo', line: 2, code: 'not_string', message: 'x' }, { client: 'sing-box', line: 2, code: 'not_string', message: 'x' },
+    ] } } })
+    await goText()
+    // Two blank lines are cut off the top before sending, so the server's line 2 is the draft's line 4.
+    type('\n\n- DOMAIN,a.example,DIRECT\n- {a: b}')
+    save()
+    const bar = await screen.findByTestId('rules-issues')
+    expect(within(bar).getByText('Line 4')).toBeTruthy()
+    expect(within(bar).getByText(/Mihomo \/ sing-box/)).toBeTruthy()
+    expect(snack).toHaveBeenCalledWith(enUser.rules.not_built, 'error')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('tells the person when to retry after a 429, from Retry-After', async () => {
+    mount('')
+    api.put.mockRejectedValue({ response: { status: 429, headers: { 'retry-after': '7' }, data: {} } })
+    await goText()
+    type('- DOMAIN,a.example,DIRECT')
+    save()
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Too many checks in a short time. Try again in 7 s.', 'warning'))
+  })
+
+  it('still works, with the text\'s own groups, when the context cannot be read, and says so on a 429', async () => {
+    mount('', {}, Object.assign(new Error('429'), { response: { status: 429, headers: { 'retry-after': '4' } } }))
+    await waitFor(() => expect(snack).toHaveBeenCalledWith('Too many checks in a short time. Try again in 4 s.', 'warning'))
+    await goText()
+    type('- DOMAIN,a.example,Whatever')
+    save()
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })

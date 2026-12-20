@@ -94,7 +94,7 @@ func (in *mihomoBodyInput) full() (string, error) {
 	for name := range configuredGroupNames(bundle.ProxyGroupMembers, bundle.ProxyGroupOptions) {
 		fixedNames[name] = true
 	}
-	personal, err := lineNames.prepareRules(in.user.PersonalRules, fixedNames, in.generatedLines, true)
+	personal, err := lineNames.preparePersonalRules(in.user.PersonalRules, fixedNames, in.generatedLines, true)
 	if err != nil {
 		return "", err
 	}

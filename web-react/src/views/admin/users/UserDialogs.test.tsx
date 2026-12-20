@@ -54,6 +54,28 @@ it('reads the personal rules when opened and saves the trimmed text', async () =
   await waitFor(() => expect(toast).toHaveBeenCalledWith('Personal rules saved', 'success'))
 })
 
+it('shows what the server could not build from the personal rules, per client, and keeps the text', async () => {
+  serve([user], { '/admin/users/2/rules': { personal_rules: '- DOMAIN,a.test,DIRECT' } })
+  api.put.mockRejectedValue({ response: { status: 400, data: { code: 'personal_rules_invalid', errors: [
+    { client: 'mihomo', line: 2, code: 'not_string', message: 'x' }, { client: 'sing-box', line: 0, code: 'line_unavailable', message: 'y' },
+  ] } } })
+  mountPage(<UsersPage />, '/admin/users?user=2')
+  fireEvent.click(await screen.findByRole('button', { name: 'Personal rules' }))
+  const dialog = await screen.findByRole('dialog', { name: /Personal rules — / })
+  const box = await within(dialog).findByDisplayValue('- DOMAIN,a.test,DIRECT')
+  fireEvent.change(box, { target: { value: '- DOMAIN,a.test,DIRECT\n- {a: b}' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  const list = await within(dialog).findByTestId('rules-server-errors')
+  expect(list.textContent).toContain('Line 2')
+  expect(list.textContent).toContain('Mihomo')
+  expect(list.textContent).toContain('not_string')
+  expect(list.textContent).toContain('sing-box')
+  expect(list.textContent).toContain('line_unavailable')
+  // Editing the text takes the findings away: they described text that is gone.
+  fireEvent.change(box, { target: { value: '- DOMAIN,a.test,DIRECT' } })
+  expect(within(dialog).queryByTestId('rules-server-errors')).toBeNull()
+})
+
 it('lists the passkeys and revokes one after naming it, with focus on Cancel', async () => {
   serve([{ ...user, passkey_count: 2 }], { '/admin/users/2/passkeys': { passkeys: [
     { id: 11, name: 'Laptop', created_at: '2026-01-01T00:00:00Z' }, { id: 12, name: 'Phone', created_at: '2026-01-02T00:00:00Z' },

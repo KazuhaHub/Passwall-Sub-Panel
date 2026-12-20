@@ -47,7 +47,11 @@ type Service struct {
 	// renderFn is the test seam for the render itself (nil → RenderForUser).
 	flights   singleflight.Group
 	renderSem chan struct{}
-	renderFn  func(context.Context, *domain.User, domain.ClientType) (*Output, error)
+	// previewSem and previewBuckets bound the interactive personal-rules
+	// previews (see preview_limit.go); nil in a Service built without New.
+	previewSem     chan struct{}
+	previewBuckets *previewBuckets
+	renderFn       func(context.Context, *domain.User, domain.ClientType) (*Output, error)
 	// ruleBlocks and singBoxRuleBlocks keep the shared rule text analysed across
 	// renders (see ruleBlock, singBoxRuleBlock). ruleBlockCompared is a test
 	// seam: it observes each comparison of a reduced assembly with the full one.
@@ -68,12 +72,14 @@ func (s *Service) SetFullPipelineOnly(on bool) { s.fullPipelineOnly = on }
 
 func New(repos ports.Repos, pool ports.XUIPool, groupSvc GroupResolver) *Service {
 	return &Service{
-		repos:     repos,
-		pool:      pool,
-		groupSvc:  groupSvc,
-		cache:     newRenderCache(subRenderCacheTTL),
-		now:       time.Now,
-		renderSem: make(chan struct{}, renderSlots()),
+		repos:          repos,
+		pool:           pool,
+		groupSvc:       groupSvc,
+		cache:          newRenderCache(subRenderCacheTTL),
+		now:            time.Now,
+		renderSem:      make(chan struct{}, renderSlots()),
+		previewSem:     make(chan struct{}, previewSlots(renderSlots())),
+		previewBuckets: newPreviewBuckets(),
 	}
 }
 
@@ -138,6 +144,11 @@ type previewContext struct {
 	nonce       string        // names this call's marker rules
 	unconfirmed int           // filled by renderForContext when explain is set
 	segments    []ruleSegment // filled by renderForContext when explain is set
+	// personalOffset is how many lines of generated rules the render put in
+	// front of the user's personal text (filled by renderForContext). A
+	// RuleTextError's Line counts from the start of that combined text; the
+	// personal-rules check subtracts this to point at the user's own line.
+	personalOffset int
 }
 
 func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domain.ClientType, preview *previewContext) (*Output, error) {
@@ -274,6 +285,9 @@ func (s *Service) renderForContext(ctx context.Context, u *domain.User, ct domai
 	case nodeRules != "":
 		withNodes := *u
 		withNodes.PersonalRules = nodeRules
+		if preview != nil {
+			preview.personalOffset = strings.Count(nodeRules, "\n") + 1
+		}
 		if personal := strings.TrimRight(u.PersonalRules, "\n"); strings.TrimSpace(personal) != "" {
 			withNodes.PersonalRules += "\n" + personal
 		}
