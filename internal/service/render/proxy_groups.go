@@ -34,6 +34,7 @@ var defaultProxyGroupOrder = []string{
 	"📲 电报消息",
 	"Ⓜ️ 微软Bing",
 	"📢 谷歌FCM",
+	"📢 苹果推送",
 	"🌏 国内媒体",
 	"📺 哔哩哔哩",
 	"Ⓜ️ 微软云盘",
@@ -422,7 +423,8 @@ func proxyGroupChoices(name string) []string {
 		strings.Contains(name, "Ai平台") ||
 		strings.Contains(name, "电报消息") ||
 		strings.Contains(name, "微软Bing") ||
-		strings.Contains(name, "谷歌FCM"):
+		strings.Contains(name, "谷歌FCM") ||
+		strings.Contains(name, "苹果推送"):
 		return []string{"🚀 节点选择", "@all", "DIRECT"}
 	case strings.Contains(name, "漏网之鱼"):
 		return []string{"🚀 节点选择", "DIRECT", "@all"}

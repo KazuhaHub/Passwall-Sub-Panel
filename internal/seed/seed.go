@@ -161,6 +161,9 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedTencentGroup(configDir); err != nil {
 		return err
 	}
+	if err := upgradeUnmodifiedApplePushGroup(configDir); err != nil {
+		return err
+	}
 	return upgradeUnmodifiedDNSTransportDirect(configDir)
 }
 
@@ -185,6 +188,30 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedApplePushGroup adds the 📢 苹果推送 selector (default
+// 🚀 节点选择) and the push.apple.com / APNs CIDR rules to an untouched official
+// ruleset. An iPhone's long-lived APNs connection otherwise matches the
+// apple.com rule, goes DIRECT through 🍎 苹果服务 and, from mainland China,
+// delays or loses every app's notifications. The rules sit ahead of the
+// apple.com and 17.0.0.0/8 rules and name only Apple's published APNs ranges,
+// so no other Apple traffic changes path.
+func upgradeUnmodifiedApplePushGroup(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 🐧 腾讯, before 📢 苹果推送.
+			"0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7",
+			"d7372cfaccada6ec4a9f29ed013fb2bd3d80f69eb0f38d4d2c551a9a52ce768b",
 		},
 		newBody: body,
 	}})
@@ -342,6 +369,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"40c71bc63a564edd7b6c9ca816c573d1dad03d4b43f9f79d1441aaeee5482aaa",
 			// direct_node_addresses, before the 🐧 腾讯 group; same reason.
 			"7f3b73bb21ae61a1beae3563bd6b5a37c77f3f2535d46685f6d894f289e10136",
+			// 🐧 腾讯, before the 📢 苹果推送 group; same reason.
+			"0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7",
 		}},
 	}
 	for i := range updates {

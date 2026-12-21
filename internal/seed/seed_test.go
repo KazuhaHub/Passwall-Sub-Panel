@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, current))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, current)
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -779,6 +779,73 @@ func TestEnsureUpgradesMihomoTemplateToDNSTransportDirect(t *testing.T) {
 						t.Fatal(err)
 					}
 					assertManagedTestFile(t, dir, "templates/default-mihomo.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// applePushOrderLine is the proxy_group_order entry the 📢 苹果推送 change added.
+const applePushOrderLine = "  - '📢 苹果推送'\n"
+
+// rulesBeforeApplePush returns the official rules as shipped before the
+// 📢 苹果推送 group: the order entry and the commented APNs block, from its
+// first comment line through its last rule, are removed.
+func rulesBeforeApplePush(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	if strings.Count(body, applePushOrderLine) != 1 {
+		t.Fatalf("shipped rules carry %d %q lines", strings.Count(body, applePushOrderLine), applePushOrderLine)
+	}
+	body = strings.Replace(body, applePushOrderLine, "", 1)
+	const first = "  # APNs goes to 📢 苹果推送"
+	const last = "  - IP-CIDR6,2a01:b740:a42::/48,📢 苹果推送,no-resolve\n"
+	start := strings.Index(body, first)
+	end := strings.Index(body, last)
+	if start < 0 || end < start {
+		t.Fatalf("APNs block not found: start=%d end=%d", start, end)
+	}
+	return []byte(body[:start] + body[end+len(last):])
+}
+
+func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeApplePush(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7"},
+		{"CRLF", previousCRLF, "d7372cfaccada6ec4a9f29ed013fb2bd3d80f69eb0f38d4d2c551a9a52ce768b"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
 				}
 			})
 		}
