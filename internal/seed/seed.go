@@ -164,6 +164,9 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedApplePushGroup(configDir); err != nil {
 		return err
 	}
+	if err := upgradeUnmodifiedTencentCIDRs(configDir); err != nil {
+		return err
+	}
 	return upgradeUnmodifiedDNSTransportDirect(configDir)
 }
 
@@ -188,6 +191,27 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedTencentCIDRs adds the 🐧 腾讯 IP-CIDR rules to an untouched
+// official ruleset. Clash Mi ignores IP-ASN on iOS and sing-box has no such
+// rule, so there a WeChat connection made straight to an overseas Tencent IP
+// still fell through to 🐟 漏网之鱼 and the proxy.
+func upgradeUnmodifiedTencentCIDRs(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 📢 苹果推送, before the Tencent CIDRs.
+			"339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8",
+			"ac641d0159912a1d640da593fc45d4b4754c8f151dfb266608f35c5ca7084493",
 		},
 		newBody: body,
 	}})
@@ -371,6 +395,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"7f3b73bb21ae61a1beae3563bd6b5a37c77f3f2535d46685f6d894f289e10136",
 			// 🐧 腾讯, before the 📢 苹果推送 group; same reason.
 			"0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7",
+			// 📢 苹果推送, before the Tencent CIDRs; same reason.
+			"339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8",
 		}},
 	}
 	for i := range updates {
