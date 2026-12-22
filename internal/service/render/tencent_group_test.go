@@ -1,6 +1,7 @@
 package render
 
 import (
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -13,9 +14,13 @@ import (
 // ASNs to 🐧 腾讯, a selector that defaults to DIRECT. WeChat accounts
 // registered abroad talk to Singapore hosts (sg*.wechat.com) and to Tencent
 // IPs that are not in GEOIP CN, so without these rules they fell through to
-// 🐟 漏网之鱼 and the proxy, where they time out at peak hours.
+// 🐟 漏网之鱼 and the proxy, where they time out at peak hours. The CIDR lines
+// repeat the ranges WeChat was seen using, for clients without IP-ASN support.
 var seedTencentRules = []string{
 	"GEOSITE,tencent,🐧 腾讯",
+	"IP-CIDR,43.128.0.0/10,🐧 腾讯,no-resolve",
+	"IP-CIDR,101.32.0.0/16,🐧 腾讯,no-resolve",
+	"IP-CIDR,161.120.0.0/16,🐧 腾讯,no-resolve",
 	"IP-ASN,132203,🐧 腾讯,no-resolve",
 	"IP-ASN,139341,🐧 腾讯,no-resolve",
 }
@@ -171,5 +176,53 @@ func TestSeedTencentRulesCompileForSingBox(t *testing.T) {
 	}
 	if got := singBoxRouteRule("IP-ASN", "132203"); got != nil {
 		t.Fatalf("IP-ASN must not compile for sing-box: %#v", got)
+	}
+}
+
+// Clash Mi drops IP-ASN rules on iOS and sing-box has none, so the overseas
+// WeChat servers that a phone dials by IP must match a plain CIDR rule too.
+// The addresses are the ones seen in router logs and sg*.wechat.com answers.
+func TestSeedTencentCIDRsCoverWeChatOverseasServers(t *testing.T) {
+	lines, _ := seedRuleLines(t)
+	var prefixes []netip.Prefix
+	for _, l := range lines {
+		f := splitCSVLine(l)
+		if f[0] != "IP-CIDR" || ruleTargetForTest(l) != "🐧 腾讯" {
+			continue
+		}
+		if f[len(f)-1] != "no-resolve" {
+			t.Fatalf("%q must be no-resolve, or every unmatched domain is looked up", l)
+		}
+		p, err := netip.ParsePrefix(f[1])
+		if err != nil || p != p.Masked() {
+			t.Fatalf("bad prefix in %q: %v", l, err)
+		}
+		prefixes = append(prefixes, p)
+		got := singBoxRouteRule(f[0], f[1])
+		if cidrs, _ := got["ip_cidr"].([]string); len(cidrs) != 1 || cidrs[0] != f[1] {
+			t.Fatalf("%q -> sing-box %#v", l, got)
+		}
+	}
+	covered := func(s string) bool {
+		a := netip.MustParseAddr(s)
+		for _, p := range prefixes {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ip := range []string{
+		"43.135.1.1", "43.153.248.120", "43.156.222.154", "43.160.156.39", "43.170.213.33",
+		"43.174.218.81", "43.175.134.104", "101.32.104.41", "101.32.133.53", "161.120.168.229",
+	} {
+		if !covered(ip) {
+			t.Errorf("WeChat server %s matches no 🐧 腾讯 IP-CIDR rule", ip)
+		}
+	}
+	for _, ip := range []string{"43.127.255.255", "43.192.0.1", "101.31.0.1", "161.121.0.1", "8.8.8.8"} {
+		if covered(ip) {
+			t.Errorf("%s is outside Tencent's ranges but matches", ip)
+		}
 	}
 }

@@ -1736,12 +1736,18 @@ content: |
   # literals only): AS132203 (TENCENT-NET-AP) announces 43.135.x and 101.32.x;
   # 43.170.x, 43.174.x and 43.175.x come from AS139341 (registered as ACE,
   # Singapore). IP-ASN needs ASN.mmdb in Mihomo, as GEOSITE needs geosite.dat.
-  # sing-box has no IP-ASN rule, so there only the GEOSITE line applies.
+  # The CIDR lines repeat the Tencent-registered blocks that WeChat's overseas
+  # servers were seen in, for clients that cannot use the ASN lines: Clash Mi
+  # drops IP-ASN on iOS (memory limit) and sing-box has no such rule. They cover
+  # most of both ASNs' IPv4 space, not all of it, so the ASN lines stay.
   # GEOSITE tencent also lists services marked not-for-mainland (WeTV, overseas
   # COS regions, Level Infinite); they go DIRECT too unless the selector moves.
   # vv.video.qq.com keeps its 🌏 国内媒体 selector, so it comes first.
   - DOMAIN-SUFFIX,vv.video.qq.com,🌏 国内媒体
   - GEOSITE,tencent,🐧 腾讯
+  - IP-CIDR,43.128.0.0/10,🐧 腾讯,no-resolve
+  - IP-CIDR,101.32.0.0/16,🐧 腾讯,no-resolve
+  - IP-CIDR,161.120.0.0/16,🐧 腾讯,no-resolve
   - IP-ASN,132203,🐧 腾讯,no-resolve
   - IP-ASN,139341,🐧 腾讯,no-resolve
   - DOMAIN,alt1-mtalk.google.com,📢 谷歌FCM

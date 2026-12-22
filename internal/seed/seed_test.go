@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, current)
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -822,6 +822,71 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	}{
 		{"LF", previousLF, "0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7"},
 		{"CRLF", previousCRLF, "d7372cfaccada6ec4a9f29ed013fb2bd3d80f69eb0f38d4d2c551a9a52ce768b"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// rulesBeforeTencentCIDRs returns the official rules as shipped before the
+// 🐧 腾讯 IP-CIDR lines: the three rules are removed and the comment that
+// explains them goes back to the single sing-box remark it replaced.
+func rulesBeforeTencentCIDRs(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	cut := func(first, last, with string) {
+		t.Helper()
+		start := strings.Index(body, first)
+		end := strings.Index(body, last)
+		if start < 0 || end < start {
+			t.Fatalf("Tencent CIDR text %q not found: start=%d end=%d", first, start, end)
+		}
+		body = body[:start] + with + body[end+len(last):]
+	}
+	cut("  # The CIDR lines repeat", "so the ASN lines stay.\n",
+		"  # sing-box has no IP-ASN rule, so there only the GEOSITE line applies.\n")
+	cut("  - IP-CIDR,43.128.0.0/10,", "  - IP-CIDR,161.120.0.0/16,🐧 腾讯,no-resolve\n", "")
+	return []byte(body)
+}
+
+func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeTencentCIDRs(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8"},
+		{"CRLF", previousCRLF, "ac641d0159912a1d640da593fc45d4b4754c8f151dfb266608f35c5ca7084493"},
 	} {
 		if got := testSHA256(source.body); got != source.hash {
 			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)

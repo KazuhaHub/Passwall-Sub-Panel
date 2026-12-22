@@ -196,7 +196,7 @@ describe('the rule-set page', () => {
     reads([{ ...base, content: defaultRulesContent() }])
     mountRuleSets(PAGE)
     expect((await screen.findAllByRole('row', { name: /^\d+ ·|🎯 全球直连|🚀 节点选择/ })).length).toBeGreaterThan(0)
-    expect(await screen.findByText('8,019 rules · 35 groups')).toBeTruthy()
+    expect(await screen.findByText('8,022 rules · 35 groups')).toBeTruthy()
     fireEvent.click((await screen.findAllByRole('row')).find(r => r.textContent?.includes('5,685'))!)
     expect(await screen.findByRole('heading', { name: /🚀 节点选择/ })).toBeTruthy()
     const table = await screen.findByRole('table', { name: 'Rules in 🚀 节点选择' })
