@@ -7,7 +7,7 @@ import { FieldRow, SelectField, TextField, type SectionProps } from './controls'
 import type { InboundFormState } from './inboundModel'
 
 /** Hysteria 2 is a QUIC transport of Xray: SNI and ALPN reuse the TLS fields, obfuscation and masquerade are its own. */
-export function Hysteria2Section({ form, setForm, update, panelType, certs }: SectionProps & { certs: Cert[] }) {
+export function Hysteria2Section({ form, setForm, update, support, certs }: SectionProps & { certs: Cert[] }) {
   const t = useNodesT()
   const type = form.hy2_masquerade_type
   // What the masquerade content means depends on its type.
@@ -25,7 +25,7 @@ export function Hysteria2Section({ form, setForm, update, panelType, certs }: Se
         <TextField label={t('nodes.create_dialog.hy2_udp_idle_timeout')} type="number" value={form.hy2_udp_idle_timeout}
           onChange={v => update('hy2_udp_idle_timeout', Number(v) || 60)} />
       </FieldRow>
-      {panelType === '3xui' && <CipherSuitesField label={t('nodes.create_dialog.tls_cipher_suites')} hint={t('nodes.create_dialog.tls_cipher_suites_hint')}
+      {support.cipherSuites && <CipherSuitesField label={t('nodes.create_dialog.tls_cipher_suites')} hint={t('nodes.create_dialog.tls_cipher_suites_hint')}
         value={form.tls_cipher_suites} onChange={v => update('tls_cipher_suites', v)} />}
       <TextField label={t('nodes.create_dialog.hy2_obfs_password')} hint={t('nodes.create_dialog.hy2_obfs_hint')}
         value={form.hy2_obfs_password} onChange={v => update('hy2_obfs_password', v)} />

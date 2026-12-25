@@ -110,6 +110,9 @@ type Service struct {
 	// guardInputs are the facts the source guard rules are judged by
 	// (SetSourceGuardInputs).
 	guardInputs func(ctx context.Context, nodes []*domain.Node) (domain.SourceInputs, error)
+	// inboundEngine is the core a server's inbounds are compiled for
+	// (SetInboundEngine).
+	inboundEngine func(ctx context.Context, panelID int64) (domain.NodeCoreEngine, error)
 }
 
 // GroupEligibility is the one test of "does this group include this node"
@@ -625,6 +628,9 @@ func (s *Service) createInboundLocked(ctx context.Context, n *domain.Node, spec 
 	// the spec's.
 	probe := *n
 	inboundcfg.ApplySpec(&probe, spec)
+	if err := s.checkInboundCore(ctx, nil, &probe); err != nil {
+		return err
+	}
 	if err := s.checkSourceGuard(ctx, nil, &probe); err != nil {
 		return err
 	}
@@ -1295,6 +1301,9 @@ func (s *Service) updateInboundConfigLockedNode(ctx context.Context, n *domain.N
 	}
 	next := *n
 	inboundcfg.ApplySpec(&next, spec)
+	if err := s.checkInboundCore(ctx, n, &next); err != nil {
+		return err
+	}
 	if err := domain.ValidateCDNRelays(&next, next.Relays); err != nil {
 		var coded *domain.CodedValidationError
 		if errors.As(err, &coded) {

@@ -558,6 +558,15 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	// The save rules are judged by what the planner would send: Cloudflare, the
 	// entry servers' addresses, each landing's agent and engine, the fronts.
 	nodeSvc.SetSourceGuardInputs(guardPlanner.Inputs)
+	// An inbound is judged by the core its configuration is compiled for, which
+	// is the desired one; a server without an agent is not a Passwall Node.
+	nodeSvc.SetInboundEngine(func(ctx context.Context, panelID int64) (domain.NodeCoreEngine, error) {
+		agents, err := repos.NodeAgent.ListByPanelIDs(ctx, []int64{panelID})
+		if err != nil || len(agents) == 0 {
+			return "", err
+		}
+		return domain.NormalizeNodeCoreEngine(agents[0].DesiredCoreEngine), nil
+	})
 	nodeSvc.SetTunnelLinks(transitSvc)
 	nativeSync.SetRealityFingerprintNormalizer(nodeSvc.NormalizeRealityFingerprintsForPanel)
 	trafficSvc := traffic.New(repos.User, repos.Ownership, repos.Traffic, repos.Node, repos.NodeTraffic, pool, userSvc).WithSettings(repos.ScopedSettings)

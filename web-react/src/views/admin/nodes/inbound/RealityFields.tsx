@@ -5,11 +5,12 @@ import { Input } from '@/components/ui/input'
 import { IconKey, IconSpinner } from '@/lib/icons'
 import { useNodesT } from '../shared/useNodesT'
 import { FieldRow, SelectField, SubHeading, TextField, type SectionProps } from './controls'
+import { shows, versionGated } from './coreSupport'
 import { FINGERPRINTS } from './inboundModel'
 import { RealityScanner } from './RealityScanner'
 
 /** The REALITY half of the security section: the decoy it borrows, its keypair, and who may connect. */
-export function RealityFields({ form, update, panelType, fingerprintLocked, canScan, scanSourceName, onGenKeys, onRandomRealitySite, genKeysBusy, setForm }: SectionProps & {
+export function RealityFields({ form, update, support, fingerprintLocked, canScan, scanSourceName, onGenKeys, onRandomRealitySite, genKeysBusy, setForm }: SectionProps & {
   /** Xray 26.9.8+ requires X25519MLKEM768 first, which only Chrome's fingerprint offers: the fingerprint is fixed. */
   fingerprintLocked: boolean
   /** The server has the `reality.scan` capability. */
@@ -21,7 +22,6 @@ export function RealityFields({ form, update, panelType, fingerprintLocked, canS
 }) {
   const t = useNodesT()
   const [scanning, setScanning] = useState(false)
-  const native = panelType === '3xui'
 
   return (
     <>
@@ -50,7 +50,7 @@ export function RealityFields({ form, update, panelType, fingerprintLocked, canS
         <SelectField label={t('nodes.create_dialog.reality_fingerprint')} value={form.reality_fingerprint} disabled={fingerprintLocked}
           hint={fingerprintLocked ? t('nodes.create_dialog.reality_fingerprint_mlkem_locked') : undefined}
           options={FINGERPRINTS.map(f => ({ value: f, label: f }))} onChange={v => update('reality_fingerprint', v)} />
-        {native && <TextField label={t('nodes.create_dialog.reality_spider_x')} value={form.reality_spider_x} onChange={v => update('reality_spider_x', v)} />}
+        {support.spiderX && <TextField label={t('nodes.create_dialog.reality_spider_x')} value={form.reality_spider_x} onChange={v => update('reality_spider_x', v)} />}
       </FieldRow>
       <TextField mono required label={t('nodes.create_dialog.private_key')} value={form.private_key} onChange={v => update('private_key', v)} />
       <TextField mono required label={t('nodes.create_dialog.public_key')} value={form.public_key} onChange={v => update('public_key', v)} />
@@ -58,7 +58,7 @@ export function RealityFields({ form, update, panelType, fingerprintLocked, canS
       {/* These gate the version the client reports. Xray 26.7.11–26.7.28 defaults an empty minClientVer to 26.3.27, and
           26.9.8+ leaves the floor off when it is empty; an explicit 1.0.0 avoids the older default floor, while REALITY's
           ML-KEM requirements apply independently. */}
-      {native && (
+      {shows(support, support.realityVersions, versionGated(form)) && (
         <FieldRow>
           <TextField label={t('nodes.create_dialog.reality_min_client')} placeholder="1.0.0" hint={t('nodes.create_dialog.reality_min_client_hint')}
             value={form.reality_min_client} onChange={v => update('reality_min_client', v)} />

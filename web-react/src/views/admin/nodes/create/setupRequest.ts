@@ -1,5 +1,5 @@
 import type { CreateInboundRequest, NodeSetupOptions, NodeSetupPlan } from '@/api/nodes'
-import type { PanelType } from '@/api/servers'
+import type { CoreSupport } from '../inbound/coreSupport'
 import type { InboundFormState } from '../inbound/inboundModel'
 import { inboundDocuments } from '../inbound/inboundDocuments'
 import { canonicalProtocolName } from '../inbound/inboundSettings'
@@ -10,9 +10,9 @@ import type { SetupRelay } from './setupModel'
  * reviewed plan's token in `setup.confirm`). `sort_order` is not sent: a new node is appended, and a position is
  * written only by the order endpoint, where the person places it afterwards.
  */
-export function buildSetupRequest({ form, panelType, json, entries, direct, egress, options }: {
+export function buildSetupRequest({ form, support, json, entries, direct, egress, options }: {
   form: InboundFormState
-  panelType: PanelType
+  support: CoreSupport
   json: boolean
   entries: readonly SetupRelay[]
   direct: boolean
@@ -35,11 +35,11 @@ export function buildSetupRequest({ form, panelType, json, entries, direct, egre
     setup: options,
     inbound: {
       remark: form.display_name,
-      enable: panelType === '3xui' ? form.enable : true,
+      enable: support.enableSwitch ? form.enable : true,
       listen: form.listen,
       port: form.port,
       protocol: canonicalProtocolName(form.protocol),
-      ...inboundDocuments(form, panelType, json),
+      ...inboundDocuments(form, support, json),
       allocate: '',
       expiry_time: 0,
     },
