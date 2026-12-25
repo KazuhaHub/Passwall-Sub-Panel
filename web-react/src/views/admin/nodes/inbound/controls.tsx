@@ -1,5 +1,4 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import type { PanelType } from '@/api/servers'
 import { CodeField } from '@/components/CodeField'
 import type { EditorLanguage } from '@/components/CodeEditor'
 import { Field } from '@/components/form/Field'
@@ -7,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import type { CoreSupport } from './coreSupport'
 import type { InboundFormState } from './inboundModel'
 
 /** What every group of fields of the form is given. */
@@ -14,8 +14,8 @@ export interface SectionProps {
   form: InboundFormState
   setForm: Dispatch<SetStateAction<InboundFormState>>
   update: <K extends keyof InboundFormState>(key: K, value: InboundFormState[K]) => void
-  /** Of the server the inbound lives on; the S-UI and Passwall Node adapters take a canonical subset of the 3X-UI options. */
-  panelType: PanelType
+  /** What the server the inbound lives on takes: the S-UI adapter and the cores of Passwall Node each take another subset of the 3X-UI options. */
+  support: CoreSupport
 }
 
 /** Keys and passwords are read character by character; a monospace face keeps them legible. */

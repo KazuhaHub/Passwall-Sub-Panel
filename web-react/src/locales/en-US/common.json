@@ -54,7 +54,15 @@
       "link_reality_engines": "A sing-box entry cannot use a REALITY tunnel to an Xray exit. Use Shadowsocks 2022.",
       "engine_reality_links": "This change would leave REALITY tunnels from a sing-box entry to an Xray exit, which cannot connect: {{links}}. Change those tunnels to Shadowsocks 2022 first.",
       "cdn_client_tls_trojan": "CDN line \"{{line}}\" of {{node}} has client TLS off, but Trojan always uses TLS, so clients cannot connect to the CDN without it. Turn client TLS on.",
-      "cdn_client_tls_grpc": "CDN line \"{{line}}\" of {{node}} has client TLS off, but gRPC through a CDN needs TLS from the client (Cloudflare serves gRPC over HTTPS only). Turn client TLS on."
+      "cdn_client_tls_grpc": "CDN line \"{{line}}\" of {{node}} has client TLS off, but gRPC through a CDN needs TLS from the client (Cloudflare serves gRPC over HTTPS only). Turn client TLS on.",
+      "inbound_protocol_unsupported": "{{core}} on a Passwall Node server does not run {{protocol}} inbounds. Use VLESS, VMess, Trojan or Shadowsocks 2022.",
+      "inbound_network_unsupported": "{{core}} on this server does not support the {{network}} transport. Choose another one.",
+      "inbound_reality_network": "Xray does not run REALITY over {{network}}. Use TCP, XHTTP or gRPC, or change the security to TLS.",
+      "inbound_ss_method_unsupported": "Passwall Node gives every user a separate key, and {{method}} does not support that. Use 2022-blake3-aes-128-gcm or 2022-blake3-aes-256-gcm.",
+      "inbound_allow_insecure": "Xray no longer accepts allowInsecure and would not start with this inbound. Turn it off.",
+      "inbound_host_header": "Xray does not accept a Host header in {{option}}. Put the host in its host field instead.",
+      "inbound_certificate_required": "{{core}} needs a certificate and its private key for a TLS inbound. Choose a certificate.",
+      "inbound_option_unsupported": "{{core}} on this server does not support {{option}}. Turn it off or clear it."
     }
   },
   "auth": {

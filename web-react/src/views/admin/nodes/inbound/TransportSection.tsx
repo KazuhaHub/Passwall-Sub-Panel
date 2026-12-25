@@ -1,6 +1,7 @@
 import { FormSection } from '@/components/form/FormSection'
 import { useNodesT } from '../shared/useNodesT'
 import { FieldRow, SelectField, SubHeading, SwitchField, TextField, dashed, type SectionProps } from './controls'
+import { offered, shows, takesNetwork } from './coreSupport'
 import { applySecurityChange } from './formRules'
 import { PROTOCOL_OPTIONS, TCP_HEADER_TYPES, VLESS_FLOWS, VLESS_NETWORKS, VLESS_SECURITIES, XHTTP_MODES, type VlessNetwork, type VlessSecurity } from './inboundModel'
 
@@ -9,37 +10,41 @@ import { PROTOCOL_OPTIONS, TCP_HEADER_TYPES, VLESS_FLOWS, VLESS_NETWORKS, VLESS_
  * the inner protocol settings differ), then the fields of the chosen network. The options the panel or the
  * protocol cannot take are not offered rather than offered and refused later.
  */
-export function TransportSection({ form, setForm, update, panelType }: SectionProps) {
+export function TransportSection({ form, setForm, update, support }: SectionProps) {
   const t = useNodesT()
-  const native = panelType === '3xui'
   const trojan = form.protocol === 'trojan'
+  // A stored Trojan inbound of a Passwall Node may have no TLS: it is shown as it is, with the way to turn TLS on.
+  const locked = trojan && (!support.core || form.vless_security === 'tls')
   const network = form.vless_network
   const proxyProtocol = t('nodes.create_dialog.accept_proxy_protocol')
+  const proxy = (set: boolean) => shows(support, support.proxyProtocol, set)
+  const header = shows(support, support.tcpHeader, !['', 'none'].includes(form.tcp_header_type))
   const protocolLabel = PROTOCOL_OPTIONS.find(o => o.value === form.protocol)?.label ?? form.protocol
 
   return (
     <FormSection title={t('nodes.inbound_form.section_transport')} description={protocolLabel}>
       <FieldRow className="sm:grid-cols-3">
-        {/* xhttp is Xray's; S-UI's sing-box has plain http instead. */}
+        {/* xhttp is Xray's; sing-box has plain http instead. */}
         <SelectField label={t('nodes.create_dialog.vless_network')} value={network}
-          options={VLESS_NETWORKS.filter(o => native ? o.value !== 'http' : o.value !== 'xhttp')}
+          hint={support.core && !takesNetwork(support, network) ? t('nodes.create_dialog.core_refuses', { core: support.core }) : undefined}
+          options={support.core ? offered(VLESS_NETWORKS, support.networks, network) : VLESS_NETWORKS.filter(o => support.networks.includes(o.value))}
           onChange={v => update('vless_network', v as VlessNetwork)} />
         {/* Trojan must run over TLS, so its selector is locked: a config that would not start cannot be picked. REALITY is VLESS-only in
             practice (VMess clients never shipped it), so only VLESS is offered it. */}
-        <SelectField label={t('nodes.create_dialog.vless_security')} value={trojan ? 'tls' : form.vless_security} disabled={trojan}
-          options={VLESS_SECURITIES.filter(o => !(o.value === 'reality' && form.protocol !== 'vless'))}
+        <SelectField label={t('nodes.create_dialog.vless_security')} value={locked ? 'tls' : form.vless_security} disabled={locked}
+          options={VLESS_SECURITIES.filter(o => (!!support.core && o.value === form.vless_security) || !(o.value === 'reality' && form.protocol !== 'vless') && !(o.value === 'none' && trojan && !!support.core))}
           onChange={v => setForm(prev => applySecurityChange(prev, v as VlessSecurity))} />
         {form.protocol === 'vless' && (
-          <SelectField label={t('nodes.create_dialog.vless_flow')} value={form.vless_flow} options={dashed(VLESS_FLOWS)} onChange={v => update('vless_flow', v)} />
+          <SelectField label={t('nodes.create_dialog.vless_flow')} value={form.vless_flow} options={support.core ? offered(dashed(VLESS_FLOWS), support.flows, form.vless_flow) : dashed(VLESS_FLOWS)} onChange={v => update('vless_flow', v)} />
         )}
       </FieldRow>
 
-      {network === 'tcp' && native && (
+      {network === 'tcp' && (header || proxy(form.tcp_accept_proxy_protocol)) && (
         <>
           <SubHeading>{t('nodes.create_dialog.section_tcp')}</SubHeading>
           <FieldRow>
-            <SelectField label={t('nodes.create_dialog.tcp_header_type')} value={form.tcp_header_type} options={dashed(TCP_HEADER_TYPES)} onChange={v => update('tcp_header_type', v)} />
-            <SwitchField label={proxyProtocol} checked={form.tcp_accept_proxy_protocol} onChange={c => update('tcp_accept_proxy_protocol', c)} />
+            {header && <SelectField label={t('nodes.create_dialog.tcp_header_type')} value={form.tcp_header_type} options={dashed(TCP_HEADER_TYPES)} onChange={v => update('tcp_header_type', v)} />}
+            {proxy(form.tcp_accept_proxy_protocol) && <SwitchField label={proxyProtocol} checked={form.tcp_accept_proxy_protocol} onChange={c => update('tcp_accept_proxy_protocol', c)} />}
           </FieldRow>
         </>
       )}
@@ -51,7 +56,7 @@ export function TransportSection({ form, setForm, update, panelType }: SectionPr
             <TextField label={t('nodes.create_dialog.ws_path')} value={form.ws_path} onChange={v => update('ws_path', v)} />
             <TextField label={t('nodes.create_dialog.ws_host')} value={form.ws_host} onChange={v => update('ws_host', v)} />
           </FieldRow>
-          {native && <SwitchField label={proxyProtocol} checked={form.ws_accept_proxy_protocol} onChange={c => update('ws_accept_proxy_protocol', c)} />}
+          {proxy(form.ws_accept_proxy_protocol) && <SwitchField label={proxyProtocol} checked={form.ws_accept_proxy_protocol} onChange={c => update('ws_accept_proxy_protocol', c)} />}
         </>
       )}
 
@@ -60,9 +65,9 @@ export function TransportSection({ form, setForm, update, panelType }: SectionPr
           <SubHeading>{t('nodes.create_dialog.section_grpc')}</SubHeading>
           <FieldRow>
             <TextField label={t('nodes.create_dialog.grpc_service_name')} value={form.grpc_service_name} onChange={v => update('grpc_service_name', v)} />
-            {native && <TextField label={t('nodes.create_dialog.grpc_authority')} value={form.grpc_authority} onChange={v => update('grpc_authority', v)} />}
+            {shows(support, support.grpcExtras, !!form.grpc_authority) && <TextField label={t('nodes.create_dialog.grpc_authority')} value={form.grpc_authority} onChange={v => update('grpc_authority', v)} />}
           </FieldRow>
-          {native && <SwitchField label={t('nodes.create_dialog.grpc_multi_mode')} checked={form.grpc_multi_mode} onChange={c => update('grpc_multi_mode', c)} />}
+          {shows(support, support.grpcExtras, form.grpc_multi_mode) && <SwitchField label={t('nodes.create_dialog.grpc_multi_mode')} checked={form.grpc_multi_mode} onChange={c => update('grpc_multi_mode', c)} />}
         </>
       )}
 
@@ -73,7 +78,7 @@ export function TransportSection({ form, setForm, update, panelType }: SectionPr
             <TextField label={t('nodes.create_dialog.ws_path')} value={form.httpupgrade_path} onChange={v => update('httpupgrade_path', v)} />
             <TextField label={t('nodes.create_dialog.ws_host')} value={form.httpupgrade_host} onChange={v => update('httpupgrade_host', v)} />
           </FieldRow>
-          {network === 'httpupgrade' && native && (
+          {network === 'httpupgrade' && proxy(form.httpupgrade_accept_proxy_protocol) && (
             <SwitchField label={proxyProtocol} checked={form.httpupgrade_accept_proxy_protocol} onChange={c => update('httpupgrade_accept_proxy_protocol', c)} />
           )}
         </>

@@ -1,6 +1,6 @@
 // AUTOIMPORT-BEGIN
 import { CreateProtocol, EMPTY_INBOUND, InboundFormState, SS2022Method, SUI_ONLY_PROTOCOLS, VlessNetwork, VlessSecurity, boolValue, defaultAlpn, durationSeconds, listToText, numberValue, parseJSONSafe, splitList, stringValue, usesVlessStream } from './inboundModel'
-import { PanelType } from '@/api/servers'
+import { type CoreSupport, coreProblem, hasCertificate } from './coreSupport'
 import { Node } from '@/api/types'
 // AUTOIMPORT-END
 export function buildVlessSettings(f: InboundFormState): unknown {
@@ -95,13 +95,15 @@ export function canonicalProtocolName(p: CreateProtocol): string {
   }
 }
 
-export function buildStreamSettings(f: InboundFormState): unknown {
+/** Without a server's `support`, the shape 3X-UI's own panel writes. */
+export function buildStreamSettings(f: InboundFormState, support?: Pick<CoreSupport, 'core' | 'hostHeader' | 'ssSockopt'>): unknown {
   if (f.protocol === 'ss2022') {
     return {
       network: 'tcp',
       security: 'none',
       externalProxy: [],
       tcpSettings: { acceptProxyProtocol: false, header: { type: 'none' } },
+      ...(support?.ssSockopt ? buildSockoptWrapper(f) : {}),
     }
   }
   if (f.protocol === 'hysteria2') {
@@ -156,9 +158,11 @@ export function buildStreamSettings(f: InboundFormState): unknown {
   // TLS (the protocol has no plaintext mode). Clamp accordingly so an
   // admin who switches protocols after configuring VLESS doesn't end up
   // with a broken inbound.
+  // A Passwall Node inbound may be stored otherwise; the form shows that, and
+  // must not change it while saving something else.
   let security: VlessSecurity = f.vless_security
-  if (f.protocol === 'vmess' && security === 'reality') security = 'tls'
-  if (f.protocol === 'trojan') security = 'tls'
+  if (!support?.core && f.protocol === 'vmess' && security === 'reality') security = 'tls'
+  if (!support?.core && f.protocol === 'trojan') security = 'tls'
   const stream: Record<string, unknown> = {
     network: f.vless_network,
     security,
@@ -188,7 +192,7 @@ export function buildStreamSettings(f: InboundFormState): unknown {
       acceptProxyProtocol: f.httpupgrade_accept_proxy_protocol,
       path: f.httpupgrade_path || '/',
       host: f.httpupgrade_host,
-      headers: f.httpupgrade_host ? { Host: f.httpupgrade_host } : {},
+      headers: f.httpupgrade_host && support?.hostHeader !== false ? { Host: f.httpupgrade_host } : {},
     }
   } else if (f.vless_network === 'http') {
     stream.httpSettings = {
@@ -331,9 +335,12 @@ export interface InboundDetail {
   settings: string
   stream_settings: string
   sniffing: string
+  allocate?: string
+  expiry_time?: number
 }
 
-export function parseInboundForEdit(node: Node, ib: InboundDetail): InboundFormState {
+/** `sniffingDefault` is what an inbound that says nothing of sniffing is shown as: the panel's default, on for 3X-UI. */
+export function parseInboundForEdit(node: Node, ib: InboundDetail, { sniffingDefault }: Pick<CoreSupport, 'sniffingDefault'> = { sniffingDefault: true }): InboundFormState {
   const settings = parseJSONSafe(ib.settings)
   const stream = parseJSONSafe(ib.stream_settings)
   const sniffing = parseJSONSafe(ib.sniffing)
@@ -511,17 +518,19 @@ export function parseInboundForEdit(node: Node, ib: InboundDetail): InboundFormS
     sockopt_tcp_keep_alive_idle: numberValue(sockopt.tcpKeepAliveIdle),
     sockopt_tcp_user_timeout: numberValue(sockopt.tcpUserTimeout),
     sockopt_tproxy: ['off', 'redirect', 'tproxy'].includes(tproxyVal) ? tproxyVal : '',
-    sniffing_enabled: boolValue(sniffing.enabled, true),
+    sniffing_enabled: boolValue(sniffing.enabled, sniffingDefault),
     sniffing_dest_override_text: listToText(sniffing.destOverride) || 'http,tls,quic,fakedns',
     sniffing_metadata_only: boolValue(sniffing.metadataOnly),
     sniffing_route_only: boolValue(sniffing.routeOnly),
     raw_settings: ib.settings,
     raw_stream_settings: ib.stream_settings,
     raw_sniffing: ib.sniffing,
+    raw_allocate: ib.allocate,
+    raw_expiry_time: ib.expiry_time,
   }
 }
 
-export function validateInboundForm(f: InboundFormState, panelType: PanelType, t: (k: string) => string): string | null {
+export function validateInboundForm(f: InboundFormState, support: CoreSupport, t: (k: string, opts?: Record<string, unknown>) => string): string | null {
   if (!f.display_name || !f.server_address || !f.region) {
     return t('admin:nodes.create_dialog.validate_required')
   }
@@ -541,12 +550,11 @@ export function validateInboundForm(f: InboundFormState, panelType: PanelType, t
   }
   const tlsInbound = f.protocol === 'trojan' || f.protocol === 'hysteria2' ||
     SUI_ONLY_PROTOCOLS.has(f.protocol) || (usesVlessStream(f.protocol) && f.vless_security === 'tls')
-  if (panelType === 'sui' && tlsInbound) {
-    const complete = (f.tls_cert_mode === 'file' && !!f.tls_cert_file && !!f.tls_key_file) ||
-      (f.tls_cert_mode === 'inline' && !!f.tls_cert_pem && !!f.tls_key_pem) ||
-      (f.tls_cert_mode === 'psp_managed' && f.cert_id > 0)
-    if (!complete) return 'S-UI TLS 入站必须选择完整的证书与私钥，或绑定一个有效的 PSP 托管证书。'
+  if (support.panelType === 'sui' && tlsInbound) {
+    if (!hasCertificate(f)) return 'S-UI TLS 入站必须选择完整的证书与私钥，或绑定一个有效的 PSP 托管证书。'
   }
+  const refused = coreProblem(f, support)
+  if (refused) return t(`common:errors.codes.${refused.code}`, refused.params)
   return null
 }
 

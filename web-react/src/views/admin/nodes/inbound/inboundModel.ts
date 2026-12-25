@@ -221,6 +221,9 @@ export interface InboundFormState {
   raw_settings?: string
   raw_stream_settings?: string
   raw_sniffing?: string
+  // Stored fields with no control in the form, sent back as they were where the server would otherwise lose them.
+  raw_allocate?: string
+  raw_expiry_time?: number
 }
 
 export const EMPTY_META: MetaForm = {

@@ -1,10 +1,10 @@
 import { setNodeCertSource } from '@/api/certs'
 import { updateInboundConfig, updateNodeMetadata } from '@/api/nodes'
 import type { Node } from '@/api/types'
-import type { PanelType } from '@/api/servers'
 import { type InboundFormState } from './inboundModel'
 import { canonicalProtocolName } from './inboundSettings'
-import { inboundDocuments } from './inboundDocuments'
+import type { CoreSupport } from './coreSupport'
+import { editedDocuments, inboundDocuments } from './inboundDocuments'
 
 /** The parts of an inbound save that did not go through, with why: what the save bar names after a partial save. */
 export interface PartialFailure { part: 'flow' | 'cert'; error: unknown }
@@ -19,18 +19,20 @@ export interface PartialFailure { part: 'flow' | 'cert'; error: unknown }
  * `flow` is sent, because the server keeps every field that is empty or absent and assigns `flow` unconditionally.
  * No `sort_order`: an explicit value is a move through the order writer.
  */
-export async function saveInbound(node: Node, f: InboundFormState, panelType: PanelType, json: boolean, only?: ReadonlySet<PartialFailure['part']>): Promise<PartialFailure[]> {
-  const docs = inboundDocuments(f, panelType, json)
+export async function saveInbound(node: Node, f: InboundFormState, support: CoreSupport, json: boolean, only?: ReadonlySet<PartialFailure['part']>): Promise<PartialFailure[]> {
+  const docs = support.core ? editedDocuments(node, f, support) : inboundDocuments(f, support, json)
   const managed = f.tls_cert_mode === 'psp_managed' && f.cert_id > 0
   // A retry after a partial save sends only the parts that failed: every inbound request is pushed to the upstream server, so repeating it is not free.
   if (!only) await updateInboundConfig(node.id, {
     remark: f.display_name,
-    enable: panelType === '3xui' ? f.enable : true,
+    enable: support.enableSwitch ? f.enable : true,
     listen: f.listen,
     port: f.port,
     protocol: canonicalProtocolName(f.protocol),
     ...docs,
-    allocate: '',
+    // The update replaces both.
+    allocate: support.core ? f.raw_allocate ?? '' : '',
+    ...(support.core ? { expiry_time: f.raw_expiry_time } : {}),
     cert_source: managed ? 'psp_managed' : undefined,
     cert_id: managed ? f.cert_id : undefined,
   })

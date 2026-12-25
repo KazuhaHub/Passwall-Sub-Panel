@@ -809,6 +809,9 @@ func (s *Service) makeTunnel(ctx context.Context, landing *domain.Node, line dom
 	if err != nil {
 		return nil, err
 	}
+	if err := s.fitEntrySniffing(ctx, line.EntryPanelID, &settings.Spec); err != nil {
+		return nil, err
+	}
 	factor := line.EffectiveTrafficFactor()
 	child := &domain.Node{
 		PanelID: line.EntryPanelID, DisplayName: name, ServerAddress: line.Address, Flow: settings.Flow,
@@ -1200,6 +1203,12 @@ func (s *Service) PreviewTunnelSync(ctx context.Context, landingID int64, lineID
 	if !ok {
 		return nil, fmt.Errorf("%w: the landing's protocol cannot be copied to an entry server (only a REALITY listener can): the listener keeps its own settings", domain.ErrValidation)
 	}
+	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
+		return nil, err
+	}
+	if err := s.checkTunnelSync(ctx, child, spec); err != nil {
+		return nil, err
+	}
 	return diffTunnel(child, spec, flow), nil
 }
 
@@ -1293,6 +1302,12 @@ func (s *Service) SyncTunnelFromLanding(ctx context.Context, landingID int64, li
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the landing's protocol cannot be copied to an entry server (only a REALITY listener can): the listener keeps its own settings", domain.ErrValidation)
+	}
+	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
+		return nil, err
+	}
+	if err := s.checkTunnelSync(ctx, child, spec); err != nil {
+		return nil, err
 	}
 	diffs := diffTunnel(child, spec, flow)
 	// The plan is a digest of the redacted diff: the confirmed request echoes it,
