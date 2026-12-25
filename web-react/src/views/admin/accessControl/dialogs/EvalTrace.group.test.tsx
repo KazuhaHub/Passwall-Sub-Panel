@@ -28,3 +28,19 @@ describe('an allowlist group in the test trace', () => {
     expect(screen.getByText(/仅记录/)).toBeTruthy()
   })
 })
+
+describe('a source rule in the verdict', () => {
+  const by = (mode: 'deny' | 'allow', report = false) => result({
+    verdict: report ? 'observe' : 'block', terminating_step: 's7',
+    steps: [{ step: 1, kind: 'source', rule_id: 's7', node_id: 7, source_mode: mode, report_only: report, result: 'hit', entry: '8.0.0.0/7' }],
+  })
+  it.each([
+    ['deny', false, /^被入站的来源规则拦截（8/],
+    ['allow', false, /来源不在它允许的范围内/],
+    ['deny', true, /仅报告的来源规则命中了它/],
+    ['allow', true, /来源不在仅报告的来源规则允许的范围内/],
+  ] as const)('%s, report only %s', (mode, report, text) => {
+    renderAccess(<VerdictLine result={by(mode, report)} />)
+    expect(screen.getByText(text)).toBeTruthy()
+  })
+})

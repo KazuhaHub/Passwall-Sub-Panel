@@ -332,3 +332,80 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	a, _ := netip.AddrFromSlice(b)
 	return a
 }
+
+// ComplementPrefixes returns the smallest canonical set covering exactly the
+// IPv4 and IPv6 addresses that in does not, sorted by address. IPv4-mapped
+// prefixes are left out: they name IPv4 hosts, which the IPv4 half already
+// decides, and the wire refuses them.
+func ComplementPrefixes(in []netip.Prefix) []netip.Prefix {
+	merged := MergePrefixes(in)
+	v6 := slices.IndexFunc(merged, func(p netip.Prefix) bool { return p.Addr().Is6() })
+	if v6 < 0 {
+		v6 = len(merged)
+	}
+	out := appendComplement(nil, netip.PrefixFrom(netip.IPv4Unspecified(), 0), merged[:v6])
+	out = appendComplement(out, netip.PrefixFrom(netip.IPv6Unspecified(), 0), merged[v6:])
+	return slices.DeleteFunc(out, func(p netip.Prefix) bool { return p.Addr().Is4In6() })
+}
+
+// appendComplement appends the part of root that holes leaves. holes are merged,
+// sorted and all inside root.
+func appendComplement(out []netip.Prefix, root netip.Prefix, holes []netip.Prefix) []netip.Prefix {
+	if len(holes) == 0 {
+		return append(out, root)
+	}
+	if holes[0].Bits() == root.Bits() {
+		return out
+	}
+	low := netip.PrefixFrom(root.Addr(), root.Bits()+1)
+	high := netip.PrefixFrom(lastAddr(low).Next(), root.Bits()+1)
+	split, _ := slices.BinarySearchFunc(holes, high.Addr(), func(p netip.Prefix, at netip.Addr) int { return p.Addr().Compare(at) })
+	out = appendComplement(out, low, holes[:split])
+	return appendComplement(out, high, holes[split:])
+}
+
+// countryV6Bits is the finest IPv6 prefix a country is judged at when only it is
+// allowed: a /56, the smallest network a provider commonly gives one customer. A
+// GeoIP database places single /64s, each of which costs dozens of ranges in the
+// complement: that of CN is 64,762 ranges exactly and 40,420 at /56, against the
+// wire's limit of 60,000.
+const countryV6Bits = 56
+
+// DenyAllBut returns the ranges to refuse so that only the addresses of the given
+// country ranges and cidrs get in, sorted by address. cidrs and the countries'
+// IPv4 are exact. A country's IPv6 is judged a /56 at a time, and one that is not
+// wholly the countries' is refused, so the rounding never lets anyone in.
+func DenyAllBut(countries, cidrs []netip.Prefix) []netip.Prefix {
+	denied := ComplementPrefixes(countries)
+	for i, p := range denied {
+		if p.Addr().Is6() && p.Bits() > countryV6Bits {
+			denied[i] = netip.PrefixFrom(p.Addr(), countryV6Bits)
+		}
+	}
+	if len(cidrs) == 0 {
+		return MergePrefixes(denied)
+	}
+	return ComplementPrefixes(append(ComplementPrefixes(denied), cidrs...))
+}
+
+// IntersectPrefixes returns the smallest canonical set covering exactly the
+// addresses that are in both a and b, sorted by address.
+func IntersectPrefixes(a, b []netip.Prefix) []netip.Prefix {
+	a, b = MergePrefixes(a), MergePrefixes(b)
+	var out []netip.Prefix
+	for i, j := 0, 0; i < len(a) && j < len(b); {
+		switch {
+		case a[i].Overlaps(b[j]) && a[i].Bits() >= b[j].Bits():
+			out = append(out, a[i])
+			i++
+		case a[i].Overlaps(b[j]):
+			out = append(out, b[j])
+			j++
+		case a[i].Addr().Less(b[j].Addr()):
+			i++
+		default:
+			j++
+		}
+	}
+	return MergePrefixes(out)
+}

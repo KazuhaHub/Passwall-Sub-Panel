@@ -1489,3 +1489,68 @@ func TestPolicyUpdate_OnlyCountsAsRiskDoesNotBumpTheGeneration(t *testing.T) {
 		t.Fatalf("a compiled change must bump: %v", err)
 	}
 }
+
+func TestDestSourceRuleRepo_Mode(t *testing.T) {
+	repos, _, ctx := newDestRepos(t)
+	mode := func(node int64) domain.DestSourceMode {
+		t.Helper()
+		got, err := repos.SourceRules.Get(ctx, node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Mode
+	}
+	// A caller that says nothing means deny, as every rule did before the mode.
+	if err := repos.SourceRules.Upsert(ctx, &domain.DestSourceRule{NodeID: 1, Countries: []string{"CN"}, State: domain.DestStateOn}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := mode(1); m != domain.DestSourceDeny {
+		t.Fatalf("no mode is stored as %q", m)
+	}
+	for _, m := range []domain.DestSourceMode{domain.DestSourceAllow, domain.DestSourceDeny} {
+		if err := repos.SourceRules.Upsert(ctx, &domain.DestSourceRule{NodeID: 1, Mode: m, Countries: []string{"CN"}, State: domain.DestStateOn}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := mode(1); got != m {
+			t.Fatalf("mode = %q, want %q", got, m)
+		}
+	}
+	if err := repos.SourceRules.Upsert(ctx, &domain.DestSourceRule{NodeID: 1, Mode: "only", State: domain.DestStateOn}, nil); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("an unknown mode: %v", err)
+	}
+}
+
+// A rule stored before the column existed denies.
+func TestDestSourceRule_ARowFromBeforeTheModeDenies(t *testing.T) {
+	db, err := openIsolatedTestDB(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropColumn(&destSourceRuleRow{}, "mode"); err != nil {
+		t.Fatal(err)
+	}
+	// Written the way the older version wrote it. Going through the repository
+	// would also cache a SELECT * plan on this connection, which PostgreSQL
+	// refuses to reuse once the column is back; a real upgrade reconnects.
+	now := time.Now().UTC()
+	if err := db.Table("dest_source_rules").Create(map[string]any{
+		"node_id": 1, "countries": `["CN"]`, "cidrs": `[]`, "state": "on", "updated_at": now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	repos, ctx := NewDestRepos(db), context.Background()
+	got, err := repos.SourceRules.Get(ctx, 1)
+	if err != nil || got.Mode != domain.DestSourceDeny || got.State != domain.DestStateOn || !reflect.DeepEqual(got.Countries, []string{"CN"}) {
+		t.Fatalf("after the upgrade = (%+v, %v)", got, err)
+	}
+	defs, err := repos.ReadDefinitions(ctx)
+	if err != nil || len(defs.SourceRules) != 1 || defs.SourceRules[0].Mode != domain.DestSourceDeny {
+		t.Fatalf("definitions = (%+v, %v)", defs, err)
+	}
+}

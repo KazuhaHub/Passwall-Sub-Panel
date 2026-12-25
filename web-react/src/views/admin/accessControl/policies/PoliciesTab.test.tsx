@@ -58,9 +58,9 @@ beforeEach(() => {
 describe('the inbound source rules step', () => {
   it('lists the inbounds with a rule in force, each linking to that node\'s Inbound tab', async () => {
     vi.mocked(api.getDestSourceRules).mockResolvedValue({ geoip_available: true, items: [
-      { node_id: 15, countries: ['CN', 'RU'], cidrs: ['10.0.0.0/8'], state: 'on', updated_at: 1 },
-      { node_id: 18, countries: ['US'], cidrs: [], state: 'report', updated_at: 1 },
-      { node_id: 19, countries: ['FR'], cidrs: [], state: 'off', updated_at: 1 },
+      { node_id: 15, mode: 'deny', countries: ['CN', 'RU'], cidrs: ['10.0.0.0/8'], state: 'on', updated_at: 1 },
+      { node_id: 18, mode: 'deny', countries: ['US'], cidrs: [], state: 'report', updated_at: 1 },
+      { node_id: 19, mode: 'deny', countries: ['FR'], cidrs: [], state: 'off', updated_at: 1 },
     ] })
     renderAccess(<PoliciesTab {...props} />)
     const rows = await screen.findAllByTestId('source-rule-row')
@@ -75,9 +75,25 @@ describe('the inbound source rules step', () => {
     expect(screen.getByRole('heading', { level: 2, name: /入站来源规则 · 2 条/ })).toBeTruthy()
   })
 
+  it('says which rules allow only their selection, and which are not enforced', async () => {
+    vi.mocked(api.getDestSourceRules).mockResolvedValue({ geoip_available: false, items: [
+      { node_id: 15, mode: 'deny', countries: ['CN'], cidrs: [], state: 'on', updated_at: 1 },
+      { node_id: 18, mode: 'allow', countries: ['CN'], cidrs: [], state: 'on', updated_at: 1, note: 'geoip_unavailable' },
+      { node_id: 20, mode: 'deny', countries: ['CN'], cidrs: ['203.0.113.0/24'], state: 'on', updated_at: 1, note: 'geoip_unavailable' },
+    ] })
+    renderAccess(<PoliciesTab {...props} />)
+    const rows = await screen.findAllByTestId('source-rule-row')
+    expect(rows[0].textContent).toContain('拒绝 1 个国家')
+    expect(rows[1].textContent).toContain('仅允许 1 个国家')
+    expect(rows[1].textContent).toContain('未执行')
+    // A deny rule still refuses its ranges.
+    expect(rows[2].textContent).toContain('部分执行')
+    expect(rows[2].textContent).not.toContain('未执行')
+  })
+
   it('still shows the step above the template gallery when there are no policies yet', async () => {
     vi.mocked(api.getDestPolicies).mockResolvedValue(policies({ allow: [], block: [] }))
-    vi.mocked(api.getDestSourceRules).mockResolvedValue({ geoip_available: true, items: [{ node_id: 15, countries: ['CN'], cidrs: [], state: 'on', updated_at: 1 }] })
+    vi.mocked(api.getDestSourceRules).mockResolvedValue({ geoip_available: true, items: [{ node_id: 15, mode: 'deny', countries: ['CN'], cidrs: [], state: 'on', updated_at: 1 }] })
     renderAccess(<PoliciesTab {...props} />)
     const rows = await screen.findAllByTestId('source-rule-row')
     expect(rows[0].textContent).toContain('东京入口')

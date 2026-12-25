@@ -286,19 +286,23 @@ export interface DestExemptionInput { user_id?: number; reason: string; expires_
 
 // ---- source rules ----
 
+/** deny: refuse what the rule names. allow: let in only that, and refuse every other address. */
+export type DestSourceMode = 'deny' | 'allow'
+
 export interface DestSourceRule {
   node_id: number
+  mode: DestSourceMode
   countries: string[]
   cidrs: string[]
   state: DestState
   updated_at: number | null
-  /** geoip_unavailable | empty: why a rule in force compiled to nothing. */
+  /** geoip_unavailable | empty | allows_all: why a rule in force is not enforced. */
   note?: string
 }
 
 export interface DestSourceRuleView { rule: DestSourceRule; native: boolean; geoip_available: boolean }
 
-export interface DestSourceRuleInput { countries: string[]; cidrs: string[]; state: DestState; updated_at?: number }
+export interface DestSourceRuleInput { mode: DestSourceMode; countries: string[]; cidrs: string[]; state: DestState; updated_at?: number }
 
 // ---- test ----
 
@@ -330,6 +334,8 @@ export interface DestTestStep {
   /** An allowlist group's step (g<gid>x1, g<gid>x2, g<gid>). */
   group_id?: number
   node_id?: number
+  /** A source rule's mode: a hit on an allow-only one is an address outside its selection. */
+  source_mode?: DestSourceMode
   name?: string
   result: DestTestStepResult
   entry?: string
@@ -516,6 +522,8 @@ export interface DestNodeStatus {
   last_report_at: number | null
   rules_data_version: string | null
   geoip_unavailable: boolean
+  /** A source rule of one of its inbounds comes to no address, so it is not enforced. */
+  source_rules_empty?: boolean
   /** The allowlist groups in the policy this node last applied. */
   allowlist_groups: { id: number; name: string }[]
   /** Groups left out of this node's policy because an inbound's sniffing cannot read domains: they do not apply on any inbound of the node. */
@@ -668,7 +676,7 @@ function normList(l: DestList): DestList {
   return { ...l, used_by: arr(l.used_by), geosite_attrs: arr(l.geosite_attrs) }
 }
 function normRule(r: DestSourceRule): DestSourceRule {
-  return { ...r, countries: arr(r.countries), cidrs: arr(r.cidrs) }
+  return { ...r, mode: r.mode === 'allow' ? 'allow' : 'deny', countries: arr(r.countries), cidrs: arr(r.cidrs) }
 }
 function normNode(n: DestNodeStatus): DestNodeStatus {
   return { ...n, sniffing_insufficient: arr(n.sniffing_insufficient), allowlist_groups: arr(n.allowlist_groups), sniffing_groups_dropped: arr(n.sniffing_groups_dropped) }

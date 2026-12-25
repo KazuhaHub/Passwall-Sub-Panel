@@ -18,7 +18,9 @@ type Info struct {
 	// a GeoIP database, so the rule that names it is not in the policy.
 	GeoIPUnavailable bool `json:"geoip_unavailable"`
 	// Policies is the note of each policy in force; SourceNotes says why a
-	// source rule compiled to nothing ("geoip_unavailable" or "empty").
+	// source rule is not enforced: "geoip_unavailable" (the countries of a deny
+	// rule, the whole of an allow-only one), "empty" (it names no address), or
+	// "allows_all" (an allow-only rule that names every address).
 	// domainAllow: an enforced allow rule with domains is in force, fleet-wide
 	// or for the panels named in domainAllowPanels.
 	domainAllowAll    bool

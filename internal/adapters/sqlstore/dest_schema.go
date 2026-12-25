@@ -160,7 +160,9 @@ type destExemptionRow struct {
 func (destExemptionRow) TableName() string { return "dest_exemptions" }
 
 type destSourceRuleRow struct {
-	NodeID    int64       `gorm:"primaryKey;autoIncrement:false"`
+	NodeID int64 `gorm:"primaryKey;autoIncrement:false"`
+	// Mode's default is what a row from before the column means.
+	Mode      string      `gorm:"size:8;not null;default:'deny'"`
 	Countries jsonStrings `gorm:"column:countries;type:text;not null"`
 	CIDRs     jsonStrings `gorm:"column:cidrs;type:text;not null"`
 	State     string      `gorm:"size:8;not null;default:'off'"`
@@ -171,7 +173,7 @@ func (destSourceRuleRow) TableName() string { return "dest_source_rules" }
 
 func (r destSourceRuleRow) toDomain() *domain.DestSourceRule {
 	return &domain.DestSourceRule{
-		NodeID: r.NodeID, Countries: nilIfEmptyStrings(r.Countries), CIDRs: nilIfEmptyStrings(r.CIDRs),
+		NodeID: r.NodeID, Mode: domain.DestSourceMode(r.Mode).OrDeny(), Countries: nilIfEmptyStrings(r.Countries), CIDRs: nilIfEmptyStrings(r.CIDRs),
 		State: domain.DestState(r.State), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 }

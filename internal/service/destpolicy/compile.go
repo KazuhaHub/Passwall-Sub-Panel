@@ -1,12 +1,14 @@
 package destpolicy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/service/destlist"
 )
 
 // PSP-side issue codes. The first two are the protocol's (the node reports
@@ -991,8 +994,8 @@ func compileKey(gen int64, caps []string, engine string, collect protocol.Collec
 //
 //   - a rule of a policy that has since been deleted, switched off, or scoped
 //     away from this panel goes;
-//   - a source rule goes when none of its inbounds still has one in force (and
-//     the rule keeps only the inbounds that do);
+//   - a source rule keeps only the inbounds that still have one in force, and for
+//     each only the ranges its rule still refuses (see trimSourceRule);
 //   - subjects that are no longer on this node's roster go, and a rule whose
 //     subjects were all removed goes with them;
 //   - a group's rules stay only for a node that runs group rules, while the
@@ -1022,20 +1025,6 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 	for i := range cb.doc.Policy {
 		policies[cb.doc.Policy[i].ID] = &cb.doc.Policy[i]
 	}
-	// The wire action each source rule has NOW: a node whose source rule went
-	// from enforced to report-only (or back) is a different rule.
-	sourceActions := map[int64]protocol.RuleAction{}
-	for _, src := range cb.doc.Sources {
-		sourceActions[src.Node] = protocol.RuleBlock
-		if src.State == string(domain.DestStateReport) {
-			sourceActions[src.Node] = protocol.RuleObserve
-		}
-	}
-	for child, parent := range v.parents {
-		if action, ok := sourceActions[parent]; ok {
-			sourceActions[child] = action
-		}
-	}
 	roster := map[protocol.SubjectKey]bool{}
 	for _, u := range v.users {
 		roster[protocol.NewSubjectKey(u)] = true
@@ -1056,6 +1045,7 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 		}
 	}
 
+	names, spare := newRuleNames(lkg.Rules), spareSourceCIDRs(&lkg, len(body))
 	out := &protocol.DestinationPolicy{Rules: []protocol.DestinationRule{}}
 	for _, r := range lkg.Rules {
 		kind, n, ok := ruleOrigin(r.ID)
@@ -1135,16 +1125,8 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 			}
 			r.Subjects = keep
 		case 's':
-			var keep []protocol.ListenerKey
-			for _, k := range r.Inbounds {
-				if id, err := k.RowID(); err == nil && sourceActions[id] == r.Action && v.nodeIDs[id] {
-					keep = append(keep, k)
-				}
-			}
-			if len(keep) == 0 {
-				continue
-			}
-			r.Inbounds = keep
+			out.Rules = append(out.Rules, cb.base.trimSourceRule(v, r, n, names, &spare)...)
+			continue
 		default:
 			continue
 		}
@@ -1197,6 +1179,155 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 		return nil, nil
 	}
 	return out, nil
+}
+
+// ruleNames are the ids of the source rules of a trimmed policy: the ones the
+// last known good used, and the ones given to the parts of a rule that split.
+type ruleNames map[string]bool
+
+func newRuleNames(rules []protocol.DestinationRule) ruleNames {
+	names := ruleNames{}
+	for _, r := range rules {
+		names[r.ID] = true
+	}
+	return names
+}
+
+// take is the first free s<id> of ids, "" when every one is used.
+func (n ruleNames) take(ids []int64) string {
+	for _, id := range ids {
+		if name := "s" + strconv.FormatInt(id, 10); !n[name] {
+			n[name] = true
+			return name
+		}
+	}
+	return ""
+}
+
+// spareSourceCIDRs is how many source ranges policy p can grow by and still be
+// within the protocol's limits.
+func spareSourceCIDRs(p *protocol.DestinationPolicy, bodyBytes int) int {
+	// The longest range as an element of a JSON array:
+	// "xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx/128",
+	const cidrBytes = 46
+	spare := protocol.MaxPolicySourceCIDRs
+	for _, r := range p.Rules {
+		spare -= len(r.SourceCIDRs)
+	}
+	return max(0, min(spare, (protocol.MaxPolicyBytes-bodyBytes)/cidrBytes))
+}
+
+// trimSourceRule is what is left of source rule r (named after node named) of the
+// last policy a node applied, against the source rules in force now: per inbound,
+// the ranges both refuse. The ranges matter because a rule can turn round: one
+// that denied a country and now allows only it (or the reverse) would otherwise
+// go on refusing exactly the sources it was changed to let in. A rule whose
+// definition did not change comes out as it was. Inbounds that shared r and have
+// different rules now get one rule each.
+//
+// An inbound whose rule changed between enforced and report-only, or refuses
+// nothing now, is dropped.
+//
+// The parts repeat ranges, so they may hold spare more than r did, and what is
+// left of that is handed back in spare. When they need more, the two largest are
+// made one rule with what both refuse, until the rest fits; of two that share
+// nothing, the smaller is left out. Either only loosens, and only until the node
+// takes the new policy; going over the limit would cost the node its whole
+// fallback.
+func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int64, names ruleNames, spare *int) []protocol.DestinationRule {
+	ruleOf := func(node int64) int {
+		return slices.IndexFunc(b.sources, func(g baseSource) bool {
+			return g.report == (r.Action == protocol.RuleObserve) && slices.Contains(g.nodes, node)
+		})
+	}
+	type part struct {
+		inbounds []protocol.ListenerKey
+		// What the part can be named after: the nodes that have the rule, then
+		// the inbounds themselves (a tunnel listener's landing may already have
+		// given its name to another rule).
+		owners, listeners []int64
+		cidrs             []string
+	}
+	parts := map[int]*part{}
+	for _, k := range r.Inbounds {
+		id, err := k.RowID()
+		if err != nil || !v.nodeIDs[id] {
+			continue
+		}
+		owner := id
+		if parent, ok := v.parents[id]; ok {
+			owner = parent // a tunnel line's listener has its landing's rule
+		}
+		at := ruleOf(owner)
+		if at < 0 {
+			continue
+		}
+		p := parts[at]
+		if p == nil {
+			p = &part{cidrs: r.SourceCIDRs}
+			if now := b.sources[at].cidrs; !slices.Equal(now, r.SourceCIDRs) {
+				p.cidrs = prefixStrings(destlist.IntersectPrefixes(parsePrefixes(r.SourceCIDRs), parsePrefixes(now)))
+			}
+			parts[at] = p
+		}
+		p.inbounds = append(p.inbounds, k)
+		p.owners, p.listeners = append(p.owners, owner), append(p.listeners, id)
+	}
+	maps.DeleteFunc(parts, func(_ int, p *part) bool { return len(p.cidrs) == 0 })
+	if len(parts) == 0 {
+		*spare += len(r.SourceCIDRs)
+		return nil
+	}
+	leftOut := func(p *part) {
+		log.Warn("destpolicy: a source rule does not fit the last-known-good policy; its inbounds are open until the node takes the new one", "rule", r.ID, "inbounds", len(p.inbounds))
+	}
+	room, need := len(r.SourceCIDRs)+*spare, 0
+	for _, p := range parts {
+		need += len(p.cidrs)
+	}
+	for need > room && len(parts) > 1 {
+		bySize := slices.SortedFunc(maps.Keys(parts), func(x, y int) int {
+			return cmp.Or(len(parts[y].cidrs)-len(parts[x].cidrs), x-y)
+		})
+		large, small := parts[bySize[0]], parts[bySize[1]]
+		delete(parts, bySize[1])
+		need -= len(small.cidrs)
+		common := prefixStrings(destlist.IntersectPrefixes(parsePrefixes(large.cidrs), parsePrefixes(small.cidrs)))
+		if len(common) == 0 {
+			leftOut(small)
+			continue
+		}
+		need += len(common) - len(large.cidrs)
+		large.cidrs = common
+		large.inbounds = append(large.inbounds, small.inbounds...)
+		large.owners, large.listeners = append(large.owners, small.owners...), append(large.listeners, small.listeners...)
+	}
+	// One part keeps r's id: the one holding the node r is named after, else the
+	// first.
+	order := slices.Sorted(maps.Keys(parts))
+	if i := slices.IndexFunc(order, func(at int) bool { return slices.Contains(parts[at].owners, named) }); i > 0 {
+		order[0], order[i] = order[i], order[0]
+	}
+	var out []protocol.DestinationRule
+	for i, at := range order {
+		p := parts[at]
+		kept := r
+		kept.Inbounds = slices.DeleteFunc(slices.Clone(r.Inbounds), func(k protocol.ListenerKey) bool { return !slices.Contains(p.inbounds, k) })
+		kept.SourceCIDRs = p.cidrs
+		if i > 0 {
+			slices.Sort(p.owners)
+			slices.Sort(p.listeners)
+			kept.ID = names.take(append(p.owners, p.listeners...))
+		}
+		if len(p.cidrs) > room || kept.ID == "" {
+			leftOut(p)
+			continue
+		}
+		room -= len(p.cidrs)
+		out = append(out, kept)
+	}
+	*spare = room
+	return out
 }
 
 // wireAction is the action a policy's rule has on the wire: a report-only block

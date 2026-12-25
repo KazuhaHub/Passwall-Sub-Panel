@@ -127,10 +127,11 @@ export default function CoverageDialog({ open, onClose, filter, onFilterChange, 
                           onOpenInbound={id => void navigate(`/admin/nodes?inbound=${id}`)}
                           onUpgrade={() => toServer(n)}
                           onOpenLists={() => onClose()}
-                          extra={(oldData || n.geoip_unavailable) ? (
+                          extra={(oldData || n.geoip_unavailable || n.source_rules_empty) ? (
                             <div className="mt-0.5 text-sm">
                               {oldData && <p>{t(`${C}old_data`, { version: n.rules_data_version })}</p>}
                               {n.geoip_unavailable && <p>{t(`${C}geoip_unavailable`)}</p>}
+                              {n.source_rules_empty && <p>{t(`${C}source_rules_empty`)}</p>}
                             </div>
                           ) : undefined} />
                       </div>

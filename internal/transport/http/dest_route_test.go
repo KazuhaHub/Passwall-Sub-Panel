@@ -552,6 +552,35 @@ func TestDestSourceRulesAPI(t *testing.T) {
 	}
 }
 
+func TestDestSourceRuleModeAPI(t *testing.T) {
+	f := newDestFixture(t, true)
+	path := "/source-rules/" + itoa(f.nativeNode)
+	mode := func(body map[string]any) any { return body["rule"].(map[string]any)["mode"] }
+
+	if m := mode(f.expect("GET", path, "", 200, "")); m != "deny" {
+		t.Fatalf("an inbound without a rule = %v", m)
+	}
+	if m := mode(f.expect("PUT", path, `{"countries":["CN"],"state":"on"}`, 200, "")); m != "deny" {
+		t.Fatalf("a rule saved without a mode = %v", m)
+	}
+	// There is no GeoIP database here: a country cannot be the allowed set.
+	f.expect("PUT", path, `{"mode":"allow","countries":["CN"],"state":"on"}`, 503, "dest_geoip_unavailable")
+	f.expect("PUT", path, `{"mode":"allow","state":"on"}`, 400, "dest_source_rule_invalid")
+	f.expect("PUT", path, `{"mode":"only","state":"on"}`, 400, "dest_source_rule_invalid")
+	if m := mode(f.expect("PUT", path, `{"mode":"allow","cidrs":["203.0.113.0/24"],"state":"on"}`, 200, "")); m != "allow" {
+		t.Fatalf("saved = %v", m)
+	}
+	// A page from before the mode existed sends none: turning its edit into a
+	// deny would refuse exactly the sources that are allowed.
+	if m := mode(f.expect("PUT", path, `{"cidrs":["198.51.100.0/24"],"state":"on"}`, 200, "")); m != "allow" {
+		t.Fatalf("an edit without a mode changed it to %v", m)
+	}
+	listed := f.expect("GET", "/source-rules", "", 200, "")["items"].([]any)[0].(map[string]any)
+	if listed["mode"] != "allow" {
+		t.Fatalf("listed = %v", listed)
+	}
+}
+
 func TestDestCatalogAPI(t *testing.T) {
 	f := newDestFixture(t, true)
 	cat := f.expect("GET", "/catalog", "", 200, "")
