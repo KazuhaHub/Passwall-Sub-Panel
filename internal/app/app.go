@@ -578,6 +578,7 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	// service so the change-driven paths push enable/expiry onto shared clients.
 	sharedClientSvc := sharedclient.New(repos.PSPClient, pool, repos.Node).WithSettings(repos.ScopedSettings)
 	sharedClientSvc.SetOwnershipRepo(repos.Ownership)
+	sharedClientSvc.SetPanelRepo(repos.XUIPanel)
 	userSvc.SetSharedLifecycleSyncer(sharedClientSvc)
 	// V3-transitional: ResyncMembership (and the user_migrate sync task) drive the
 	// per-user migration through the two phases — provision, then (after the

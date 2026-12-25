@@ -194,7 +194,8 @@ func (r *xuiPanelRepo) UpdateNativeMetadataAndLabels(ctx context.Context, id int
 // `nodes.panel_id` / `user_xui_clients.panel_id` pointing at a non-
 // existent row — every subsequent traffic poll / pool.Get on that
 // dangling reference panics on nil. Caller is expected to clean the
-// referencing rows (or reassign them) first.
+// referencing rows (or reassign them) first. The server's shared-client rows
+// are the exception: they are deleted with it.
 func (r *xuiPanelRepo) Delete(ctx context.Context, id int64) error {
 	var nodeRefs int64
 	if err := r.db.WithContext(ctx).Model(&nodeRow{}).Where("panel_id = ?", id).Count(&nodeRefs).Error; err != nil {
@@ -219,7 +220,19 @@ func (r *xuiPanelRepo) Delete(ctx context.Context, id int64) error {
 	if clientRefs > 0 {
 		return fmt.Errorf("%w: panel still owns %d user client row(s); detach them first", domain.ErrValidation, clientRefs)
 	}
-	return r.db.WithContext(ctx).Delete(&xuiPanelRow{}, id).Error
+	// The server's shared-client rows go with it. The traffic poll removes a
+	// detached row only after reading its server, so once the server is gone
+	// they would stay for good and every pass over them would look for it.
+	return runTransactionWithRetry(ctx, r.db, func(tx *gorm.DB) error {
+		ids := tx.Model(&pspClientRow{}).Select("id").Where("panel_id = ?", id)
+		if err := tx.Where("client_id IN (?)", ids).Delete(&pspClientInboundRow{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("panel_id = ?", id).Delete(&pspClientRow{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&xuiPanelRow{}, id).Error
+	})
 }
 
 // UpdateVersion writes only panel_version / xray_version / version_checked_at

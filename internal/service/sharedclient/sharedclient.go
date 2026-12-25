@@ -12,6 +12,7 @@ package sharedclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"sync"
@@ -49,6 +50,9 @@ type Service struct {
 	// reads + removes legacy per-node ownership rows. nil = legacy delete is skipped.
 	ownership               ports.OwnershipRepo
 	invalidateSubscriptions func()
+	// panels is late-bound (SetPanelRepo): it tells a deleted server from one
+	// the pool merely does not hold. nil = no server counts as deleted.
+	panels ports.XUIPanelRepo
 }
 
 func (s *Service) SetSubscriptionInvalidator(invalidate func()) {
@@ -63,6 +67,11 @@ func New(clients ports.PSPClientRepo, pool ports.XUIPool, nodes ports.NodeRepo) 
 // and delete a user's per-node clients. Until set, DeleteLegacyForUser is a no-op.
 func (s *Service) SetOwnershipRepo(ownership ports.OwnershipRepo) {
 	s.ownership = ownership
+}
+
+// SetPanelRepo late-binds the server repo panelDeleted asks.
+func (s *Service) SetPanelRepo(panels ports.XUIPanelRepo) {
+	s.panels = panels
 }
 
 // ProvisionResult summarizes one provisioning pass.
@@ -1074,7 +1083,8 @@ func (s *Service) BulkProvisionNodeInbound(ctx context.Context, n *domain.Node, 
 // client is deleted only when EVERY inbound it serves is also served by a
 // confirmed-live desired client on that panel. So one panel being down never blocks
 // cleanup on a healthy panel, and a user never loses access on an inbound the
-// replacement has not covered yet (those are retried on the next pass).
+// replacement has not covered yet (those are retried on the next pass). A panel
+// that was deleted has nothing to clean up: the user's rows for it are dropped.
 //
 // It only ever deletes emails matching clientplan.IsSharedClientEmail, which by
 // construction excludes the legacy per-NODE fallback (u{id}-n{nodeID}@) — that is
@@ -1112,6 +1122,10 @@ func (s *Service) ReconcileOrphans(ctx context.Context, userID int64) error {
 	}
 	for panelID, desired := range desiredByPanel {
 		cli, err := s.pool.Get(panelID)
+		if s.panelDeleted(ctx, panelID, err) {
+			noteErr(s.dropDeletedPanelRows(ctx, userID, panelID, clients))
+			continue
+		}
 		if err != nil {
 			noteErr(err)
 			continue
@@ -1169,6 +1183,38 @@ func (s *Service) ReconcileOrphans(ctx context.Context, userID int64) error {
 	return firstErr
 }
 
+// panelDeleted reports whether a failed pool lookup means the server was
+// deleted. The pool's answer alone does not: a conversion to Passwall Node whose
+// outcome is unknown also takes the server out of the pool, while its row
+// exists and its clients may be live. So the server repo has to confirm it, and
+// anything but a definite "no such server" leaves the lookup a failure to retry.
+func (s *Service) panelDeleted(ctx context.Context, panelID int64, poolErr error) bool {
+	if s.panels == nil || !errors.Is(poolErr, ports.ErrPanelNotRegistered) {
+		return false
+	}
+	_, err := s.panels.GetByID(ctx, panelID)
+	return errors.Is(err, domain.ErrNotFound)
+}
+
+// dropDeletedPanelRows deletes the rows among clients that sit on a deleted
+// server. There is no server left to clean up or to book their counters from,
+// and the traffic poll, which removes detached rows after reading their server,
+// never gets to them.
+func (s *Service) dropDeletedPanelRows(ctx context.Context, userID, panelID int64, clients []*domain.PSPClient) error {
+	dropped := 0
+	for _, c := range clients {
+		if c.PanelID != panelID {
+			continue
+		}
+		if err := s.clients.DeleteByID(ctx, c.ID); err != nil {
+			return fmt.Errorf("drop psp_client row %d of deleted panel %d: %w", c.ID, panelID, err)
+		}
+		dropped++
+	}
+	log.Info("dropped shared-client rows of a deleted panel", "user_id", userID, "panel_id", panelID, "count", dropped)
+	return nil
+}
+
 // DeleteSharedForUser tears down ALL of a user's shared clients — used by the
 // user-delete path, which otherwise (post-migration, ownership empty) would leave
 // the shared 3X-UI client u{uid}@ live and ENABLED on every panel, so a deleted
@@ -1195,6 +1241,12 @@ func (s *Service) DeleteSharedForUser(ctx context.Context, userID int64) error {
 			emails[i] = c.Email
 		}
 		cli, err := s.pool.Get(panelID)
+		if s.panelDeleted(ctx, panelID, err) {
+			if err := s.dropDeletedPanelRows(ctx, userID, panelID, panelClients); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

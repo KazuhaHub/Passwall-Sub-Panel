@@ -632,7 +632,9 @@ type PanelKindResolver interface {
 type XUIPool = PanelPool
 
 // ErrPanelNotRegistered is what a panel pool answers for a panel it holds no
-// client for (a deleted panel: the rows that referenced it stay).
+// client for. That is usually a deleted panel, but not always: a panel whose
+// conversion to Passwall Node ended in an unknown state is taken out of the
+// pool while its row still exists.
 var ErrPanelNotRegistered = errors.New("panel not registered")
 
 // IsClientNotFoundMessage reports whether a 3X-UI error message says the client
