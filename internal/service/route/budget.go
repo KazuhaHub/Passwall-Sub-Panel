@@ -38,6 +38,9 @@ const (
 // besides its own text: quotes, comma and indentation.
 const perEntryBytes = 6
 
+// sourceRangeBytes is what one range of a source set adds to a sing-box config.
+const sourceRangeBytes = 24
+
 // routeGroup is a set of routed listeners that route identically: the same rules
 // and the same default exit. The node writes each segment once per group, so a
 // group is what is counted once (core.RouteGroup).
@@ -82,6 +85,48 @@ type plannedRule struct {
 	rule     protocol.DestinationRule
 	users    int
 	inbounds []protocol.ListenerKey
+	// sources is the source entries every copy of the rule carries: its
+	// ranges, or one reference when it matches a source set (see sourceSets).
+	sources int
+}
+
+// namesSources reports whether the node matches the rule's source against a set
+// it writes once, not against ranges on the rule (core.PlanSourceSets).
+func namesSources(rule protocol.DestinationRule) bool {
+	return len(rule.SourceCountries) > 0 || rule.SourceNot
+}
+
+// sourceSets is the ranges of the sets the planned rules match against, each
+// distinct set counted once however many rules and segments name it: the union
+// of a rule's countries and its own ranges. It is not reduced by the overlaps
+// the node removes, so it errs high.
+func sourceSets(policy *protocol.DestinationPolicy, planned []plannedRule) int {
+	countries := map[string]int{}
+	if policy != nil {
+		for _, c := range policy.Countries {
+			if ranges, err := protocol.UnpackCountryRanges(c.Ranges); err == nil {
+				countries[c.Code] = len(ranges)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	entries := 0
+	for _, item := range planned {
+		rule := item.rule
+		if !namesSources(rule) {
+			continue
+		}
+		key := strings.Join(rule.SourceCountries, ",") + "|" + strings.Join(rule.SourceCIDRs, ",")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		entries += len(rule.SourceCIDRs)
+		for _, code := range rule.SourceCountries {
+			entries += countries[code]
+		}
+	}
+	return entries
 }
 
 // analysisInput is what the route budget is computed from.
@@ -167,7 +212,10 @@ func planRules(in analysisInput) (planned []plannedRule, exemptUsers int) {
 		return nil, 0
 	}
 	for _, rule := range in.Policy.Rules {
-		item := plannedRule{rule: rule}
+		item := plannedRule{rule: rule, sources: len(rule.SourceCIDRs)}
+		if namesSources(rule) {
+			item.sources = 1
+		}
 		if len(rule.Subjects) > 0 {
 			for _, subject := range rule.Subjects {
 				item.users += in.Clients[subject]
@@ -236,11 +284,15 @@ func estimate(planned []plannedRule, exemptUsers int, group routeGroup, shared b
 				total += 1 + item.users
 				if !seen[rule.ID] {
 					seen[rule.ID] = true
-					total += ruleEntries(rule) + len(rule.SourceCIDRs)
+					total += ruleEntries(rule)
+					// A source set is counted with the sets, not on the rule.
+					if !namesSources(rule) {
+						total += item.sources
+					}
 				}
 				continue
 			}
-			extra := len(rule.SourceCIDRs) + item.users + len(item.inbounds)
+			extra := item.sources + item.users + len(item.inbounds)
 			cost := ruleEntries(rule) + 1 + extra
 			if route != nil {
 				domains, addresses := len(rule.Domains), len(rule.CIDRs)
@@ -405,7 +457,9 @@ func analyse(in analysisInput) Analysis {
 		need := ruleNeedsSniff(item.rule)
 		st.sniff = st.sniff || need
 	}
-	est := 0
+	sets := sourceSets(in.Policy, planned)
+	st.m.entries = sets
+	est := sets
 	seen := map[string]bool{}
 	for _, group := range in.Groups {
 		usage := GroupUsage{Listeners: group.Listeners}
@@ -463,11 +517,22 @@ func analyse(in analysisInput) Analysis {
 		}
 		policyEntries += len(in.Policy.Exempt)
 	}
+	// The country table travels in the config, and sing-box writes each source
+	// set into it too (Xray keeps them in a file beside it).
+	var sourceBytes int64
+	if in.Policy != nil {
+		for _, c := range in.Policy.Countries {
+			sourceBytes += int64(len(c.Ranges))
+		}
+	}
+	if !xray {
+		sourceBytes += int64(sets) * sourceRangeBytes
+	}
 	clients := 0
 	for _, n := range in.Clients {
 		clients += n
 	}
-	result.ServerBytes = result.Bytes + int64(policyEntries)*(average+perEntryBytes) +
+	result.ServerBytes = result.Bytes + sourceBytes + int64(policyEntries)*(average+perEntryBytes) +
 		int64(clients)*clientConfigBytes + int64(len(in.Present))*listenerConfigBytes
 	return result
 }
@@ -556,7 +621,7 @@ func (st *budgetState) xraySegment(group routeGroup, exit protocol.LinkKey, rout
 	for _, item := range rules {
 		rule := item.rule
 		matcher := protocol.DestinationMatcherOf(rule, st.in.Resolve)
-		common := len(item.inbounds) + item.users + len(rule.SourceCIDRs) + len(rule.Protocols)
+		common := len(item.inbounds) + item.users + item.sources + len(rule.Protocols)
 		extra, extraEntries := 0, 0
 		if route != nil {
 			// Refuse before the intersection allocates its product of the two lists.
@@ -632,7 +697,12 @@ func singboxRule(item plannedRule) (own, destination int) {
 	if rule.Network != "" {
 		own++
 	}
-	destination = len(rule.SourceCIDRs) + len(rule.Domains) + len(rule.CIDRs)
+	destination = len(rule.Domains) + len(rule.CIDRs)
+	if namesSources(rule) {
+		own += item.sources
+	} else {
+		destination += item.sources
+	}
 	if rule.Private {
 		destination += len(protocol.PrivateDestinationCIDRs())
 	}
