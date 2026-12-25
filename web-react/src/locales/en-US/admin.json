@@ -1251,6 +1251,8 @@
       "cdn_landing_unfit": "CDN line withheld: its node no longer suits a CDN",
       "cdn_line_client_tls": "CDN line withheld: client TLS is off",
       "source_guard_withheld": "Line withheld: its source cannot be checked",
+      "source_rule_spoofable": "Source rule can be got past: the client names its own address",
+      "source_set_file_failed": "Source rule files could not be restored (the rule is still in force)",
       "source_guard_refused": "Connection refused: unregistered source address",
       "tunnel_factor_stale": "Tunnel listener's traffic factor out of date",
       "routes_not_sent": "Routes not sent",
