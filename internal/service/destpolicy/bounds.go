@@ -49,7 +49,8 @@ func (s *Service) serverViews(ctx context.Context, added ...*domain.Node) (map[i
 	for _, n := range append(slices.Clone(nodes), added...) {
 		v, ok := views[n.PanelID]
 		if !ok {
-			v = nodeView{bound: true, countries: capable[n.PanelID], nodeIDs: map[int64]bool{}, parents: map[int64]int64{}}
+			v = nodeView{bound: true, enforcedSources: true, countries: capable[n.PanelID],
+				nodeIDs: map[int64]bool{}, parents: map[int64]int64{}}
 			views[n.PanelID] = v
 		}
 		v.nodeIDs[n.ID] = true
@@ -61,10 +62,9 @@ func (s *Service) serverViews(ctx context.Context, added ...*domain.Node) (map[i
 }
 
 // CheckTunnelListeners refuses making listeners of landing's tunnel lines on the
-// servers panels when its source rule, which they take with them, puts one of
-// those servers over a limit. A listener is neither a publish nor a rule save,
-// and its server's node would keep a last known good that has no rule for it:
-// the new listener would accept every source.
+// servers panels when its source rule, which they take with them, would not be
+// enforced there (judgement.refusedAfter). A listener is neither a publish nor a
+// rule save, so it is asked about here.
 func (s *Service) CheckTunnelListeners(ctx context.Context, landing int64, panels []int64) error {
 	st, err := s.state.Get(ctx)
 	if err != nil {
@@ -85,25 +85,105 @@ func (s *Service) CheckTunnelListeners(ctx context.Context, landing int64, panel
 	for i, panel := range panels {
 		added[i] = &domain.Node{ID: math.MaxInt64 - int64(i), PanelID: panel, ParentNodeID: landing}
 	}
-	views, err := s.serverViews(ctx, added...)
+	views, err := s.serverViews(ctx)
 	if err != nil {
 		return err
 	}
-	usage := bounds(cb.base, views).usage
-	for _, panel := range panels {
-		over := usage[panel].over()
+	with, err := s.serverViews(ctx, added...)
+	if err != nil {
+		return err
+	}
+	panel, over := judge(cb.base, with).refusedAfter(judge(cb.base, views))
+	if over == nil {
+		return nil
+	}
+	server := s.serverName(ctx, panel)
+	return &domain.CodedValidationError{
+		Code:   CodePolicyOverLimit,
+		Params: map[string]string{"server": server, "kind": over.Kind, "used": strconv.Itoa(over.Used), "limit": strconv.Itoa(over.Limit)},
+		Msg: fmt.Sprintf("the listener would take its landing's source rule to server %s, whose policy would be over its %s limit (%d of %d)",
+			server, over.Kind, over.Used, over.Limit),
+	}
+}
+
+// judgement is one set of definitions on one set of servers, as the limits see
+// it.
+type judgement struct {
+	base  *base
+	views map[int64]nodeView
+	boundOf
+}
+
+func judge(b *base, views map[int64]nodeView) judgement {
+	return judgement{base: b, views: views, boundOf: bounds(b, views)}
+}
+
+// refusedAfter is why going from was to now must be refused, with the server it
+// is about, or nil. It is the ONE question of a publish, a save and a new tunnel
+// listener, and it has two halves:
+//
+//   - now adds to a limit (worseThan);
+//   - a server over a limit would get an ENFORCED source rule on an inbound that
+//     neither was nor any of also enforces, with that same definition. A node over
+//     a limit runs its last known good, so such a rule is simply not there: the
+//     inbound would accept every source although it grew no figure (the same set
+//     on one more inbound, or report to on). A changed definition counts as new,
+//     whichever way it changed.
+//
+// Removing a rule, switching it off or to report, and anything that leaves the
+// enforced source rules as they are, are not refused by the second half.
+func (now judgement) refusedAfter(was judgement, also ...judgement) (int64, *domain.DestPublishError) {
+	if panel, refused := worseThan(now.usage, was.usage); refused != nil {
+		return panel, refused
+	}
+	for _, panel := range slices.Sorted(maps.Keys(now.views)) {
+		over := now.usage[panel].over()
 		if over == nil {
 			continue
 		}
-		server := s.serverName(ctx, panel)
-		return &domain.CodedValidationError{
-			Code:   CodePolicyOverLimit,
-			Params: map[string]string{"server": server, "kind": over.Kind, "used": strconv.Itoa(over.Used), "limit": strconv.Itoa(over.Limit)},
-			Msg: fmt.Sprintf("the listener would take its landing's source rule to server %s, whose policy would be over its %s limit (%d of %d)",
-				server, over.Kind, over.Used, over.Limit),
+		known := was.enforced(panel)
+		for _, a := range also {
+			maps.Copy(known, a.enforced(panel))
+		}
+		for pair := range now.enforced(panel) {
+			if !known[pair] {
+				return panel, over
+			}
 		}
 	}
-	return nil
+	return 0, nil
+}
+
+// enforcedOn is one enforced source definition on one inbound.
+type enforcedOn struct {
+	inbound    int64
+	definition string
+}
+
+// enforced is what the source rules enforce on a server's inbounds. Nothing for
+// a judgement of nothing (the zero value).
+func (j judgement) enforced(panel int64) map[enforcedOn]bool {
+	out := map[enforcedOn]bool{}
+	if j.base == nil {
+		return out
+	}
+	v := j.views[panel]
+	for _, g := range j.base.sources {
+		if g.report {
+			continue
+		}
+		for _, n := range g.nodes {
+			if v.nodeIDs[n] {
+				out[enforcedOn{n, g.definition}] = true
+			}
+		}
+		for child, parent := range v.parents {
+			if v.nodeIDs[child] && slices.Contains(g.nodes, parent) {
+				out[enforcedOn{child, g.definition}] = true
+			}
+		}
+	}
+	return out
 }
 
 // sharedServer is the key of the policy every server shares: no source rules.

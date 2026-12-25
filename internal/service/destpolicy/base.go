@@ -115,6 +115,9 @@ type baseSource struct {
 	// key is "deny|CN,US|1.2.3.0/24|": the rule's own mode, definition and state,
 	// what makes two inbounds share one rule.
 	key string
+	// definition is the rule's mode, countries and ranges as written, whatever
+	// they expand to today: what makes it the same rule in two generations.
+	definition string
 }
 
 // listRefs are the expansions of the lists of one policy.
@@ -273,7 +276,7 @@ func (s *Service) buildBase(ctx context.Context, doc *snapshotDoc) (*base, error
 		g := groups[key]
 		if g == nil {
 			g = &baseSource{
-				key: key, cidrs: cidrs, mode: mode, report: report,
+				key: key, definition: definition, cidrs: cidrs, mode: mode, report: report,
 				plain: mergeCIDRStrings(src.CIDRs), not: mode == domain.DestSourceAllow,
 				compact: len(src.Countries) == 0 || x.tables != nil,
 			}

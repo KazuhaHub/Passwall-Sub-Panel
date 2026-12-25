@@ -32,6 +32,9 @@ type nodeView struct {
 	// just those (boundPolicies); with nodeIDs nil it has every source group on
 	// every inbound it names.
 	bound bool
+	// enforcedSources leaves the report-only source rules out, as a node over a
+	// limit does (shedObserve): what a server's limits are judged on.
+	enforcedSources bool
 	// countries: the node takes the country table, so a source rule names its
 	// countries instead of carrying their ranges.
 	countries bool
@@ -391,7 +394,9 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 	groupRules()
 	// PHASE 5. Behind every enforcing rule: the first matching rule terminates,
 	// so a report rule anywhere earlier would shadow an enforced one after it.
-	sourceRules(true)
+	if !v.enforcedSources {
+		sourceRules(true)
+	}
 	policyRules(b.watch)
 
 	if len(policy.Rules) == 0 {

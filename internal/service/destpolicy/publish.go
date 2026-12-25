@@ -208,18 +208,18 @@ func (s *Service) validateDoc(ctx context.Context, doc *snapshotDoc, published i
 	if err != nil {
 		return invalid(err)
 	}
-	now := bounds(b, views)
+	now := judge(b, views)
 	over := slices.ContainsFunc(now.policies, func(p serverBound) bool { return now.usage[p.panel].over() != nil })
 	if over {
-		var was map[int64]Usage
+		var was judgement
 		if published > 0 {
 			cb, err := s.baseFor(ctx, published)
 			if err != nil {
 				return invalid(err)
 			}
-			was = bounds(cb.base, views).usage
+			was = judge(cb.base, views)
 		}
-		if panel, refused := worseThan(now.usage, was); refused != nil {
+		if panel, refused := now.refusedAfter(was); refused != nil {
 			refused.Server = s.serverName(ctx, panel)
 			return &PublishRefusedError{Detail: *refused}
 		}

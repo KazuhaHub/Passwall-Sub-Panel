@@ -321,9 +321,9 @@ type Budget struct {
 	CountryRanges BudgetItem `json:"country_ranges"`
 	Subjects      BudgetItem `json:"subjects"`
 	Bytes         BudgetItem `json:"bytes"`
-	// servers is each server's own usage (boundOf.usage), which a save is
-	// judged on (CheckBudget).
-	servers map[int64]Usage
+	// judged is the definitions on each server, which a save is judged on
+	// (CheckBudget).
+	judged judgement
 }
 
 func budgetOf(u Usage) *Budget {
@@ -411,7 +411,8 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 	if err != nil {
 		return nil, err
 	}
-	servers := bounds(b, views).usage
+	judged := judge(b, views)
+	servers := judged.usage
 	// Each figure is that of the server that uses the most of it.
 	var usage Usage
 	for _, u := range servers {
@@ -480,7 +481,7 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 	shared := servers[sharedServer]
 	shared.Subjects = usage.Subjects
 	servers[sharedServer] = shared
-	out.servers = servers
+	out.judged = judged
 	// Name the server behind a figure that is over.
 	for _, f := range usage.figures() {
 		item := out.item(f.kind)
@@ -521,11 +522,12 @@ func (a *Admin) CheckBudget(ctx context.Context, hypo *domain.DestPolicy) error 
 	return a.refuseWorse(ctx, b)
 }
 
-// refuseWorse refuses the budget of a save only for what it adds to a limit, as
-// the publish does (worseThan).
+// refuseWorse refuses a save only for what it adds, as the publish does
+// (judgement.refusedAfter). Added is measured against the stored definitions;
+// a source rule the published generation already enforces is not new either.
 func (a *Admin) refuseWorse(ctx context.Context, b *Budget) error {
 	over := false
-	for _, u := range b.servers {
+	for _, u := range b.judged.usage {
 		over = over || u.over() != nil
 	}
 	if !over {
@@ -535,7 +537,20 @@ func (a *Admin) refuseWorse(ctx context.Context, b *Budget) error {
 	if err != nil {
 		return err
 	}
-	panel, refused := worseThan(b.servers, stored.servers)
+	var published []judgement
+	st, err := a.Service.state.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if st.PublishedGeneration > 0 {
+		cb, err := a.Service.baseFor(ctx, st.PublishedGeneration)
+		if err != nil {
+			return err
+		}
+		// Only its enforced source rules are read, so it is not measured.
+		published = append(published, judgement{base: cb.base, views: b.judged.views})
+	}
+	panel, refused := b.judged.refusedAfter(stored.judged, published...)
 	if refused == nil {
 		return nil
 	}
