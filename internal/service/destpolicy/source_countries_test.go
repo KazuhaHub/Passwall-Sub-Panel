@@ -92,7 +92,11 @@ func ruleOf(t *testing.T, p *protocol.DestinationPolicy, id string) protocol.Des
 
 // describe is a source rule's source set in one line.
 func describe(r protocol.DestinationRule) string {
-	return fmt.Sprintf("%s countries=%v cidrs=%v not=%v", r.Action, r.SourceCountries, r.SourceCIDRs, r.SourceNot)
+	out := fmt.Sprintf("%s countries=%v cidrs=%v not=%v", r.Action, r.SourceCountries, r.SourceCIDRs, r.SourceNot)
+	if len(r.SourceExtraCIDRs) > 0 {
+		out += fmt.Sprintf(" extra=%v", r.SourceExtraCIDRs)
+	}
+	return out
 }
 
 func valid(t *testing.T, p *protocol.DestinationPolicy) {
@@ -110,7 +114,7 @@ func TestSourceCountries_ACapableNodeIsSentCountriesByName(t *testing.T) {
 	valid(t, p)
 	for id, want := range map[string]string{
 		"s1": "block countries=[CN] cidrs=[] not=false",
-		"s2": "block countries=[CN] cidrs=[203.0.113.0/24] not=true",
+		"s2": "block countries=[CN] cidrs=[] not=true extra=[203.0.113.0/24]",
 		"s3": "observe countries=[CN US] cidrs=[] not=false",
 		"s4": "block countries=[] cidrs=[198.51.100.0/24] not=false",
 	} {
@@ -155,7 +159,7 @@ func TestSourceCountries_RangesAlone(t *testing.T) {
 	h.publishNow()
 	p := h.compile(base1(), capable...).Policy
 	valid(t, p)
-	if got, want := describe(ruleOf(t, p, "s1")), "block countries=[] cidrs=[198.51.100.0/24] not=true"; got != want {
+	if got, want := describe(ruleOf(t, p, "s1")), "block countries=[] cidrs=[] not=true extra=[198.51.100.0/24]"; got != want {
 		t.Fatalf("s1 = %s, want %s", got, want)
 	}
 	if len(p.Countries) != 0 {
@@ -415,7 +419,7 @@ func lkgOf(t *testing.T, nets map[string]string, before, after []domain.DestSour
 	if res.Policy != nil && !slices.Contains(sentCaps, countriesCap) {
 		// What an older node must never see is a field it does not know.
 		for _, r := range res.Policy.Rules {
-			if len(r.SourceCountries) > 0 || r.SourceNot {
+			if len(r.SourceCountries) > 0 || len(r.SourceExtraCIDRs) > 0 || r.SourceNot {
 				t.Fatalf("an older node was sent %s", describe(r))
 			}
 		}
@@ -540,5 +544,37 @@ func TestTest_JudgesTheFormTheNodeIsSent(t *testing.T) {
 	ah.admin.Agents = agentList{{PanelID: 9, ObservedCapabilities: capable}}
 	if verdict, _ := hit(); verdict != "default" {
 		t.Fatalf("capable node: %s", verdict)
+	}
+}
+
+// A plain deny of ranges is source_cidrs for every node; everything that uses a
+// new field writes its ranges in source_extra_cidrs, which an agent that does
+// not know the fields reads as a rule with no source and refuses.
+func TestSourceCountries_NewStyleRulesNeverCarrySourceCIDRs(t *testing.T) {
+	h := newHarness(t)
+	h.mmdb(cnAndUS())
+	a := allowCN(1)
+	a.CIDRs = []string{"203.0.113.0/24"}
+	h.sourceRule(a)
+	h.sourceRule(domain.DestSourceRule{NodeID: 2, Countries: []string{"US"}, CIDRs: []string{"198.51.100.0/24"}})
+	h.publishNow()
+	p := h.compile(base1(), capable...).Policy
+	valid(t, p)
+	for _, r := range p.Rules {
+		if len(r.SourceCIDRs) != 0 || len(r.SourceExtraCIDRs) != 1 {
+			t.Errorf("%s = %s", r.ID, describe(r))
+		}
+	}
+	if u := usageOf(p); u.SourceCIDRs != 2 {
+		t.Fatalf("source_cidrs = %d, want the two extra ranges", u.SourceCIDRs)
+	}
+	// A kept last known good keeps the spelling.
+	h.observe(applied(protocol.PolicyDigest(p)), capable...)
+	smtpPolicy(h, "new")
+	h.publishNow()
+	h.observe(rejected(h.compile(base1(), capable...).Digest), capable...)
+	kept := h.compile(base1(), capable...).Policy
+	if protocol.PolicyDigest(kept) != protocol.PolicyDigest(p) {
+		t.Fatalf("kept %+v, want %+v", kept.Rules, p.Rules)
 	}
 }

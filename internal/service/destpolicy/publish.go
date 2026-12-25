@@ -248,7 +248,7 @@ func usageOf(p *protocol.DestinationPolicy) Usage {
 			}
 		}
 		u.CIDRs += len(r.CIDRs)
-		u.SourceCIDRs += len(r.SourceCIDRs)
+		u.SourceCIDRs += len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
 		u.Subjects += len(r.Subjects)
 		u.Inbounds += len(r.Inbounds)
 	}

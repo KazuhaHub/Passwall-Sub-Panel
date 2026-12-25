@@ -292,7 +292,9 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 			// A deny of ranges alone is the same in both forms, and stays the
 			// bytes it always was.
 			if v.countries && g.compact && (len(g.codes) > 0 || g.not) {
-				rule.SourceCountries, rule.SourceCIDRs, rule.SourceNot = slices.Clone(g.codes), slices.Clone(g.plain), g.not
+				// Never source_cidrs on a rule that uses a new field: an agent
+				// that does not know them must find no source and refuse.
+				rule.SourceCountries, rule.SourceExtraCIDRs, rule.SourceNot = slices.Clone(g.codes), slices.Clone(g.plain), g.not
 			} else {
 				rule.SourceCIDRs = slices.Clone(g.cidrs)
 			}

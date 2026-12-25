@@ -45,3 +45,27 @@ func TestAnalyseCountsASourceSetOnce(t *testing.T) {
 		})
 	}
 }
+
+// The ranges a named rule carries beside its countries are part of its set.
+func TestSourceSetsCountTheExtraRanges(t *testing.T) {
+	packed, err := protocol.PackCountryRanges([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := &protocol.DestinationPolicy{
+		Countries: []protocol.CountryRanges{{Code: "CN", Ranges: packed}},
+		Rules: []protocol.DestinationRule{
+			{ID: "s1", Action: protocol.RuleBlock, SourceCountries: []string{"CN"}, SourceExtraCIDRs: []string{"192.0.2.0/24"}},
+			{ID: "s2", Action: protocol.RuleBlock, SourceExtraCIDRs: []string{"192.0.2.0/24", "198.51.100.0/24"}, SourceNot: true},
+		},
+	}
+	planned, _ := planRules(analysisInput{Policy: policy, Present: presentOf("lst_1")})
+	if got := sourceSets(policy, planned); got != 4 {
+		t.Fatalf("sets hold %d ranges, want 2 + 2", got)
+	}
+	for _, p := range planned {
+		if p.sources != 1 {
+			t.Errorf("%s carries %d source entries", p.rule.ID, p.sources)
+		}
+	}
+}

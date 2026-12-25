@@ -1219,7 +1219,7 @@ func spareSourceCIDRs(p *protocol.DestinationPolicy, bodyBytes int) int {
 	const cidrBytes = 46
 	spare := protocol.MaxPolicySourceCIDRs
 	for _, r := range p.Rules {
-		spare -= len(r.SourceCIDRs)
+		spare -= len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
 	}
 	return max(0, min(spare, (protocol.MaxPolicyBytes-bodyBytes)/cidrBytes))
 }
@@ -1247,7 +1247,9 @@ func spareSourceCIDRs(p *protocol.DestinationPolicy, bodyBytes int) int {
 // a node that takes it. For the others, and on a node that does not, it is
 // turned into the plain ranges it refused and treated as above.
 func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map[string]string, named int64, names ruleNames, spare *int) []protocol.DestinationRule {
-	byName := len(r.SourceCountries) > 0 || r.SourceNot
+	byName := usesSourceSet(r)
+	// The addresses r itself carries, in whichever field its form puts them.
+	held := len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
 	// What r refused, worked out once and only if an inbound's rule changed.
 	var was []netip.Prefix
 	refused := func() []netip.Prefix {
@@ -1272,8 +1274,8 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map
 		// given its name to another rule).
 		owners, listeners []int64
 		cidrs             []string
-		// asNamed: r stays in its named form; cidrs are then only the rule's
-		// own ranges, which no other part's may be intersected with.
+		// asNamed: r stays in its named form; cidrs are then only its extra
+		// ranges, which no other part's may be intersected with.
 		asNamed bool
 	}
 	parts := map[int]*part{}
@@ -1296,7 +1298,7 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map
 			switch g := b.sources[at]; {
 			case byName && g.sameByName(r):
 				if v.countries {
-					p.asNamed = true
+					p.asNamed, p.cidrs = true, r.SourceExtraCIDRs
 				} else {
 					// Unchanged, so what it refuses is what this node would be
 					// sent for it.
@@ -1312,13 +1314,13 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map
 	}
 	maps.DeleteFunc(parts, func(_ int, p *part) bool { return !p.asNamed && len(p.cidrs) == 0 })
 	if len(parts) == 0 {
-		*spare += len(r.SourceCIDRs)
+		*spare += held
 		return nil
 	}
 	leftOut := func(p *part) {
 		log.Warn("destpolicy: a source rule does not fit the last-known-good policy; its inbounds are open until the node takes the new one", "rule", r.ID, "inbounds", len(p.inbounds))
 	}
-	room, need := len(r.SourceCIDRs)+*spare, 0
+	room, need := held+*spare, 0
 	for _, p := range parts {
 		need += len(p.cidrs)
 	}
@@ -1359,9 +1361,8 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map
 		p := parts[at]
 		kept := r
 		kept.Inbounds = slices.DeleteFunc(slices.Clone(r.Inbounds), func(k protocol.ListenerKey) bool { return !slices.Contains(p.inbounds, k) })
-		kept.SourceCIDRs = p.cidrs
 		if !p.asNamed {
-			kept.SourceCountries, kept.SourceNot = nil, false
+			kept.SourceCIDRs, kept.SourceCountries, kept.SourceExtraCIDRs, kept.SourceNot = p.cidrs, nil, nil, false
 		}
 		if i > 0 {
 			slices.Sort(p.owners)
@@ -1381,7 +1382,7 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map
 
 // sameByName reports whether r is this group's rule by name, unchanged.
 func (g baseSource) sameByName(r protocol.DestinationRule) bool {
-	return g.compact && g.not == r.SourceNot && slices.Equal(g.codes, r.SourceCountries) && slices.Equal(g.plain, r.SourceCIDRs)
+	return g.compact && g.not == r.SourceNot && slices.Equal(g.codes, r.SourceCountries) && slices.Equal(g.plain, r.SourceExtraCIDRs)
 }
 
 // refusedByName is the ranges a named source rule refused, read from the table
@@ -1399,9 +1400,15 @@ func refusedByName(r protocol.DestinationRule, tables map[string]string) []netip
 		countries = append(countries, ps...)
 	}
 	if r.SourceNot {
-		return destlist.DenyOutside(countries, parsePrefixes(r.SourceCIDRs))
+		return destlist.DenyOutside(countries, parsePrefixes(r.SourceExtraCIDRs))
 	}
-	return append(countries, parsePrefixes(r.SourceCIDRs)...)
+	return append(countries, parsePrefixes(r.SourceExtraCIDRs)...)
+}
+
+// usesSourceSet reports whether a rule uses any of the source fields only a node
+// with protocol.CapabilitySourceCountries knows.
+func usesSourceSet(r protocol.DestinationRule) bool {
+	return len(r.SourceCountries) > 0 || len(r.SourceExtraCIDRs) > 0 || r.SourceNot
 }
 
 // wireAction is the action a policy's rule has on the wire: a report-only block

@@ -93,7 +93,7 @@ type plannedRule struct {
 // namesSources reports whether the node matches the rule's source against a set
 // it writes once, not against ranges on the rule (core.PlanSourceSets).
 func namesSources(rule protocol.DestinationRule) bool {
-	return len(rule.SourceCountries) > 0 || rule.SourceNot
+	return len(rule.SourceCountries) > 0 || len(rule.SourceExtraCIDRs) > 0 || rule.SourceNot
 }
 
 // sourceSets is the ranges of the sets the planned rules match against, each
@@ -116,12 +116,12 @@ func sourceSets(policy *protocol.DestinationPolicy, planned []plannedRule) int {
 		if !namesSources(rule) {
 			continue
 		}
-		key := strings.Join(rule.SourceCountries, ",") + "|" + strings.Join(rule.SourceCIDRs, ",")
+		key := strings.Join(rule.SourceCountries, ",") + "|" + strings.Join(rule.SourceExtraCIDRs, ",")
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		entries += len(rule.SourceCIDRs)
+		entries += len(rule.SourceExtraCIDRs)
 		for _, code := range rule.SourceCountries {
 			entries += countries[code]
 		}
@@ -513,7 +513,7 @@ func analyse(in analysisInput) Analysis {
 	policyEntries := 0
 	if in.Policy != nil {
 		for _, rule := range in.Policy.Rules {
-			policyEntries += ruleEntries(rule) + len(rule.SourceCIDRs) + len(rule.Subjects) + len(rule.Inbounds) + len(rule.Protocols) + 1
+			policyEntries += ruleEntries(rule) + len(rule.SourceCIDRs) + len(rule.SourceExtraCIDRs) + len(rule.Subjects) + len(rule.Inbounds) + len(rule.Protocols) + 1
 		}
 		policyEntries += len(in.Policy.Exempt)
 	}
