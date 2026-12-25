@@ -334,16 +334,16 @@ const budgetTTL = 10 * time.Second
 // when it has none). A refused hypothetical save is what the 400 over-limit
 // answers carry; the stored figure is what the lists page shows.
 func (a *Admin) Budget(ctx context.Context, hypo *domain.DestPolicy) (*Budget, error) {
-	return a.budget(ctx, hypo, GroupHypo{})
+	return a.budget(ctx, hypo, GroupHypo{}, nil)
 }
 
 // BudgetWithGroup is Budget with an allowlist group saved as hypothesised.
 func (a *Admin) BudgetWithGroup(ctx context.Context, h GroupHypo) (*Budget, error) {
-	return a.budget(ctx, nil, h)
+	return a.budget(ctx, nil, h, nil)
 }
 
-func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHypo) (*Budget, error) {
-	cacheable := hypo == nil && gh.Mode == nil
+func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHypo, source *domain.DestSourceRule) (*Budget, error) {
+	cacheable := hypo == nil && gh.Mode == nil && source == nil
 	if cacheable {
 		a.budgetMu.Lock()
 		cached, gen, at := a.budgetCache, a.budgetGen, a.budgetAt
@@ -366,6 +366,10 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 		if !replaced {
 			defs.Policies = append(defs.Policies, hypo)
 		}
+	}
+	if source != nil {
+		defs.SourceRules = slices.DeleteFunc(slices.Clone(defs.SourceRules), func(r *domain.DestSourceRule) bool { return r.NodeID == source.NodeID })
+		defs.SourceRules = append(defs.SourceRules, source)
 	}
 	if gh.Mode != nil {
 		defs.GroupModes = slices.DeleteFunc(slices.Clone(defs.GroupModes), func(m *domain.DestGroupMode) bool { return m.GroupID == gh.Mode.GroupID })
@@ -498,6 +502,8 @@ var ErrSourceRuleNotNative = fmt.Errorf("%w: a source rule needs a native node",
 
 // SourceRuleInput is what an admin submits for one inbound.
 type SourceRuleInput struct {
+	// Mode is deny or allow; empty is deny.
+	Mode      domain.DestSourceMode
 	Countries []string
 	CIDRs     []string
 	State     domain.DestState
@@ -506,6 +512,12 @@ type SourceRuleInput struct {
 // PrepareSourceRule validates and normalises a source rule for node nodeID. It
 // answers ErrSourceRuleNotNative for an inbound that is not on a native node
 // and ErrNotFound for one that does not exist.
+//
+// An allow-only rule that is to be deployed must resolve to addresses now:
+// without a GeoIP database for its countries (ErrGeoIPUnavailable), or with a
+// selection that comes to no address, it would be stored and not enforced, and
+// an inbound the admin believes closed would be open. A deny rule may be saved
+// ahead of its database, as before.
 func (a *Admin) PrepareSourceRule(ctx context.Context, nodeID int64, in SourceRuleInput) (*domain.DestSourceRule, error) {
 	node, err := a.Nodes.GetByID(ctx, nodeID)
 	if err != nil {
@@ -521,6 +533,10 @@ func (a *Admin) PrepareSourceRule(ctx context.Context, nodeID int64, in SourceRu
 	if err := CheckState(in.State); err != nil {
 		return nil, err
 	}
+	mode := in.Mode.OrDeny()
+	if !mode.Valid() {
+		return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "mode", Bad: []string{string(in.Mode)}, Msg: "mode is deny or allow"}
+	}
 	countries, ok := domain.NormalizeDestCountries(in.Countries)
 	if !ok {
 		return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "countries", Bad: in.Countries, Msg: "countries are ISO 3166-1 alpha-2 codes"}
@@ -535,7 +551,33 @@ func (a *Admin) PrepareSourceRule(ctx context.Context, nodeID int64, in SourceRu
 	if len(cidrs) > maxSourceRuleCIDRs {
 		return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "cidrs", Msg: "too many prefixes"}
 	}
-	return &domain.DestSourceRule{NodeID: nodeID, Countries: countries, CIDRs: cidrs, State: in.State}, nil
+	if mode == domain.DestSourceAllow && in.State != domain.DestStateOff {
+		_, note, err := a.Service.deniedSources(ctx, mode, countries, cidrs)
+		switch {
+		case err != nil:
+			return nil, err
+		case note == noteGeoIPUnavailable:
+			return nil, destlist.ErrGeoIPUnavailable
+		case note == noteEmpty:
+			return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "countries", Bad: countries, Msg: "the selection holds no address, so nobody could connect"}
+		}
+	}
+	return &domain.DestSourceRule{NodeID: nodeID, Mode: mode, Countries: countries, CIDRs: cidrs, State: in.State}, nil
+}
+
+// CheckSourceRuleBudget refuses a source rule that would put the definitions
+// over a limit, as CheckBudget does for a policy: the publish would be refused,
+// and with it every other pending change. A rule that is off uses nothing and is
+// never refused.
+func (a *Admin) CheckSourceRuleBudget(ctx context.Context, rule *domain.DestSourceRule) error {
+	if rule.State == domain.DestStateOff {
+		return nil
+	}
+	b, err := a.budget(ctx, nil, GroupHypo{}, rule)
+	if err != nil {
+		return err
+	}
+	return b.over()
 }
 
 // ---- the test tool ----
@@ -574,6 +616,10 @@ type TestStep struct {
 	ReportOnly bool  `json:"report_only"`
 	PolicyID   int64 `json:"policy_id,omitempty"`
 	NodeID     int64 `json:"node_id,omitempty"`
+	// SourceMode is a source rule's mode: a hit on an "allow" one means the
+	// address is outside what the rule lets in, and Entry is the range of the
+	// remainder that holds it.
+	SourceMode domain.DestSourceMode `json:"source_mode,omitempty"`
 	// GroupID is the allowlist group a "group" step belongs to.
 	GroupID int64  `json:"group_id,omitempty"`
 	Name    string `json:"name,omitempty"`
@@ -736,7 +782,7 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 			step.Kind = "builtin"
 		default:
 			info := stepInfo(names, s.RuleID)
-			step.Kind, step.ReportOnly, step.PolicyID, step.NodeID, step.Name = info.Kind, info.ReportOnly, info.PolicyID, info.NodeID, info.Name
+			step.Kind, step.ReportOnly, step.PolicyID, step.NodeID, step.Name, step.SourceMode = info.Kind, info.ReportOnly, info.PolicyID, info.NodeID, info.Name, info.SourceMode
 			if info.Kind == "group" {
 				step.GroupID, step.Name = info.GroupID, a.groupName(ctx, info.GroupID)
 			}

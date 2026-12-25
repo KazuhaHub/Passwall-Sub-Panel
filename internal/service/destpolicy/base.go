@@ -92,13 +92,16 @@ func (a groupAllow) empty() bool { return len(a.domains)+len(a.cidrs) == 0 }
 
 type baseSource struct {
 	nodes []int64
+	// cidrs are the ranges refused: what a deny rule names, or everything an
+	// allow-only rule does not.
 	cidrs []string
+	mode  domain.DestSourceMode
 	// report: the group is report-only (an s* observe rule in the last phase).
 	// Two inbounds with the same countries share one rule only when they are in
 	// the same state, or one of the two states would be a lie.
 	report bool
-	// key is "CN,US|1.2.3.0/24|on": the rule's own definition and state, what
-	// makes two inbounds share one rule.
+	// key is "deny|CN,US|1.2.3.0/24|": the rule's own mode, definition and state,
+	// what makes two inbounds share one rule.
 	key string
 }
 
@@ -230,35 +233,37 @@ func (s *Service) buildBase(ctx context.Context, doc *snapshotDoc) (*base, error
 	slices.SortFunc(b.groups, func(x, y baseGroup) int { return int(x.id - y.id) })
 
 	groups := map[string]*baseSource{}
+	// Inbounds usually share a definition, and working out what one refuses is
+	// the expensive part.
+	type expansion struct {
+		cidrs []string
+		note  string
+	}
+	expanded := map[string]expansion{}
 	for _, src := range doc.Sources {
-		var cidrs []string
-		geoipMissing := false
-		if len(src.Countries) > 0 {
-			expanded, err := s.countries.CIDRs(ctx, src.Countries)
-			switch {
-			case err == nil:
-				cidrs = append(cidrs, expanded...)
-			case errors.Is(err, destlist.ErrGeoIPUnavailable):
-				geoipMissing, b.geoipUnavailable = true, true
-			default:
+		mode := domain.DestSourceMode(src.Mode).OrDeny()
+		definition := string(mode) + "|" + strings.Join(src.Countries, ",") + "|" + strings.Join(src.CIDRs, ",")
+		x, done := expanded[definition]
+		if !done {
+			var err error
+			if x.cidrs, x.note, err = s.deniedSources(ctx, mode, src.Countries, src.CIDRs); err != nil {
 				return nil, fmt.Errorf("destpolicy: expand source countries of node %d: %w", src.Node, err)
 			}
+			expanded[definition] = x
 		}
-		cidrs = mergeCIDRStrings(append(cidrs, src.CIDRs...))
-		switch {
-		case geoipMissing:
-			b.sourceNotes[src.Node] = "geoip_unavailable"
-		case len(cidrs) == 0:
-			b.sourceNotes[src.Node] = "empty"
+		cidrs, note := x.cidrs, x.note
+		if note != "" {
+			b.sourceNotes[src.Node] = note
+			b.geoipUnavailable = b.geoipUnavailable || note == noteGeoIPUnavailable
 		}
 		if len(cidrs) == 0 {
 			continue
 		}
 		report := src.State == string(domain.DestStateReport)
-		key := strings.Join(src.Countries, ",") + "|" + strings.Join(src.CIDRs, ",") + "|" + src.State
+		key := definition + "|" + src.State
 		g := groups[key]
 		if g == nil {
-			g = &baseSource{key: key, cidrs: cidrs, report: report}
+			g = &baseSource{key: key, cidrs: cidrs, mode: mode, report: report}
 			groups[key] = g
 		}
 		g.nodes = append(g.nodes, src.Node)
@@ -269,6 +274,56 @@ func (s *Service) buildBase(ctx context.Context, doc *snapshotDoc) (*base, error
 	}
 	slices.SortFunc(b.sources, func(x, y baseSource) int { return int(x.nodes[0] - y.nodes[0]) })
 	return b, nil
+}
+
+// Why a source rule is not enforced, wholly or in part (Info.SourceNotes).
+const (
+	noteGeoIPUnavailable = "geoip_unavailable"
+	noteEmpty            = "empty"
+	noteAllowsAll        = "allows_all"
+)
+
+// deniedSources is the ranges a source rule refuses, in the wire's order, and a
+// note when part or all of the rule could not be made into any.
+//
+// A deny rule refuses what it names, less the countries that cannot be expanded.
+// An allow-only rule refuses the complement of what it names, and only of the
+// WHOLE of it: leaving out a country that cannot be expanded would refuse the
+// sources the rule exists to let in. So with no GeoIP database, or a selection
+// that comes to no address, the rule refuses nothing and the note says so.
+func (s *Service) deniedSources(ctx context.Context, mode domain.DestSourceMode, countries, cidrs []string) (denied []string, note string, err error) {
+	var expanded []string
+	if len(countries) > 0 {
+		expanded, err = s.countries.CIDRs(ctx, countries)
+		switch {
+		case errors.Is(err, destlist.ErrGeoIPUnavailable):
+			note = noteGeoIPUnavailable
+		case err != nil:
+			return nil, "", err
+		}
+	}
+	if mode != domain.DestSourceAllow {
+		denied = mergeCIDRStrings(append(expanded, cidrs...))
+		if len(denied) == 0 && note == "" {
+			note = noteEmpty
+		}
+		return denied, note, nil
+	}
+	if note != "" {
+		return nil, note, nil
+	}
+	if len(countries) > 0 && len(expanded) == 0 {
+		return nil, noteEmpty, nil
+	}
+	ranges := destlist.DenyAllBut(parsePrefixes(expanded), parsePrefixes(cidrs))
+	switch {
+	case len(ranges) == 0:
+		return nil, noteAllowsAll, nil
+	case len(ranges) == 2 && ranges[0].Bits() == 0 && ranges[1].Bits() == 0:
+		// Every address of both families: nobody could connect.
+		return nil, noteEmpty, nil
+	}
+	return prefixStrings(ranges), "", nil
 }
 
 // groupAllowOf is the union of the entries of the given lists that are ready. A
@@ -316,15 +371,23 @@ func mergeCIDRStrings(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
+	return prefixStrings(destlist.MergePrefixes(parsePrefixes(in)))
+}
+
+func parsePrefixes(in []string) []netip.Prefix {
 	ps := make([]netip.Prefix, 0, len(in))
 	for _, c := range in {
 		if p, err := netip.ParsePrefix(c); err == nil {
 			ps = append(ps, p)
 		}
 	}
-	merged := destlist.MergePrefixes(ps)
-	out := make([]string, 0, len(merged))
-	for _, p := range merged {
+	return ps
+}
+
+// prefixStrings writes prefixes in the wire's bytewise string order.
+func prefixStrings(ps []netip.Prefix) []string {
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
 		out = append(out, p.String())
 	}
 	slices.Sort(out)

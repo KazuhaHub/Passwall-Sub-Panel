@@ -67,6 +67,10 @@ type snapPolicy struct {
 
 type snapSource struct {
 	Node int64 `json:"node"`
+	// Mode is "allow" for an allow-only rule and absent for a deny, so a
+	// snapshot from before the mode existed denies and one of deny rules is
+	// byte-identical to what it was.
+	Mode string `json:"mode,omitempty"`
 	// State is "report" for a report-only source rule, absent when enforced.
 	State     string   `json:"state,omitempty"`
 	Countries []string `json:"countries,omitempty"`
@@ -136,6 +140,9 @@ func newSnapshotDoc(defs *domain.DestDefinitions, state *domain.DestPolicyState,
 		src := snapSource{Node: r.NodeID, Countries: slices.Clone(r.Countries), CIDRs: slices.Clone(r.CIDRs)}
 		if r.State == domain.DestStateReport {
 			src.State = string(domain.DestStateReport)
+		}
+		if r.Mode == domain.DestSourceAllow {
+			src.Mode = string(domain.DestSourceAllow)
 		}
 		doc.Sources = append(doc.Sources, src)
 	}

@@ -7207,7 +7207,7 @@
     },
     "source_rules": {
       "read_failed": "Could not read the source rule",
-      "title": "Deny source countries or regions",
+      "title": "Source countries or regions",
       "hint": "This inbound refuses connections from the countries or regions below and from the IP ranges below. It answers who the inbound is open to, so an exempt account cannot get around it.",
       "geoip_missing": {
         "summary": "No GeoIP database: country rules are not enforced",
@@ -7223,6 +7223,38 @@
           "detail": "No country is chosen and no IP range is entered, so turning it on refuses nothing."
         }
       },
+      "mode": "Rule type",
+      "mode_deny": "Deny these sources",
+      "mode_allow": "Allow only these sources",
+      "allow": {
+        "hint": "This inbound accepts connections only from the countries or regions below and from the IP ranges below, and refuses every other source, IPv6 and addresses without a known country included. It answers who the inbound is open to, so an exempt account cannot get around it.",
+        "geoip_missing": {
+          "summary": "No GeoIP database: an allow-only rule by country cannot be turned on",
+          "detail": "A country is expanded into IP ranges with the GeoIP database. Without one, a rule that is already on is skipped whole and the inbound is open to every source; configure a GeoIP database in the system settings first. A rule of IP ranges alone is not affected."
+        },
+        "note": {
+          "geoip_unavailable": {
+            "summary": "This rule is not enforced and the inbound is open to every source: the GeoIP database is unavailable",
+            "detail": "Without the GeoIP database there is no telling which addresses belong to the chosen countries. Enforcing the IP ranges alone would lock those countries out as well, so the whole rule was not applied. It is applied again by itself once the database is back."
+          },
+          "empty": {
+            "summary": "This rule is not enforced and the inbound is open to every source: the selection holds no address",
+            "detail": "The GeoIP database has no address for the chosen countries, or nothing is chosen. Enforcing that would refuse everybody, so the whole rule was not applied."
+          },
+          "allows_all": {
+            "summary": "This rule allows every address and refuses nothing",
+            "detail": "The IP ranges entered already cover all addresses."
+          }
+        },
+        "nothing": "Choose at least one country or region, or enter an IP range; otherwise nobody could connect",
+        "countries": "Allowed countries or regions",
+        "cidrs": "Allowed source IP ranges (optional, one per line)",
+        "cidrs_hint": "For example 203.0.113.0/24 or 2001:db8::/32. Behind a relay or CDN the node sees its address, so add those addresses here too.",
+        "state_help": {
+          "report": "Refuses no source and records the connections it would have refused; it is checked after every rule that is in force and changes no outcome.",
+          "on": "Accepts connections only from these countries or regions and these IP ranges and refuses all others; it is checked first, and exempt accounts cannot get around it."
+        }
+      },
       "countries": "Denied countries or regions",
       "countries_empty": "No matching country or region",
       "cidrs": "Denied source IP ranges (optional, one per line)",
@@ -7236,7 +7268,7 @@
       "restart_unknown": "Takes effect within a few minutes of saving; the node restarts its proxy once if the rule changes what it enforces.",
       "unsaved": {
         "summary": "Source rules are not saved; use the button below",
-        "detail": "The \"Deny source country or region\" changes of this inbound are unsaved. They are saved by their own button, not by OK above."
+        "detail": "The \"Source countries or regions\" changes of this inbound are unsaved. They are saved by their own button, not by OK above."
       },
       "state": "State",
       "state_help": {
@@ -7260,6 +7292,7 @@
       "edit": "Change",
       "old_data": "Still on older rule data ({{version}})",
       "geoip_unavailable": "Source rule not enforced: the GeoIP database is unavailable",
+      "source_rules_empty": "Source rule not enforced: its selection comes to no address",
       "row_menu": "More actions for {{name}}",
       "retried": "Asked to apply again",
       "not_retried": "This node has no refusal to retry",
@@ -7350,7 +7383,7 @@
         "source_none": "No inbound source rules",
         "source_caption": "checked before everything below; exempt accounts do not get past them",
         "source_where": "Edited per node, in its Inbound tab. Click a row to open it.",
-        "source_empty": "No inbound denies source countries or networks yet. Set them per node, in its Inbound tab.",
+        "source_empty": "No inbound restricts source countries or networks yet. Set them per node, in its Inbound tab.",
         "source_open_nodes": "Open nodes",
         "source_open_aria": "Edit the source rules of {{name}}",
         "source_unknown_node": "Node #{{id}}",
@@ -7358,6 +7391,10 @@
         "source_countries_other": "{{count}} countries",
         "source_cidrs_one": "{{count}} network",
         "source_cidrs_other": "{{count}} networks",
+        "source_mode_deny": "Denies",
+        "source_mode_allow": "Allows only",
+        "source_not_enforced": "Not enforced",
+        "source_partly_enforced": "Partly enforced",
         "source_state_on": "On",
         "source_state_report": "Report only",
         "filter_label": "Filter the policies of {{step}}",
@@ -7571,8 +7608,10 @@
         "exempt": "This account is not held to any access restriction",
         "builtin": "Blocked by the node's built-in rule: host names ending in a dot",
         "source": "Blocked by the inbound's source rule ({{entry}})",
+        "source_allow": "Blocked by the inbound's source rule: the source is outside what it allows ({{entry}})",
         "observe": "Not blocked: a report-only policy matched it and would block it once turned on ({{entry}})",
         "observe_source": "Not blocked: a report-only source rule matched it and would block it once turned on ({{entry}})",
+        "observe_source_allow": "Not blocked: the source is outside what a report-only source rule allows and would be blocked once it is turned on ({{entry}})",
         "group": "Refused by the allowlist group “{{group}}”: the destination is not in its lists",
         "observe_group": "Not refused: the allowlist group “{{group}}” is report only and only records; once on it would be refused"
       },

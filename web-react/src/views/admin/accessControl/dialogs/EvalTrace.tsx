@@ -31,16 +31,18 @@ export function VerdictLine({ result }: { result: DestTestResult }) {
   const name = hit?.policy_id ? (hit.name || t(`${T}deleted_policy`)) : (hit?.name ?? '')
   const groupName = hit?.name ?? ''
   const entry = hit?.entry ?? ''
+  // An allow-only source rule is hit by an address OUTSIDE what it names; its entry is a slice of the remainder.
+  const outside = hit?.source_mode === 'allow'
   let sentence: string
   if (result.terminating_step === 'exempt') sentence = t(`${T}verdict.exempt`)
   else if (hit?.kind === 'builtin') sentence = t(`${T}verdict.builtin`)
   // A report-only hit is decided by the flag, whatever the rule's kind: it recorded the connection and blocked nothing.
   else if (hit?.kind === 'group' && (hit.report_only || result.verdict === 'observe')) sentence = t(`${T}verdict.observe_group`, { group: groupName })
   else if (hit?.report_only || result.verdict === 'observe') {
-    sentence = t(`${T}verdict.${hit?.kind === 'source' ? 'observe_source' : 'observe'}`, { entry: hit?.entry ?? result.steps.find(s => s.result === 'hit' && s.entry)?.entry ?? '' })
+    sentence = t(`${T}verdict.${hit?.kind === 'source' ? (outside ? 'observe_source_allow' : 'observe_source') : 'observe'}`, { entry: hit?.entry ?? result.steps.find(s => s.result === 'hit' && s.entry)?.entry ?? '' })
   }
   else if (hit?.kind === 'group') sentence = t(`${T}verdict.group`, { group: groupName })
-  else if (hit?.kind === 'source') sentence = t(`${T}verdict.source`, { entry })
+  else if (hit?.kind === 'source') sentence = t(`${T}verdict.${outside ? 'source_allow' : 'source'}`, { entry })
   else if (result.verdict === 'block') sentence = t(`${T}verdict.block`, { step: hit?.step ?? 0, name, entry })
   else if (result.verdict === 'allow') sentence = t(`${T}verdict.allow`, { step: hit?.step ?? 0, name })
   else sentence = t(`${T}verdict.default`)

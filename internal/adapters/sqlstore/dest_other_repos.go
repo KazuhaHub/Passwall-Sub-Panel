@@ -177,6 +177,9 @@ func validateDestSourceRule(rule *domain.DestSourceRule) ([]string, error) {
 	if !rule.State.Valid() {
 		return nil, fail("unknown state %q", rule.State)
 	}
+	if !rule.Mode.OrDeny().Valid() {
+		return nil, fail("unknown mode %q", rule.Mode)
+	}
 	countries, ok := domain.NormalizeDestCountries(rule.Countries)
 	if !ok {
 		return nil, fail("countries must be ISO 3166-1 alpha-2 codes")
@@ -220,12 +223,12 @@ func (r *DestSourceRuleRepo) Upsert(ctx context.Context, rule *domain.DestSource
 			return fmt.Errorf("%w: the source rule changed since it was read", domain.ErrConflict)
 		}
 		row := destSourceRuleRow{
-			NodeID: rule.NodeID, Countries: jsonStrings(countries), CIDRs: jsonStrings(rule.CIDRs),
+			NodeID: rule.NodeID, Mode: string(rule.Mode.OrDeny()), Countries: jsonStrings(countries), CIDRs: jsonStrings(rule.CIDRs),
 			State: string(rule.State), UpdatedAt: time.Now().UTC(),
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "node_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"countries", "cidrs", "state", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"mode", "countries", "cidrs", "state", "updated_at"}),
 		}).Create(&row).Error; err != nil {
 			return err
 		}
@@ -234,7 +237,7 @@ func (r *DestSourceRuleRepo) Upsert(ctx context.Context, rule *domain.DestSource
 	if err != nil {
 		return err
 	}
-	rule.Countries, rule.UpdatedAt = countries, time.Now().UTC()
+	rule.Mode, rule.Countries, rule.UpdatedAt = rule.Mode.OrDeny(), countries, time.Now().UTC()
 	if fresh, gerr := r.Get(ctx, rule.NodeID); gerr == nil {
 		rule.UpdatedAt = fresh.UpdatedAt
 	}

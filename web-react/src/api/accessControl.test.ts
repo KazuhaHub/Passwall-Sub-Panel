@@ -41,6 +41,8 @@ describe('null arrays become []', () => {
     http.get.mockResolvedValueOnce(ok({ items: [{ countries: null, cidrs: null }] }))
     const s = await api.getDestSourceRules()
     expect(s.items[0].countries).toEqual([]); expect(s.items[0].cidrs).toEqual([])
+    // A server from before the mode existed only has deny rules.
+    expect(s.items[0].mode).toBe('deny')
     http.get.mockResolvedValueOnce(ok({ rule: { countries: null, cidrs: null }, native: true }))
     expect((await api.getDestSourceRule(1)).rule.cidrs).toEqual([])
     http.get.mockResolvedValueOnce(ok({ categories: [{ name: 'x', attrs: null }] }))

@@ -2,7 +2,7 @@
 
 > **范围。** 只对 **原生节点（Passwall Node，`kind=psp`）** 生效；3X-UI、S-UI 节点不执行任何策略。
 > 已上线的能力：自定义列表、远程列表、v2fly geosite 分类、内置规则组目录、按分组 / 按节点限定范围的拦截与放行策略、
-> 豁免账号、按入站的来源国家 / 来源 IP 段拒绝、测试目的地、发布与回退、状态页；**命中记录**（A 档，§4.0、§7）；
+> 豁免账号、按入站的来源国家 / 来源 IP 段拒绝或仅允许、测试目的地、发布与回退、状态页；**命中记录**（A 档，§4.0、§7）；
 > **白名单分组**（编译 §3.2、成员同步 §3.3、接口 §6.1，管理界面在「访问控制」页与分组编辑里）；
 > **主机名与 IP 规则的按需解析**（§4.0b）；**按网站用量**（B 档，后端 §4.0c，管理界面在账号的风控抽屉里与服务器的记录设置里）。
 > 策略状态有 **关闭 / 仅报告 / 开启** 三态，管理员自由选择，没有「必须先仅报告」的门槛。
@@ -25,7 +25,7 @@ config ETag 不变，core 不会因为升级面板而重启。
 | **列表** | 一组匹配条目。`custom`：管理员粘贴的文本（沿用 Clash / Mihomo 行式写法，见 [routing-rule-dsl.md](routing-rule-dsl.md) §4.1）；`remote`：https URL；`geosite`：v2fly `domain-list-community` 的一个分类（可带属性过滤）。`side` 分 `dest`（目的地）与 `source`（来源，只能给来源规则用） |
 | **策略** | 一条 `block` 或 `allow`：引用若干列表，外加自带的内置匹配（CIDR、端口、网络、协议 `bittorrent`、私有地址）。有 `state`（`off`/`report`/`on`；**放行策略只有 `off`/`on`**，对它的 `report` 请求仍是 400 `dest_policy_state_unavailable`）与 `scope`（`all`/`groups`/`panels`）。同一动作内的顺序由服务端的 `priority` 决定，只能用 `PUT /policies/order` 调整 |
 | **豁免** | 让一个账号不受拦截策略约束，可带到期时间。**不豁免来源规则和全局放行之前的步骤**（见 §3） |
-| **来源规则** | 按入站（节点）拒绝来源国家或来源 IP 段，只对原生节点，状态 `off`/`report`/`on`。它回答「这个入站对谁开放」，不是「用户能去哪」，所以排在最前，豁免也绕不过 |
+| **来源规则** | 按入站（节点）限制来源国家或来源 IP 段：`mode` 为 `deny`（拒绝所选来源）或 `allow`（仅允许所选来源，其余一律拒绝，见 §3.0a），只对原生节点，状态 `off`/`report`/`on`。它回答「这个入站对谁开放」，不是「用户能去哪」，所以排在最前，豁免也绕不过 |
 | **规则组目录** | 随 PSP 发版的内置映射：把「BT 下载」「金融」「广告与追踪」等映射到 geosite 分类、协议、端口或私有地址。所有内置规则组都不默认启用；添加时管理员自选状态；名称、说明、状态、范围可改，**匹配内容只读**（要改就复制成自定义策略）。**没有通用的「教育」「支付」「博彩」分类**，目录里把它们列为 `unavailable` 并写明原因，不会创建任何东西 |
 
 ## 3. 匹配顺序
@@ -34,7 +34,7 @@ config ETag 不变，core 不会因为升级面板而重启。
 
 | 阶段 | 规则 | 说明 |
 |---|---|---|
-| 0 | 来源规则（`s<节点号>`，`block`，状态 `on`） | 按入站与来源 CIDR。同一国家 + CIDR 集合**且状态相同**的入站合成一条，ID 取该组在本节点内的最小入站号 |
+| 0 | 来源规则（`s<节点号>`，`block`，状态 `on`） | 按入站与来源 CIDR。同一国家 + CIDR 集合**且模式、状态都相同**的入站合成一条，ID 取该组在本节点内的最小入站号 |
 | 1 | 放行策略（`p<id>`，`allow`，按 priority） | 先于豁免：全局放行对所有人生效 |
 | 2 | 豁免（`Exempt` 字段，不是规则） | 命中即放行 |
 | 2.5 | 节点内置：尾随点域名拦截 | 策略里**有拦截规则带域名**时，节点自己加一条规则拦截以 `.` 结尾的主机名（Xray：`regexp:\.$` → blocked，ruleTag `psp-trailing-dot`）。PSP 不下发它 |
@@ -48,6 +48,15 @@ config ETag 不变，core 不会因为升级面板而重启。
 - 一条规则内各字段是「与」；`Domains`、`CIDRs`、`Private` 是「或」的三选一。一条策略同时有协议（`bittorrent`）和
   域名 / CIDR / 私有地址时，拆成 `p<id>x1`（域名、CIDR、私有地址部分）和 `p<id>x2`（协议部分），端口与网络两边各带一份。
 - 「测试目的地」用同一张表逐步给出结果：`hit`、`miss`、`untestable`（输入没给的字段，如来源地址）、`shadowed`、`skipped`。
+
+### 3.0a 来源规则的「仅允许」模式
+
+- **含义**：所选国家与 IP 段之外的**一切来源**都拒绝，包括 GeoIP 库里没有国家的地址、私有地址和 IPv6。允许集合是「国家 ∪ IP 段」。只填 IPv4 段就等于拒绝全部 IPv6。
+- **实现**：PSP 在编译时算出允许集合的补集，作为普通的拒绝网段（`SourceCIDRs`）下发。线上协议与 Passwall Node 都不变，任何已支持来源规则的节点都能执行；GeoIP 库更新后随下一次编译自动跟进。
+- **国家的 IPv6 按 /56 判断**：一个 /56 没有整段属于所选国家时，按不属于处理（拒绝）。这只会多拒绝、不会多放行。原因是上限：中国大陆的精确补集约 6.5 万段，超过每份策略 60 000 段的上限；按 /56 约 4 万段、0.7 MB，少放行的部分不到半个 /48。IPv4 与手工填写的 IP 段始终精确。
+- **上限按整个机队合计**：发布前的校验把所有服务器上不同的来源集合加在一起。相同的集合（且模式、状态相同）只算一次，所以多个入站用同一个「仅允许 CN」没有额外代价；但两个**不同**的大集合（例如「仅允许 CN」与「仅允许 CN + 一个 IP 段」）可能合计超限，保存时返回 `dest_policy_over_limit`。
+- **算不出来时怎么办**：保存一条不是「关闭」的仅允许规则时，GeoIP 库不可用或所选内容没有任何地址都会被拒绝保存。保存之后才出现这种情况（库被移除、国家在新库里没有地址）时，**这条规则整条不执行，入站对所有来源开放**，访问控制页与状态页标「未执行」及原因。不会只按剩下的 IP 段执行，那会把所选国家的用户全部挡在外面。
+- 落地节点上的规则同样覆盖它的隧道入口，与拒绝模式相同。
 
 ### 3.1 仅报告（report）
 
@@ -179,7 +188,7 @@ CIDR、私有地址这类**IP 规则**默认只对「以 IP 发起」的连接�
   `paused` 期间不记录。
 - **被拒**：节点上报 `rejected` 且摘要等于铸出的摘要时，置 `fallback_reason=rejected`、记下当时的 `published_generation` 与三个投递能力，
   并产生 issue `destination_policy_rejected`。节点自己报「嗅探不足」而拒绝时（面板的预检与节点的检查不一致），状态页显示 `sniffing` 并列出入站；面板自己判定的嗅探不足不是拒绝，见第 4.2 节第 7 条。
-- **回退内容** 是修剪过的 LKG，修剪**只放宽、不收紧**：已删除、已停用、范围已不含本面板的策略的规则去掉；来源规则只保留仍有来源规则的入站；
+- **回退内容** 是修剪过的 LKG，修剪**只放宽、不收紧**：已删除、已停用、范围已不含本面板的策略的规则去掉；来源规则只保留仍有来源规则的入站，并且每个入站只保留**新旧两版都拒绝**的网段（否则规则在「拒绝」与「仅允许」之间切换后，回退版会恰好挡住现在允许的来源；原来合并成一条、现在规则不同的入站会拆成各自的规则；拆开后会超过来源网段上限时，把最大的几份合并成一条，只保留它们**都**拒绝的网段；没有共同网段的较小那份不下发，它的入站在节点接受新策略之前对所有来源开放，日志有警告）；某条规则现在算不出任何网段（例如 GeoIP 库不可用）时，回退版也不再执行它；
   动作已改变的策略的规则去掉；Subjects 只保留当前 roster 里的账号，对分组范围的策略再限于该分组的**当前**成员（原来对所有人的规则收窄到成员），空了的规则去掉；Exempt 取 LKG 与当前豁免的并集（都限于 roster）；分组规则只保留「节点声明了分组能力、该分组仍在生效且状态与 LKG 相同（catch-all 的线上动作相同：开启 ↔ 仅报告视为不同规则）」的，Subjects 取 LKG ∩ 当前组员 ∩ roster，空了整组删掉，所以修剪后每个分组仍满足「member 与 catch-all 的 subjects 相同」。LKG 是展开后的明文，名单条目的增删修剪不了（与策略相同）。没有 LKG 或修剪后为空 → nil。**修剪处理不了「列表条目被删」**：LKG 是展开后的明文条目，策略仍在、只是列表里去掉了几条时，回退版仍会继续拦截已被删除的条目，直到新版部署成功。读取 LKG 失败（数据库瞬时错误）时本次同步失败，不会把「无策略」当结果下发或缓存；**连续失败 3 次（或自第一次失败起满 5 分钟）后**回退为 nil（总能部署，roster 照常流动），记 issue `destination_policy_lkg_unreadable`，该结果不缓存，库恢复后下一次同步会重新读取。
 - **被拒的是回退本身**（回退用的是修剪后的 LKG，其摘要不同于记录的 `applied_sha256`；或换了 core 版本、LKG 里有新核心不再接受的写法）：只要被拒摘要等于「作为回退铸出」的摘要（铸出的与期望的不同；包括超额时铸出的回退），就清空 LKG，回退目标为 nil，issue `destination_policy_lkg_rejected`，不再重铸。
   否则 PSP 会继续铸同一份被拒的 LKG，整份 config 永远部署不下去、roster 冻结。
@@ -204,7 +213,7 @@ CIDR、私有地址这类**IP 规则**默认只对「以 IP 发起」的连接�
 | `dest_lists` | 列表。`entries`（BLOB/BYTEA/LONGBLOB）是规范条目，每行一条、排序去重；`source_text` 是管理员粘贴的原文；`content_sha256` 是条目摘要（摘要不变不推进 generation） |
 | `dest_policies` | 策略：`action`、`state`（`off`/`report`/`on`）、`list_ids`、`inline`（内置匹配 JSON）、`scope`、`group_ids`、`panel_ids`、`priority`、`template_key`、`counts_as_risk`（默认 false） |
 | `dest_exemptions` | 豁免：`user_id` 主键、`reason`、`created_by`、`expires_at` |
-| `dest_source_rules` | 每入站一行：`node_id` 主键、`countries`、`cidrs`、`state`（`off`/`report`/`on`） |
+| `dest_source_rules` | 每入站一行：`node_id` 主键、`mode`（`deny`/`allow`，默认 `deny`，加列之前的行都是拒绝）、`countries`、`cidrs`、`state`（`off`/`report`/`on`） |
 | `dest_hits` | 命中的小时聚合。主键 `(hour_ms, panel_id, egress_panel_id, user_id, source, action, dest, port)`，`count`、`first_ms`、`last_ms`（毫秒，bigint：MySQL 的 datetime 没有毫秒，SQLite 把时间存成文本，MIN/MAX 会成字符串比较）。`source` 是 `p<策略号>`、`s<入站号>` 或 `g<分组号>`（`x<k>` 后缀已去掉）；`action` 是 `block` 或 `observe`（本应拦截）。白名单试运行行 `user_id = 0`、`port = 0`。`egress_panel_id` 是连接所经隧道的出口服务器（0 = 从本服务器直出，已有行也是 0；只在策略带 `AuditEgress` 时才会非 0，见 [transit-lines.md](transit-lines.md) §7）。索引 `(user_id, hour_ms)`、`(source, hour_ms)`、`(panel_id, hour_ms)`、`(egress_panel_id, hour_ms)`。**不存来源 IP** |
 | `dest_usage_hourly` | 按网站用量（B 档）的小时聚合。主键 `(hour_ms, panel_id, user_id, site)`（`site` varchar(253)），`count`（连接次数，bigint）；索引 `(user_id, hour_ms)`、`(panel_id, hour_ms)`。三方言的 upsert 都是 `count = count + excluded`，写入前在内存里按主键归并；与命中、批次标记在同一事务里写，每条语句 200 行。**不存来源 IP、不存 URL、不存字节** |
 | `dest_audit_batches` | 主键 `(agent_id, batch_id)`、`received_at`：BatchID 去重，保留 72 小时（接受的历史窗口 48 小时加 24 小时余量：标记在节点还可能重发的期间内必须在） |
@@ -240,16 +249,16 @@ PostgreSQL 的多行 `ON CONFLICT DO UPDATE` 遇到同一语句内的重复键�
 | GET / POST | `/catalog`、`/catalog/:key/instantiate` | 目录；实例化 `{state:"off"|"on", locale?}`；不可用的组 400 `dest_template_unavailable`；已添加 409 `dest_template_exists`，名称与现有策略重复 409 `dest_name_taken` |
 | GET / POST / PUT / DELETE | `/policies[/:id]`、`/policies/preview`、`/policies/order` | 额度形状 `budget:{rules,domains,regexps,cidrs,source_cidrs,subjects,bytes}`，各为 `{used,limit}`。`order` 的 `ids` 必须恰好等于该动作当前的全部策略，否则 409 `dest_policy_order_stale`。预览**不写库、不写审计**，并返回 `{budget, policy}`（`policy` 是按保存同样的规则校验、规范化后的假设结果）。**`counts_as_risk`**（策略 DTO 与 POST / PUT / 预览请求都带，布尔）：这条策略**被执行的拦截**计入风险信号 `dest_block`。只有 `block` 策略能设为 true，新建 `allow` 策略、或保持为 `allow` 的策略带 `true` 是 400 `dest_policy_invalid`，`field:"counts_as_risk"`；`block` 在同一请求里改成 `allow`（客户端把整个 DTO 原样传回）则静默清为 false，不报错；仅报告（`report`）的 `block` 策略可以存着它，但仅报告的行（`observe`）永远不计，它在转为 `on` 之后才开始计数。请求里省略它：POST 为 false，PUT 保持原值（所以不认识这个字段的老客户端不会无意清掉它）；只改 `counts_as_risk` 的 PUT 不推进 generation（编译器不读它，不会触发重新发布）。目录模板的默认值：`bittorrent` 与 `smtp` 为 true（命中就是这个账号在做这件事），其余（分类列表、`private` 内网匹配，节点本来就会拦这类地址）为 false；模板对象带 `counts_as_risk`，实例化出的策略取该默认值，之后可改 |
 | GET / POST / PUT / DELETE | `/exemptions[/:user_id]` | 重复添加 409 `dest_exemption_exists`；响应带 `created_by_upn`、`expired` |
-| GET | `/source-rules`、`/source-rules/:node_id` | 全部 / 单个（无规则返回 `state:"off"`）；带 `geoip_available` |
-| PUT | `/source-rules/:node_id` | `{countries, cidrs, state, updated_at?}`；非原生节点 409 `dest_source_rule_not_native`；冲突 409 `dest_source_rule_stale` |
+| GET | `/source-rules`、`/source-rules/:node_id` | 全部 / 单个（无规则返回 `state:"off"`、`mode:"deny"`）；带 `geoip_available`。规则的 `note` 说明为什么没有执行：`geoip_unavailable`、`empty`（没有任何地址）、`allows_all`（仅允许的规则覆盖了全部地址，不拒绝任何来源） |
+| PUT | `/source-rules/:node_id` | `{mode?, countries, cidrs, state, updated_at?}`；`mode` 省略时保持原值（没有规则时为 `deny`），所以不认识这个字段的旧页面不会把「仅允许」悄悄变成「拒绝」；非原生节点 409 `dest_source_rule_not_native`；冲突 409 `dest_source_rule_stale`；超额 400 `dest_policy_over_limit`；`mode=allow` 且 `state ≠ off` 时，选了国家却没有 GeoIP 库是 503 `dest_geoip_unavailable`，所选内容没有任何地址是 400 `dest_source_rule_invalid`（`field:"countries"`） |
 | POST | `/exceptions` | 例外：`{target, match:"site"|"host", scope:"global"|"group", group_id?}`。`global`：第一次使用时在同一事务里建「放行例外」列表和排在放行第一位的 allow 策略。`group`：加进该组的**补充列表**，与 `lists/:id/entries` 同一个写法（一次改动 generation 只 +1），返回 `{entry, created:null, group_id, list_id}`；组不存在 404 `dest_group_not_found`，组没有白名单（没有补充列表）400 `dest_policy_invalid`（`field:"group_id"`） |
-| POST | `/test` | `{target, port?, network?, user_id?, panel_id?, inbound_node_id?, source_ip?, resolved_ips?}`（`resolved_ips` 至多 16 个 IP 字面量，见 §4.0b；非法 400 `dest_test_invalid`，`field: "resolved_ips"`）。**写审计**（谁替谁测试过什么）。永不做 DNS。`steps[].kind` 取 `source`、`allow`、`block`、`group`（白名单分组的 `g<gid>x1`、`g<gid>x2`、`g<gid>`，带 `group_id` 与组名 `name`，`report_only` 同上）、`exempt`、`builtin`；每个 step 另带 `report_only: bool`：**规则处于 `report`（仅报告）状态时为 true，策略规则与来源规则都一样**，此时 `kind` 仍是规则本身的种类（`block` 或 `source`），并带 `policy_id` / `node_id` 与 `name`。命中 `report_only` 的 step 不拦截：它**会**终止求值，`verdict` 为 `observe`，`terminating_step` 是该规则的 id（界面应显示「仅记录，本应拦截」，不要显示「被拦截」）。取舍：用独立的布尔而不是新的 `kind`，是因为界面既要知道这是哪一种规则，也要知道它只是报告|
+| POST | `/test` | `{target, port?, network?, user_id?, panel_id?, inbound_node_id?, source_ip?, resolved_ips?}`（`resolved_ips` 至多 16 个 IP 字面量，见 §4.0b；非法 400 `dest_test_invalid`，`field: "resolved_ips"`）。**写审计**（谁替谁测试过什么）。永不做 DNS。`steps[].kind` 取 `source`、`allow`、`block`、`group`（白名单分组的 `g<gid>x1`、`g<gid>x2`、`g<gid>`，带 `group_id` 与组名 `name`，`report_only` 同上）、`exempt`、`builtin`；来源规则的 step 还带 `source_mode`（`deny`/`allow`；`allow` 的命中表示来源不在允许范围内，`entry` 是补集里的网段）；每个 step 另带 `report_only: bool`：**规则处于 `report`（仅报告）状态时为 true，策略规则与来源规则都一样**，此时 `kind` 仍是规则本身的种类（`block` 或 `source`），并带 `policy_id` / `node_id` 与 `name`。命中 `report_only` 的 step 不拦截：它**会**终止求值，`verdict` 为 `observe`，`terminating_step` 是该规则的 id（界面应显示「仅记录，本应拦截」，不要显示「被拦截」）。取舍：用独立的布尔而不是新的 `kind`，是因为界面既要知道这是哪一种规则，也要知道它只是报告|
 | GET | `/users/:id` | 账号的分组（`{id,name,state,state_changed_at}`，`state` 是分组的白名单状态；旧字段 `mode`（`open` 表示没有白名单、`allowlist` 表示有）与 `stage`（恒为 null）暂留给还没改读 `state` 的页面），加 `hits_available`（该账号有 client 的节点中至少一台在记录）与 `recent_hits:{days, items:[{source, source_name, action, count, top_dests(≤3), panels, last_at}]}`；另有 `usage_available` 与 `usage_nodes:[{panel_id,name}]`（§4.0c） |
 | POST | `/users/:id/usage` | 一个账号的按网站用量（§4.0c）：`{range:"24h"|"<N>d", panel_id?}` → `{effective_days, nodes, items(≤20), others, total, dropped_in_range}`。非法的 `range` / `panel_id` 400 `dest_usage_invalid`；`no-store`；每次读取自动写审计行（仅管理员可读） |
 | GET | `/hits` | 命中记录，分页。筛选 `user_id`、`panel_id`、`source`、`source_kind`（`policy`/`source`/`group`）、`action`（`block`/`observe`）、`since`、`until`（UTC 毫秒，间隔最长 31 天，超出 400 `dest_hits_range`）、`include_trial`、`q`（目的地关键词）、`exit_panel_id`（出口服务器；0 = 本服务器直出；不带 = 不筛选）、`group_by`（`none`/`site`/`user`/`policy`/`exit`）、`page`、`page_size`。响应另带 `summary:{block, deny, observe, users}`（时间/账号/节点选择，**带 `source` 时再收窄到这个来源**，不受 `action`、`source_kind` 筛选影响。取舍：计划 P7 只把 `action` 与 `source_kind` 列为不影响摘要的筛选，而「转为拦截」对话框（S4）要的是「这条策略涉及多少账号」，读的就是 `source=p<id>` 请求的 `summary.users`，所以按来源收窄比另设 `summary_for_source` 更贴合计划，前端也不用多发一个请求；不带 `source` 时仍是整个选择，指标卡不随 `action` 变化）、`sources:[{source, name|null}]`（`null` = 已删除）与 `dropped_in_range` |
 | GET | `/policies` | 策略带 `hits_recent`（窗口内 `block` 命中数）、`last_hit_at`，**状态为 `report` 的另带 `would_block_recent`**（窗口内 `observe` 命中数，即本应拦截的次数）；`hit_window_days = min(7, 命中保留天数)`。没有任何节点在记录时 `hits_recent` / `would_block_recent` 为 null；放行策略不记录任何东西，三个字段恒为 null。`last_hit_at` 只在保留窗口内、只为列出的非放行策略读取（走 `(source, hour_ms)` 索引）。风险信号 `dest_block` 判断「节点是否在记录」用的是不随每次发布抖动的 `CollectingForRisk`（已应用过带记录级别的策略、且面板仍要求记录即算），`/status.collecting` 仍是「此刻确实在记录」的诚实答案（「0 次」对一条没人监视的策略是没有依据的说法）。仅报告的策略在 `block` 数组里，`observe` 数组恒为空；`allowlist_groups` 是状态不为 `off` 的分组 `[{group_id, name, state, state_days}]`（`state_days` 是自状态改变起的整天数），`budget.subjects` 含白名单分组的成员（§3.2） |
 | GET / PUT | `/servers`、`/servers/:id`（已有） | 原生服务器的 DTO 与更新多了 `audit_collect`（省略保持原值；对非原生服务器 400；非法值 400）和 `dest_resolve`（`as_is` / `on_demand`；省略保持原值；对非原生服务器 400；非法值 400；`if_non_match` 400 且 `code: "dest_resolve_unavailable"`；DTO 对非原生服务器不带它，§4.0b） |
-| GET | `/status` | 全局 `{generation, published_generation, last_write_at, next_publish_at, apply_eta_ms, paused, publish_error, geosite_release, geoip_unavailable, totals, nodes:[…]}`；每节点含 `state`、`fallback_reason`、`over_limit`、`sniffing_insufficient`、`sniffing_groups_dropped`（因嗅探不足整组没下发的分组 `[{id,name}]`）、`allowlist_groups`（`[{id,name}]`，节点已应用的分组）、`rules_data_version`、`geoip_unavailable`、`collect`（面板档位）、`collect_effective`（下发给节点的档位）、`collecting`（推导的「在记录」，§4.0）、`resolve`（面板选择：`as_is` / `on_demand`；非原生节点为空）、`resolve_effective`（下发给节点的模式，空 = `as_is`）、`resolve_unavailable`（面板选了 `on_demand` 却没有生效的原因：`"version"`（节点没有 `policy.destination.resolve.v1`，由当前能力推导）、`"route_only"`（某入站嗅探 `routeOnly:true` 会替换被解析的名字，整台节点保持 `as_is`）、`"sniffing"`（某入站的嗅探配置无法解析）、`"no_ip_rules"`（策略里没有 IP 规则，无需解析，不是故障），否则 null；§4.0b）、`hits_24h`（近 24 小时命中数，节点无记录能力时为 null）、`report_only_not_deployed`（`"sniffing"`、`"limit"`、`"resolve"`（仅报告的 IP 规则被从会替换被解析名字的入站上去掉）或 null：这个节点收到的策略里被去掉了仅报告规则的原因，null 表示都已下发；开启的规则不受影响；每次编译重新写入，所以嗅探修好、额度够了就变回 null，与节点 issue `destination_policy_report_only_not_deployed` 同源，但 issue 行不会自己消失，这个字段会） |
+| GET | `/status` | 全局 `{generation, published_generation, last_write_at, next_publish_at, apply_eta_ms, paused, publish_error, geosite_release, geoip_unavailable, totals, nodes:[…]}`；每节点含 `state`、`fallback_reason`、`over_limit`、`sniffing_insufficient`、`sniffing_groups_dropped`（因嗅探不足整组没下发的分组 `[{id,name}]`）、`allowlist_groups`（`[{id,name}]`，节点已应用的分组）、`rules_data_version`、`geoip_unavailable`、`source_rules_empty`（本节点某个入站的来源规则没有任何地址，未执行）、`collect`（面板档位）、`collect_effective`（下发给节点的档位）、`collecting`（推导的「在记录」，§4.0）、`resolve`（面板选择：`as_is` / `on_demand`；非原生节点为空）、`resolve_effective`（下发给节点的模式，空 = `as_is`）、`resolve_unavailable`（面板选了 `on_demand` 却没有生效的原因：`"version"`（节点没有 `policy.destination.resolve.v1`，由当前能力推导）、`"route_only"`（某入站嗅探 `routeOnly:true` 会替换被解析的名字，整台节点保持 `as_is`）、`"sniffing"`（某入站的嗅探配置无法解析）、`"no_ip_rules"`（策略里没有 IP 规则，无需解析，不是故障），否则 null；§4.0b）、`hits_24h`（近 24 小时命中数，节点无记录能力时为 null）、`report_only_not_deployed`（`"sniffing"`、`"limit"`、`"resolve"`（仅报告的 IP 规则被从会替换被解析名字的入站上去掉）或 null：这个节点收到的策略里被去掉了仅报告规则的原因，null 表示都已下发；开启的规则不受影响；每次编译重新写入，所以嗅探修好、额度够了就变回 null，与节点 issue `destination_policy_report_only_not_deployed` 同源，但 issue 行不会自己消失，这个字段会） |
 | POST / PUT | `/publish`、`/pause` | 立即发布（被校验拒绝 409 `dest_policy_over_limit` 带 `publish_error`）；紧急开关 `{paused}` |
 | POST | `/agents/:agent_id/retry` | 清除 `rejected`，下一轮重试新版 |
 
@@ -307,6 +316,7 @@ PostgreSQL 的多行 `ON CONFLICT DO UPDATE` 遇到同一语句内的重复键�
 | 节点回滚到旧版 | 能力消失 → PSP 不再下发 → 该节点重启一次、失去策略 | 无（自动） |
 | 新节点 + 旧 PSP | 多出来的 `policy_status` 被旧 PSP 静默忽略 | 无 |
 | 新 PSP + 旧节点 | 节点没有能力，状态显示 `unsupported_version` | 升级节点 |
+| **PSP 降级**到有来源规则、但没有「仅允许」模式的版本（4.3.1-beta.1 及更早） | 旧版不认识 `mode`，会把「仅允许 CN」当作「拒绝 CN」执行，**恰好挡住原来允许的来源** | 降级前先把「仅允许」规则关闭并等它下发，或改成等价的拒绝网段 |
 | 原生面板还没有节点注册 | 状态显示 `not_enrolled`，不计入执行节点，也不算需升级 | 在服务器页安装并注册节点 |
 | 节点升级到带 `audit.hits.v1` 的 agent，且升级前已有拦截策略（只在运行过更早 4.2.0 测试构建的机队上出现）、`audit_collect` 为默认 `hits` | 策略里多了记录级别，摘要变化，**core 再重启一次** | 想避免：升级前把该服务器的 `audit_collect` 设为 `off`（`PUT /servers/:id`） |
 | 升级 PSP（含 `dest_resolve`），所有服务器保持默认 `as_is` | 下发的字节与摘要同升级前逐字节相同（`TestResolve_AsIsEverywhereIsByteIdentical`），**没有任何节点重启** | 无 |
@@ -360,9 +370,9 @@ PostgreSQL 的多行 `ON CONFLICT DO UPDATE` 遇到同一语句内的重复键�
    大小写不需要处理，Xray 在匹配前统一小写。
 6. **DNS 搜索列表。** 无点的主机名（如 `intranet`）可能被节点的 DNS 搜索列表（resolv.conf 的 `search`，Docker / Kubernetes 常见）展开成别的名字，
    域名规则看到的是客户端发来的短名。
-7. **中转或 CDN 在前时，来源 IP 是中转的。** 节点前面有中转、CDN 或负载均衡时，来源规则看到的是它们的地址，不是用户的真实地址。
+7. **中转或 CDN 在前时，来源 IP 是中转的。** 节点前面有中转、CDN 或负载均衡时，来源规则看到的是它们的地址，不是用户的真实地址。「仅允许」规则要把这些中转地址写进 IP 段，否则经中转的用户全部被拒。
 8. **国家以 PSP 的 GeoIP 库为准，与 Xray 自带的 `geoip:cn` 不保证逐条一致。** 国家展开用 PSP 已配置的 GeoIP mmdb（风控中心用的同一份）遍历取 `country.iso_code`
-   并合并相邻网段；mmdb 不可用时，这条来源规则被跳过，状态页标 `geoip_unavailable`，绝不静默当作已编译。库更新会让 generation +1（仅当有规则用到国家）。
+   并合并相邻网段；mmdb 不可用时，拒绝规则只剩手工填写的 IP 段生效，「仅允许」规则整条不执行（§3.0a），状态页标 `geoip_unavailable`，绝不静默当作已编译。库更新会让 generation +1（仅当有规则用到国家）。
 9. **BT 识别**只覆盖明文握手与 uTP；加密 BT（MSE/PE）、DHT 识别不到。
 10. **`geoip:` 行依赖 GeoIP 库，库不可用时整张列表被跳过。** 列表里只要有一条 `GEOIP` 行（国家展开成目的地网段）而 PSP 没有可用的 GeoIP 库，**整张列表**（包括其中的域名条目）在这次编译里都不参与，状态页标 `geoip_unavailable`；不会只丢那一行。需要域名条目照常生效时，把国家行拆到另一张列表。
 11. **正则很贵**：每个连接都要逐条跑，整份上限 256 条；保存时用 Go `regexp`（RE2）编译，编不过不让保存，没有字面量锚点或长于 256 字符的给警告。

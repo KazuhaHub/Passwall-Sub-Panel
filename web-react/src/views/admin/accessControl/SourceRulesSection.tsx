@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { destErrorOf, isDestUnavailable, type DestState } from '@/api/accessControl'
+import { destErrorOf, isDestUnavailable, type DestSourceMode, type DestState } from '@/api/accessControl'
 import { confirm } from '@/components/ConfirmHost'
 import { AsyncButton } from '@/components/common/AsyncButton'
 import { FieldHint } from '@/components/common/HelpTip'
@@ -18,8 +18,8 @@ import { applyMinutes, enabledPolicies, enforcingNodeCount, needsFirstPublishCon
 import { firstPublishConfirm } from './confirmCopy'
 import { destErrorText } from './destErrors'
 
-// ISO 3166-1 alpha-2 officially assigned codes: the choices of "deny source
-// country". Names are localised with Intl.DisplayNames at render time.
+// ISO 3166-1 alpha-2 officially assigned codes: the choices of a source
+// rule. Names are localised with Intl.DisplayNames at render time.
 export const ISO_COUNTRY_CODES: readonly string[] = (
   'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ ' +
   'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR ' +
@@ -62,6 +62,8 @@ export function parseCidrLines(text: string): { cidrs: string[]; bad: number[] }
 }
 
 const S = 'admin:access_control.source_rules.'
+/** The wording that differs by mode: the deny rule's is at the root, the allow-only one's under `allow`. */
+const wording = (mode: DestSourceMode) => mode === 'allow' ? `${S}allow.` : S
 
 /** What the host dialog asks of the draft: is it unsaved, and save it now (true = nothing left unsaved). */
 export interface SourceDraftHandle {
@@ -69,7 +71,7 @@ export interface SourceDraftHandle {
   save: () => Promise<boolean>
 }
 
-/** Countries to refuse, picked by typing: chips for what is chosen, each with its own remove button. */
+/** Countries to refuse or to let in, picked by typing: chips for what is chosen, each with its own remove button. */
 function CountryPicker({ options, value, onChange, label, id, disabled, ...aria }: {
   options: readonly string[]
   value: readonly string[]
@@ -106,7 +108,7 @@ function CountryPicker({ options, value, onChange, label, id, disabled, ...aria 
 }
 
 /**
- * "Deny source country or region" for one inbound of a native node. It is a
+ * Which source countries and networks one inbound of a native node refuses, or alone lets in. It is a
  * different endpoint from the node's own save (PUT /dest/source-rules/:id), so
  * it keeps its own [Save], its own pending state and its own restart sentence;
  * it is never folded into the node page's save bar. The host learns whether the
@@ -127,9 +129,10 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
   const status = useDestStatus(scope)
   const put = usePutSourceRule(scope)
 
+  const [mode, setMode] = useState<DestSourceMode>('deny')
   const [countries, setCountries] = useState<string[]>([])
   const [cidrText, setCidrText] = useState('')
-  // Off / Report only / On: the same three states as a block policy (a source rule is always a block).
+  // Off / Report only / On: the same three states as a block policy (either mode only ever refuses).
   const [state, setState] = useState<DestState>('off')
   // A dialog that is gone has no draft to guard.
   useEffect(() => () => { if (dirtyRef) dirtyRef.current = null }, [dirtyRef])
@@ -143,6 +146,7 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
   useEffect(() => {
     if (!rule || seedKey === seeded) return
     setSeeded(seedKey)
+    setMode(rule.mode)
     setCountries(rule.countries)
     setCidrText(rule.cidrs.join('\n'))
     setState(rule.state)
@@ -156,6 +160,7 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
   const parsed = parseCidrLines(cidrText)
   const dirty = !!rule && (
     state !== rule.state
+    || mode !== rule.mode
     || countries.join() !== rule.countries.join()
     || parsed.cidrs.join() !== rule.cidrs.join()
   )
@@ -170,11 +175,18 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
 
   const minutes = applyMinutes(status.data)
   const geoip = read.data.geoip_available
+  const W = wording(mode)
+  // A note is about the stored rule, whatever the draft says.
+  const N = wording(rule?.mode ?? 'deny')
 
   const save = async (): Promise<boolean> => {
     if (!rule) return false
     if (parsed.bad.length > 0) {
       setFieldError({ field: 'cidrs', text: t(`${S}bad_lines`, { lines: parsed.bad.join(', ') }) })
+      return false
+    }
+    if (mode === 'allow' && state !== 'off' && countries.length === 0 && parsed.cidrs.length === 0) {
+      setFieldError({ field: 'countries', text: t(`${S}allow.nothing`) })
       return false
     }
     // Report-only is deployed too: the node restarts for it.
@@ -191,7 +203,7 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
     try {
       await put.mutateAsync({
         nodeId,
-        input: { countries, cidrs: parsed.cidrs, state, updated_at: rule.updated_at ?? undefined },
+        input: { mode, countries, cidrs: parsed.cidrs, state, updated_at: rule.updated_at ?? undefined },
       })
       pushToast({ message: t(`${S}saved`), severity: 'success' })
       return true
@@ -218,24 +230,34 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
     <section data-testid="source-rules-section" className="mt-5 grid gap-4 rounded-xl border bg-card p-4">
       <div>
         <h2 className="text-base font-semibold">{t(`${S}title`)}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t(`${S}hint`)}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{t(`${W}hint`)}</p>
       </div>
-      {!geoip && <div className="text-sm"><FieldHint summary={t(`${S}geoip_missing.summary`)} detail={t(`${S}geoip_missing.detail`)} /></div>}
-      {rule?.note === 'geoip_unavailable' && geoip && (
-        <div className="text-sm"><FieldHint summary={t(`${S}note.geoip_unavailable.summary`)} detail={t(`${S}note.geoip_unavailable.detail`)} /></div>
+      {!geoip && <div className="text-sm"><FieldHint summary={t(`${W}geoip_missing.summary`)} detail={t(`${W}geoip_missing.detail`)} /></div>}
+      {rule?.note === 'geoip_unavailable' && (geoip || rule.mode === 'allow') && (
+        <div className="text-sm"><FieldHint summary={t(`${N}note.geoip_unavailable.summary`)} detail={t(`${N}note.geoip_unavailable.detail`)} /></div>
       )}
       {rule?.note === 'empty' && (
-        <div className="text-sm"><FieldHint tone="muted" summary={t(`${S}note.empty.summary`)} detail={t(`${S}note.empty.detail`)} /></div>
+        <div className="text-sm"><FieldHint tone={rule.mode === 'allow' ? undefined : 'muted'} summary={t(`${N}note.empty.summary`)} detail={t(`${N}note.empty.detail`)} /></div>
       )}
-      {fieldError && !fieldError.field && <p role="alert" className="text-sm text-destructive">{fieldError.text}</p>}
-      <Field label={t(`${S}countries`)} error={fieldError?.field === 'countries' ? fieldError.text : undefined} errorBlocksSave={false}>
+      {rule?.note === 'allows_all' && (
+        <div className="text-sm"><FieldHint tone="muted" summary={t(`${S}allow.note.allows_all.summary`)} detail={t(`${S}allow.note.allows_all.detail`)} /></div>
+      )}
+      {/* Any other field is not one of this card's, such as a limit of the whole policy (source_cidrs). */}
+      {fieldError && fieldError.field !== 'countries' && fieldError.field !== 'cidrs' && <p role="alert" className="text-sm text-destructive">{fieldError.text}</p>}
+      <div className="grid gap-1.5">
+        <p id={`src-mode-${nodeId}`} className="text-sm font-semibold">{t(`${S}mode`)}</p>
+        <SegmentedControl<DestSourceMode> aria-labelledby={`src-mode-${nodeId}`} value={mode} disabled={put.isPending}
+          onChange={setMode} className="w-fit"
+          options={(['deny', 'allow'] as const).map(m => ({ value: m, label: t(`${S}mode_${m}`) }))} />
+      </div>
+      <Field label={t(`${W}countries`)} error={fieldError?.field === 'countries' ? fieldError.text : undefined} errorBlocksSave={false}>
         {p => (
           <CountryPicker id={p.id} aria-describedby={p['aria-describedby']} aria-invalid={p['aria-invalid']}
             options={options} value={countries} onChange={setCountries} disabled={put.isPending}
             label={c => `${countryName(c, i18n.language)} (${c})`} />
         )}
       </Field>
-      <Field label={t(`${S}cidrs`)} hint={t(`${S}cidrs_hint`)} error={cidrError} errorBlocksSave={false}>
+      <Field label={t(`${W}cidrs`)} hint={t(`${W}cidrs_hint`)} error={cidrError} errorBlocksSave={false}>
         <LazyCodeEditor key={seedKey} language="plain" tabMovesFocus minRows={3} maxRows={12} value={cidrText} disabled={put.isPending}
           placeholder="203.0.113.0/24" onChange={setCidrText} />
       </Field>
@@ -246,7 +268,7 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
           <SegmentedControl<DestState> aria-labelledby={`src-state-${nodeId}`} value={state} disabled={put.isPending}
             onChange={setState} className="w-fit"
             options={(['off', 'report', 'on'] as const).map(st => ({ value: st, label: t(`admin:access_control.policies.state.${st}`) }))} />
-          <p className="text-sm text-muted-foreground">{t(`${S}state_help.${state}`)}</p>
+          <p className="text-sm text-muted-foreground">{t(`${state === 'off' ? S : W}state_help.${state}`)}</p>
         </div>
         <AsyncButton size="sm" disabled={!dirty} pending={put.isPending} onClick={save}>{t(`${S}save`)}</AsyncButton>
       </div>

@@ -227,11 +227,37 @@ type DestExemption struct {
 	ExpiresAt *time.Time
 }
 
-// DestSourceRule denies connections to one node (inbound) by the client's
+// DestSourceMode is what a source rule does with the countries and ranges it
+// names.
+type DestSourceMode string
+
+const (
+	// DestSourceDeny refuses them. The default, and what every rule from before
+	// the mode existed means.
+	DestSourceDeny DestSourceMode = "deny"
+	// DestSourceAllow lets in only them: every other address is refused, IPv6
+	// and addresses without a known country included.
+	DestSourceAllow DestSourceMode = "allow"
+)
+
+// Valid reports whether m is a known mode.
+func (m DestSourceMode) Valid() bool { return m == DestSourceDeny || m == DestSourceAllow }
+
+// OrDeny is m, or deny when nothing was said.
+func (m DestSourceMode) OrDeny() DestSourceMode {
+	if m == "" {
+		return DestSourceDeny
+	}
+	return m
+}
+
+// DestSourceRule decides who may connect to one node (inbound) by the client's
 // country or address. It is not a policy: it says who the inbound is open to,
 // not where a user may go, so it sits in front of everything else.
 type DestSourceRule struct {
 	NodeID int64
+	// Mode is deny or allow; empty reads as deny.
+	Mode DestSourceMode
 	// Countries are upper-case ISO 3166-1 alpha-2 codes, sorted.
 	Countries []string
 	// CIDRs are canonical (masked) prefixes, sorted.

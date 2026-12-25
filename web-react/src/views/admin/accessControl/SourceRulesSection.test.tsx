@@ -12,7 +12,7 @@ vi.mock('@/api/accessControl', async importOriginal => {
   return { ...real, ...fns, destErrorOf: real.destErrorOf, isDestUnavailable: real.isDestUnavailable }
 })
 
-const rule = (over: Partial<api.DestSourceRule> = {}): api.DestSourceRule => ({ node_id: 4, countries: [], cidrs: [], state: 'off', updated_at: null, ...over })
+const rule = (over: Partial<api.DestSourceRule> = {}): api.DestSourceRule => ({ node_id: 4, mode: 'deny', countries: [], cidrs: [], state: 'off', updated_at: null, ...over })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -53,7 +53,7 @@ describe('SourceRulesSection: Off / Report only / On', () => {
     fireEvent.click(await screen.findByRole('radio', { name: '仅报告' }))
     fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
     await waitFor(() => expect(confirmMock).toHaveBeenCalledWith(expect.objectContaining({ title: '启用第一条访问策略？' })))
-    await waitFor(() => expect(api.putDestSourceRule).toHaveBeenCalledWith(4, { countries: ['CN'], cidrs: [], state: 'report', updated_at: 9 }))
+    await waitFor(() => expect(api.putDestSourceRule).toHaveBeenCalledWith(4, { mode: 'deny', countries: ['CN'], cidrs: [], state: 'report', updated_at: 9 }))
   })
 
   it('a report-only rule elsewhere already counts as deployed: no first-publish confirmation', async () => {
@@ -105,7 +105,7 @@ describe('SourceRulesSection', () => {
     fireEvent.click(screen.getByRole('radio', { name: '开启' }))
     fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
     await waitFor(() => expect(confirmMock).toHaveBeenCalledWith(expect.objectContaining({ title: '启用第一条访问策略？' })))
-    await waitFor(() => expect(api.putDestSourceRule).toHaveBeenCalledWith(4, { countries: ['CN'], cidrs: [], state: 'on', updated_at: 1234 }))
+    await waitFor(() => expect(api.putDestSourceRule).toHaveBeenCalledWith(4, { mode: 'deny', countries: ['CN'], cidrs: [], state: 'on', updated_at: 1234 }))
   })
 
   it('refuses a bad CIDR line before sending it, by line number', async () => {
@@ -145,5 +145,67 @@ describe('SourceRulesSection', () => {
     fireEvent.click(screen.getByRole('radio', { name: '关闭' }))
     await waitFor(() => expect(seen.at(-1)).toBe(false))
     expect(seen).toContain(true)
+  })
+})
+
+describe('SourceRulesSection: allow only', () => {
+  const allow = (over: Partial<api.DestSourceRule> = {}) => rule({ mode: 'allow', state: 'on', countries: ['CN'], updated_at: 5, ...over })
+  const show = (r: api.DestSourceRule, geoip = true) => {
+    vi.mocked(api.getDestSourceRule).mockResolvedValue({ rule: r, native: true, geoip_available: geoip })
+    vi.mocked(api.putDestSourceRule).mockResolvedValue({ rule: r, geoip_available: geoip })
+    renderAccess(<SourceRulesSection nodeId={4} />)
+  }
+
+  it('turns a deny rule into an allow-only one: the labels follow the mode, and the mode is saved', async () => {
+    show(rule({ countries: ['CN'], state: 'on', updated_at: 5 }))
+    const group = await screen.findByRole('radiogroup', { name: '规则类型' })
+    await waitFor(() => expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe('拒绝这些来源'))
+    expect(screen.getByRole('combobox', { name: '拒绝的国家或地区' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: '仅允许这些来源' }))
+    expect(screen.getByRole('combobox', { name: '允许的国家或地区' })).toBeTruthy()
+    expect(screen.getByLabelText('允许的来源 IP 段（可选，每行一个）')).toBeTruthy()
+    expect(screen.getByText(/其他来源一律拒绝/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
+    await waitFor(() => expect(api.putDestSourceRule).toHaveBeenCalledWith(4, { mode: 'allow', countries: ['CN'], cidrs: [], state: 'on', updated_at: 5 }))
+  })
+
+  it('shows a stored allow-only rule as one', async () => {
+    show(allow())
+    await waitFor(() => expect(screen.getByRole('radio', { name: '仅允许这些来源' }).getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('does not send an allow-only rule that lets nobody in, unless it is off', async () => {
+    show(allow({ countries: [], state: 'off' }))
+    fireEvent.click(await screen.findByRole('radio', { name: '开启' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
+    expect(await screen.findByText('至少选择一个国家或地区，或填写一个 IP 段；否则没有人能连接')).toBeTruthy()
+    expect(api.putDestSourceRule).not.toHaveBeenCalled()
+  })
+
+  it('says so when the rule would pass a limit of the whole policy, which belongs to no field of the card', async () => {
+    vi.mocked(api.putDestSourceRule).mockRejectedValue(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 400, data: { code: 'dest_policy_over_limit', field: 'source_cidrs', kind: 'source_cidrs', used: 80841, limit: 60000 } } }))
+    vi.mocked(api.getDestSourceRule).mockResolvedValue({ rule: rule({ updated_at: 9, countries: ['CN'] }), native: true, geoip_available: true })
+    renderAccess(<SourceRulesSection nodeId={4} />)
+    fireEvent.click(await screen.findByRole('radio', { name: '仅报告' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/\S/)
+  })
+
+  it('says why it cannot be turned on without a GeoIP database', async () => {
+    show(allow({ state: 'off' }), false)
+    vi.mocked(api.putDestSourceRule).mockRejectedValue(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 503, data: { code: 'dest_geoip_unavailable' } } }))
+    expect(await screen.findByText('没有 GeoIP 库：按国家的「仅允许」规则不能开启')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: '开启' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存来源规则' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+  })
+
+  it.each([
+    ['geoip_unavailable', '这条规则未执行，入站现在对所有来源开放：GeoIP 库不可用'],
+    ['empty', '这条规则未执行，入站现在对所有来源开放：所选内容没有任何地址'],
+    ['allows_all', '这条规则允许所有地址，不会拒绝任何连接'],
+  ])('says that the inbound is open when the rule is not enforced (%s)', async (note, text) => {
+    show(allow({ note }))
+    expect(await screen.findByText(text)).toBeTruthy()
   })
 })

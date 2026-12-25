@@ -43,6 +43,12 @@ describe('CoverageDialog', () => {
     expect(screen.getByText(/仍在使用旧版规则数据/)).toBeTruthy()
   })
 
+  it('says when a source rule of the node comes to no address', async () => {
+    vi.mocked(api.getDestStatus).mockResolvedValue(status([node({ source_rules_empty: true })]))
+    renderAccess(<CoverageDialog open onClose={() => {}} filter={null} onFilterChange={() => {}} onOpenSettings={() => {}} />)
+    expect(await screen.findByText('来源规则未执行：所选内容没有任何地址')).toBeTruthy()
+  })
+
   it('a chip filters, is aria-pressed, and pressing it again clears', async () => {
     const onFilterChange = vi.fn()
     const { rerender: _r } = renderAccess(<CoverageDialog open onClose={() => {}} filter="problem" onFilterChange={onFilterChange} onOpenSettings={() => {}} />)

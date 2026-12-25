@@ -38,7 +38,7 @@ func describeRules(cb *cachedBase) map[string]TestStep {
 	}
 	for _, g := range cb.base.sources {
 		for _, n := range g.nodes {
-			out["s"+strconv.FormatInt(n, 10)] = TestStep{Kind: "source", ReportOnly: g.report, NodeID: n}
+			out["s"+strconv.FormatInt(n, 10)] = TestStep{Kind: "source", ReportOnly: g.report, NodeID: n, SourceMode: g.mode}
 		}
 	}
 	// An allowlist group's three rules (the group's name is read when a trace is
@@ -113,7 +113,10 @@ type NodeState struct {
 	RulesDataVersion *string `json:"rules_data_version"`
 	// GeoIPUnavailable: a source rule of one of this node's inbounds could
 	// not be expanded for want of a GeoIP database and is not enforced.
-	GeoIPUnavailable bool                `json:"geoip_unavailable"`
+	GeoIPUnavailable bool `json:"geoip_unavailable"`
+	// SourceRulesEmpty: a source rule of one of this node's inbounds comes to no
+	// address, so it is not enforced.
+	SourceRulesEmpty bool                `json:"source_rules_empty"`
 	AllowlistGroups  []AllowlistGroupRef `json:"allowlist_groups"`
 	// SniffingGroupsDropped are the allowlist groups this node was not sent
 	// because an enabled inbound cannot supply the sniffing their domain rules
@@ -380,8 +383,9 @@ func (a *Admin) Status(ctx context.Context) (*StatusView, error) {
 			a.Service.mu.Unlock()
 		}
 		for nodeID, note := range info.SourceNotes {
-			if note == "geoip_unavailable" && a.nodeOnPanel(ctx, nodeID, panel.ID) {
-				ns.GeoIPUnavailable = true
+			if (note == noteGeoIPUnavailable || note == noteEmpty) && a.nodeOnPanel(ctx, nodeID, panel.ID) {
+				ns.GeoIPUnavailable = ns.GeoIPUnavailable || note == noteGeoIPUnavailable
+				ns.SourceRulesEmpty = ns.SourceRulesEmpty || note == noteEmpty
 			}
 		}
 

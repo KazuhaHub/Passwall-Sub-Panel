@@ -329,18 +329,20 @@ func (h *AdminDestHandler) DeleteExemption(c *gin.Context) {
 // ---- source rules ----
 
 type destSourceRuleView struct {
-	NodeID    int64            `json:"node_id"`
-	Countries []string         `json:"countries"`
-	CIDRs     []string         `json:"cidrs"`
-	State     domain.DestState `json:"state"`
-	UpdatedAt *int64           `json:"updated_at"`
-	// Note says why a rule in force compiled to nothing: geoip_unavailable (a
-	// country needs a GeoIP database and there is none) or empty.
+	NodeID    int64                 `json:"node_id"`
+	Mode      domain.DestSourceMode `json:"mode"`
+	Countries []string              `json:"countries"`
+	CIDRs     []string              `json:"cidrs"`
+	State     domain.DestState      `json:"state"`
+	UpdatedAt *int64                `json:"updated_at"`
+	// Note says why a rule in force is not enforced: geoip_unavailable (a
+	// country needs a GeoIP database and there is none), empty (it names no
+	// address) or allows_all (an allow-only rule that names every address).
 	Note string `json:"note,omitempty"`
 }
 
 func sourceRuleView(r *domain.DestSourceRule, notes map[int64]string) destSourceRuleView {
-	v := destSourceRuleView{NodeID: r.NodeID, Countries: r.Countries, CIDRs: r.CIDRs, State: r.State, Note: notes[r.NodeID]}
+	v := destSourceRuleView{NodeID: r.NodeID, Mode: r.Mode.OrDeny(), Countries: r.Countries, CIDRs: r.CIDRs, State: r.State, Note: notes[r.NodeID]}
 	if v.Countries == nil {
 		v.Countries = []string{}
 	}
@@ -432,15 +434,22 @@ func (h *AdminDestHandler) GetSourceRule(c *gin.Context) {
 }
 
 type destSourceRuleRequest struct {
-	Countries []string         `json:"countries"`
-	CIDRs     []string         `json:"cidrs"`
-	State     domain.DestState `json:"state"`
-	UpdatedAt *int64           `json:"updated_at"`
+	// Mode is deny or allow. Left out, the stored rule's mode is kept (deny when
+	// there is none): a client that does not know the field must not turn an
+	// allow-only rule round.
+	Mode      domain.DestSourceMode `json:"mode"`
+	Countries []string              `json:"countries"`
+	CIDRs     []string              `json:"cidrs"`
+	State     domain.DestState      `json:"state"`
+	UpdatedAt *int64                `json:"updated_at"`
 }
 
 // PutSourceRule answers PUT /api/admin/dest/source-rules/:node_id. An inbound
 // on a node that is not native is 409 dest_source_rule_not_native. updated_at,
-// when sent, is the precondition (409 dest_source_rule_stale).
+// when sent, is the precondition (409 dest_source_rule_stale). An allow-only rule
+// that would be deployed without resolving to an address is refused (503
+// dest_geoip_unavailable, 400 dest_source_rule_invalid), and so is a rule that
+// puts the definitions over a limit (400 dest_policy_over_limit).
 func (h *AdminDestHandler) PutSourceRule(c *gin.Context) {
 	if !h.sourceReady(c) {
 		return
@@ -454,7 +463,19 @@ func (h *AdminDestHandler) PutSourceRule(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	rule, err := h.w.Admin.PrepareSourceRule(ctx, id, destpolicy.SourceRuleInput{Countries: req.Countries, CIDRs: req.CIDRs, State: req.State})
+	if req.Mode == "" {
+		switch stored, err := h.w.SourceRules.Get(ctx, id); {
+		case err == nil:
+			req.Mode = stored.Mode
+		case !errors.Is(err, domain.ErrNotFound):
+			respondError(c, err)
+			return
+		}
+	}
+	rule, err := h.w.Admin.PrepareSourceRule(ctx, id, destpolicy.SourceRuleInput{Mode: req.Mode, Countries: req.Countries, CIDRs: req.CIDRs, State: req.State})
+	if err == nil {
+		err = h.w.Admin.CheckSourceRuleBudget(ctx, rule)
+	}
 	if err == nil {
 		err = h.w.SourceRules.Upsert(ctx, rule, timeFromMS(req.UpdatedAt))
 	}
