@@ -208,4 +208,12 @@ describe('SourceRulesSection: allow only', () => {
     show(allow({ note }))
     expect(await screen.findByText(text)).toBeTruthy()
   })
+
+  it('warns about an inbound whose source the client chooses, and one behind a CDN, without blocking the save', async () => {
+    show(allow({ spoofable: ['ws-1'], cdn: ['cdn-1'] }))
+    expect(await screen.findByText(/客户端可以自行指定来源：ws-1/)).toBeTruthy()
+    expect(screen.getByText(/经 CDN 进来的连接.*cdn-1/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: '仅报告' }))
+    expect((screen.getByRole('button', { name: '保存来源规则' }) as HTMLButtonElement).disabled).toBe(false)
+  })
 })

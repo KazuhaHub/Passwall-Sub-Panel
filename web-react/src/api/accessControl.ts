@@ -32,7 +32,8 @@ export interface DestInline {
   private?: boolean
 }
 
-export interface DestBudgetItem { used: number; limit: number }
+/** server: which server is over this limit, on an item over one that is a server's own. */
+export interface DestBudgetItem { used: number; limit: number; server?: string }
 /** What the policies use of each wire limit. */
 export interface DestBudget {
   rules: DestBudgetItem
@@ -301,6 +302,10 @@ export interface DestSourceRule {
   updated_at: number | null
   /** geoip_unavailable | empty | allows_all: why a rule in force is not enforced. */
   note?: string
+  /** Inbounds (this one, or a tunnel listener taking the rule) whose source the client chooses. */
+  spoofable?: string[]
+  /** The same, reached through a CDN: the rule judges what the CDN reports. */
+  cdn?: string[]
 }
 
 export interface DestSourceRuleView { rule: DestSourceRule; native: boolean; geoip_available: boolean }
@@ -481,7 +486,13 @@ export type DestNodeState =
   | 'none' | 'paused' | 'unsupported_kind' | 'not_enrolled' | 'unsupported_version' | 'pending' | 'applied'
   | 'rejected' | 'over_limit' | 'sniffing' | 'offline'
 
-export interface DestPublishError { kind: string; used?: number; limit?: number; field?: string }
+export interface DestPublishError {
+  kind: string; used?: number; limit?: number; field?: string
+  /** The server the refused limit is one of. */
+  server?: string
+  /** A node over its limit: inbounds with no source rule in what it still runs. */
+  unrestricted?: string[]
+}
 
 export interface DestSniffView { listener: string; label: string; node_id: number; reason?: string }
 
@@ -516,6 +527,9 @@ export interface DestNodeStatus {
   fallback_reason: string
   over_limit: DestPublishError | null
   sniffing_insufficient: DestSniffView[]
+  /** Inbounds here whose source rule does not judge the user's own address. */
+  source_spoofable?: string[]
+  source_cdn?: string[]
   /** An enforced domain allow rule is in force and does not apply on the listed inbounds. */
   sniffing_allow_exempt_lost?: boolean
   minted_at: number | null

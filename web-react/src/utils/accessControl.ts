@@ -1,5 +1,5 @@
 import type {
-  DestAction, DestBudget, DestBudgetItem, DestListsView, DestNodeState, DestNodeStatus, DestPolicies, DestPolicy, DestState, ResolveUnavailable,
+  DestAction, DestBudget, DestBudgetItem, DestListsView, DestNodeState, DestNodeStatus, DestPolicies, DestPolicy, DestPublishError, DestState, ResolveUnavailable,
   DestStatus,
 } from '@/api/accessControl'
 
@@ -142,7 +142,7 @@ export interface AccessVerdict {
   node?: string
   inbounds?: string[]
   /** The publish error behind publish_refused, or the node's over-limit. */
-  limit?: { kind: string; used?: number; limit?: number; field?: string }
+  limit?: DestPublishError
   /** Which button the line offers. */
   action: 'nodes' | 'lists' | 'resume' | 'publish' | null
   /** The parts of "not enforced" the detail line lists; zero parts are left out. */

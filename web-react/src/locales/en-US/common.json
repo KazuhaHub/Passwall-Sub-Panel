@@ -54,7 +54,8 @@
       "link_reality_engines": "A sing-box entry cannot use a REALITY tunnel to an Xray exit. Use Shadowsocks 2022.",
       "engine_reality_links": "This change would leave REALITY tunnels from a sing-box entry to an Xray exit, which cannot connect: {{links}}. Change those tunnels to Shadowsocks 2022 first.",
       "cdn_client_tls_trojan": "CDN line \"{{line}}\" of {{node}} has client TLS off, but Trojan always uses TLS, so clients cannot connect to the CDN without it. Turn client TLS on.",
-      "cdn_client_tls_grpc": "CDN line \"{{line}}\" of {{node}} has client TLS off, but gRPC through a CDN needs TLS from the client (Cloudflare serves gRPC over HTTPS only). Turn client TLS on."
+      "cdn_client_tls_grpc": "CDN line \"{{line}}\" of {{node}} has client TLS off, but gRPC through a CDN needs TLS from the client (Cloudflare serves gRPC over HTTPS only). Turn client TLS on.",
+      "dest_policy_over_limit": "The listener would take its landing node’s source rule to server {{server}}, whose policy would then be over its {{kind}} limit ({{used}} of {{limit}}). Shrink the rule or upgrade that server’s Passwall Node first."
     }
   },
   "auth": {

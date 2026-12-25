@@ -6612,7 +6612,8 @@
         "rolling": "Applying: {{done}} of {{total}} nodes in effect",
         "applied_one": "The policy is in effect on {{count}} node",
         "applied_other": "The policy is in effect on {{count}} nodes",
-        "idle": "No policy is enabled yet"
+        "idle": "No policy is enabled yet",
+        "publish_refused_server": "The change was not applied: {{what}} {{used}} / {{limit}} on server {{server}} is over the quota; nodes keep the previous version"
       },
       "skip": {
         "prefix": "Not enforcing: ",
@@ -6803,7 +6804,8 @@
       "dest_source_rule_invalid": "The source rule is not valid",
       "dest_group_not_found": "That group does not exist",
       "dest_group_stale": "The state was changed by someone else and has been reloaded",
-      "dest_list_not_ready": "A list is not ready, so this cannot go on: it has not been downloaded, or the change would leave a group whose allowlist is on with a list that is not ready or empty. Put that group back to report only first."
+      "dest_list_not_ready": "A list is not ready, so this cannot go on: it has not been downloaded, or the change would leave a group whose allowlist is on with a list that is not ready or empty. Put that group back to report only first.",
+      "dest_policy_over_limit_server": "Server {{server}} is over the quota: {{what}} {{used}} / {{limit}}. A new version over the quota is not applied; nodes keep the previous one"
     },
     "node_state": {
       "applied": "In effect",
@@ -6844,7 +6846,10 @@
       "allowlist_groups": "Allowlist groups delivered: {{groups}}",
       "groups_dropped": "These groups were not delivered because an inbound's sniffing cannot read domains: {{groups}}. They do not apply on any inbound of this node.",
       "groups_separator": ", ",
-      "usage_refused": "The node refused the usage setting, so no usage is recorded"
+      "usage_refused": "The node refused the usage setting, so no usage is recorded",
+      "over_limit_unrestricted": "Until it fits, these inbounds have no source rule and accept every source: {{inbounds}}.",
+      "source_spoofable": "Source rules do not hold on these inbounds, where the client can name its own source: {{inbounds}}",
+      "source_cdn": "For connections through a CDN, source rules judge the address the CDN reports: {{inbounds}}"
     },
     "node_action": {
       "retry": "Apply again",
@@ -7278,6 +7283,17 @@
         "off": "This source rule is not applied.",
         "report": "Refuses no source and records the connections it would have refused; it is checked after every rule that is in force and changes no outcome.",
         "on": "Refuses connections from these countries or regions and these IP ranges; it is checked first, and exempt accounts cannot get around it."
+      },
+      "warn": {
+        "separator": ", ",
+        "spoofable": {
+          "summary": "The client can name its own source on: {{inbounds}}",
+          "detail": "These inbounds take the source address from a header or PROXY data the client can send (sing-box on any transport but plain TCP; Xray with a trusted X-Forwarded-For or an accepted PROXY header), so this rule can be got past there. The rule can still be saved."
+        },
+        "cdn": {
+          "summary": "For connections through a CDN, the rule judges the address the CDN reports: {{inbounds}}",
+          "detail": "These inbounds have a CDN line. The node sees the CDN, or the address the CDN passes on, and the rule judges that."
+        }
       }
     },
     "coverage": {
@@ -7352,7 +7368,8 @@
         },
         "over_note": "A new version over the quota is not applied; nodes keep the previous one",
         "after_save": "Quota (after saving)",
-        "no_executor": "no node enforces right now"
+        "no_executor": "no node enforces right now",
+        "over_note_server": "Server {{server}} is over the quota. A new version over the quota is not applied; nodes keep the previous one"
       },
       "rail": {
         "steps_aria": "Match order",

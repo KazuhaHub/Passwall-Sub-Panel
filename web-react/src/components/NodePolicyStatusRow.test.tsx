@@ -217,3 +217,17 @@ describe('NodePolicyStatusRow allowlist groups', () => {
     expect(screen.queryByTestId('node-groups-dropped')).toBeNull()
   })
 })
+
+describe('NodePolicyStatusRow: what a source rule does not cover', () => {
+  it('over the limit: names the server’s inbounds that accept every source meanwhile', () => {
+    renderAccess(<NodePolicyStatusRow variant="row" now={NOW} node={node({
+      state: 'over_limit', over_limit: { kind: 'source_cidrs', used: 60385, limit: 60000, unrestricted: ['hk-1', 'hk-2'] },
+    })} />)
+    expect(screen.getByText(/在此之前，这些入站没有来源规则，任何来源都能连接：hk-1、hk-2/)).toBeTruthy()
+  })
+  it('names the inbounds whose source rule a client can get past', () => {
+    renderAccess(<NodePolicyStatusRow variant="row" now={NOW} node={node({ source_spoofable: ['ws-1'], source_cdn: ['cdn-1'] })} />)
+    expect(screen.getByText(/客户端可以自行指定来源，来源规则拦不住：ws-1/)).toBeTruthy()
+    expect(screen.getByText(/经 CDN 进来的连接.*cdn-1/)).toBeTruthy()
+  })
+})
