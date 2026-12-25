@@ -2,6 +2,7 @@ package destpolicy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -623,5 +624,76 @@ func TestSourceLimits_AServerAlreadyOverDoesNotBlockUnrelatedChanges(t *testing.
 	b, err := ah.admin.Budget(h.ctx, nil)
 	if err != nil || b.SourceCIDRs.Server != "server-9" {
 		t.Fatalf("budget = %+v, %v", b, err)
+	}
+}
+
+// A tunnel listener takes its landing's rule onto the server it is on, which
+// nothing publishes or saves: it is refused where the listener is made.
+func TestCheckTunnelListeners_RefusesWhatPutsAServerOver(t *testing.T) {
+	h := newHarness(t)
+	productionRules(h)
+	h.servers(productionInbounds, map[int64][]string{9: older, 10: older, 11: older})
+	h.publishNow()
+
+	err := h.svc.CheckTunnelListeners(h.ctx, 4, []int64{9})
+	var coded *domain.CodedValidationError
+	if !errors.As(err, &coded) || coded.Code != CodePolicyOverLimit || coded.Params["server"] != "server-9" || coded.Params["kind"] != "source_cidrs" {
+		t.Fatalf("an allow-only landing's listener on a server that denies the same country = %v", err)
+	}
+	// The same landing's listener on its own server adds no set, and a landing
+	// without a rule adds nothing anywhere.
+	if err := h.svc.CheckTunnelListeners(h.ctx, 4, []int64{11}); err != nil {
+		t.Fatalf("its own server: %v", err)
+	}
+	if err := h.svc.CheckTunnelListeners(h.ctx, 99, []int64{9, 11}); err != nil {
+		t.Fatalf("no rule: %v", err)
+	}
+	// A node that takes the table has room for both.
+	h.servers(productionInbounds, map[int64][]string{9: capable, 10: capable, 11: capable})
+	if err := h.svc.CheckTunnelListeners(h.ctx, 4, []int64{9}); err != nil {
+		t.Fatalf("capable: %v", err)
+	}
+}
+
+// The last known good has no rule for a listener made since: while the node
+// runs it, that listener accepts every source, and the status says so by name.
+func TestFallback_OverLimitNamesTheInboundsLeftUnrestricted(t *testing.T) {
+	h := newHarness(t)
+	productionRules(h)
+	h.servers(productionInbounds, map[int64][]string{9: older, 10: older, 11: older})
+	h.publishNow()
+	f := fleet{panelID: 9, nodes: []*domain.Node{node(1, goodSniffing)}, users: []int64{10}}
+	h.observe(applied(h.compile(f, older...).Digest), older...)
+	child := node(20, goodSniffing)
+	child.PanelID, child.ParentNodeID, child.DisplayName = 9, 4, "landing via server 9"
+	f.nodes = append(f.nodes, child)
+	res := h.compile(f, older...)
+	var over domain.DestPublishError
+	if err := json.Unmarshal([]byte(h.meta().OverLimit), &over); err != nil {
+		t.Fatalf("state = %+v: %v", h.meta(), err)
+	}
+	if !slices.Equal(over.Unrestricted, []string{"landing via server 9"}) {
+		t.Fatalf("unrestricted = %v", over.Unrestricted)
+	}
+	i := slices.IndexFunc(res.Issues, func(i domain.NodeAgentIssue) bool { return i.Code == IssueOverLimit })
+	if i < 0 || !strings.Contains(res.Issues[i].Detail, "unrestricted") || !strings.Contains(res.Issues[i].Detail, "landing via server 9") {
+		t.Fatalf("issues = %+v", res.Issues)
+	}
+}
+
+// A tunnel listener takes its landing's rule; the trace says so as the node does.
+func TestTest_AListenerTakesItsLandingsSourceRule(t *testing.T) {
+	ah := newAdminHarness(t)
+	ah.sourceRule(domain.DestSourceRule{NodeID: 4, CIDRs: []string{"203.0.113.0/24"}})
+	ah.publishNow()
+	child := node(20, goodSniffing)
+	child.PanelID, child.ParentNodeID = 9, 4
+	ah.admin.Desired = fakeDesired{snap: fleet{nodes: []*domain.Node{child}, users: []int64{10}}.snapshot()}
+	res, err := ah.admin.Test(ah.ctx, TestInput{Target: "example.com", Port: 443, Network: "tcp", PanelID: 9, InboundNodeID: 20, SourceIP: "203.0.113.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != "block" {
+		t.Fatalf("verdict = %q: %+v", res.Verdict, res.Steps)
 	}
 }

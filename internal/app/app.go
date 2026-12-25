@@ -861,6 +861,8 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("destination policy: %w", err)
 	}
+	// A tunnel line's listeners take their landing's source rule with them.
+	nodeSvc.SetSourceRuleCheck(destPolicy.CheckTunnelListeners)
 	destAdmin, err := destpolicy.NewAdmin(destpolicy.AdminDeps{
 		Service: destPolicy, Policies: destRepos.Policies, Lists: destRepos.Lists, Counter: destRepos,
 		Groups: repos.Group, GroupPanels: groupSvc, Panels: repos.XUIPanel, Nodes: repos.Node, Clients: repos.PSPClient,

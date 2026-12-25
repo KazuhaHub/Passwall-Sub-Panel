@@ -45,6 +45,17 @@ func (s *Service) SetSourceGuardInputs(inputs func(ctx context.Context, nodes []
 	s.guardInputs = inputs
 }
 
+// SetSourceRuleCheck binds the question "do these servers have room for the
+// landing's source rule" (destpolicy.Service.CheckTunnelListeners), asked before
+// a tunnel line's listeners are made. Left unbound nothing is asked.
+func (s *Service) SetSourceRuleCheck(check func(ctx context.Context, landing int64, panels []int64) error) {
+	s.checkSourceRule = check
+}
+
+// SourceRuleCheckWired reports whether the check is bound, for the
+// application's wiring test.
+func (s *Service) SourceRuleCheckWired() bool { return s.checkSourceRule != nil }
+
 // resolveSourceCIDRs normalises each line's own source addresses. A line whose
 // request omitted them keeps the stored ones, so an editor that does not know
 // the field cannot clear them; a tunnel line has none.

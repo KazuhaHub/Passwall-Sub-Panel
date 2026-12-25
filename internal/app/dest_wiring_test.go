@@ -210,6 +210,9 @@ func TestBuildWiresTheDestinationRepos(t *testing.T) {
 	if !a.destPolicy.GroupMembersWired() {
 		t.Fatal("the policy compiler counts the roster, not the tag-matched members, against the per-node limit")
 	}
+	if !a.node.SourceRuleCheckWired() {
+		t.Fatal("a tunnel line's listeners are made whatever their server has room for")
+	}
 	if !a.destPolicy.ServersWired() {
 		t.Fatal("the source rules of every server count against one policy")
 	}

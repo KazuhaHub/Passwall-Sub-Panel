@@ -684,6 +684,17 @@ func (s *Service) compileFresh(ctx context.Context, in CompileInput, meta *domai
 		// against THIS number, not whichever is published when it arrives.
 		patch.MintedGeneration = &mintGen
 	}
+	if overLimit != nil {
+		if names := unrestrictedInbounds(desired, output, nodes); len(names) > 0 {
+			overLimit.Unrestricted = names
+			b, _ := json.Marshal(overLimit)
+			if overJSON = string(b); overJSON != meta.OverLimit {
+				patch.OverLimit = &overJSON
+			} else {
+				patch.OverLimit = nil
+			}
+		}
+	}
 	if err := s.patchMeta(ctx, in.AgentID, patch); err != nil {
 		return Result{}, nil, err
 	}
@@ -735,7 +746,11 @@ func (s *Service) issuesFor(reason domain.DestFallbackReason, meta *domain.DestA
 		// No live count in the detail: an issue is identified by its detail, and a
 		// number that moves with every roster change would open a new issue each
 		// time. The figures are in the status.
-		return []domain.NodeAgentIssue{{Code: IssueOverLimit, Detail: over.Kind + " over limit"}}
+		detail := over.Kind + " over limit"
+		if len(over.Unrestricted) > 0 {
+			detail += "; unrestricted meanwhile: " + strings.Join(over.Unrestricted, ", ")
+		}
+		return []domain.NodeAgentIssue{{Code: IssueOverLimit, Detail: detail}}
 	case domain.DestFallbackRejected:
 		if meta.ReportedIssue == IssueSniffInsufficient && meta.ReportedListeners != "" {
 			var keys []string
@@ -1409,6 +1424,34 @@ func refusedByName(r protocol.DestinationRule, tables map[string]string) []netip
 // with protocol.CapabilitySourceCountries knows.
 func usesSourceSet(r protocol.DestinationRule) bool {
 	return len(r.SourceCountries) > 0 || len(r.SourceExtraCIDRs) > 0 || r.SourceNot
+}
+
+// unrestrictedInbounds names the inbounds the desired policy has an enforced
+// source rule for and sent has none: what runs meanwhile lets every source in.
+func unrestrictedInbounds(desired, sent *protocol.DestinationPolicy, nodes []*domain.Node) []string {
+	ruled := func(p *protocol.DestinationPolicy) map[protocol.ListenerKey]bool {
+		out := map[protocol.ListenerKey]bool{}
+		if p == nil {
+			return out
+		}
+		for _, r := range p.Rules {
+			if kind, _, ok := ruleOrigin(r.ID); ok && kind == 's' && r.Action == protocol.RuleBlock {
+				for _, k := range r.Inbounds {
+					out[k] = true
+				}
+			}
+		}
+		return out
+	}
+	want, have := ruled(desired), ruled(sent)
+	var names []string
+	for _, n := range nodes {
+		if key := protocol.NewListenerKey(n.ID); want[key] && !have[key] {
+			names = append(names, cmp.Or(n.DisplayName, string(key)))
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // wireAction is the action a policy's rule has on the wire: a report-only block

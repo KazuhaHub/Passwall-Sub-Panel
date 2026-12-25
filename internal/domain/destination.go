@@ -351,6 +351,10 @@ type DestPublishError struct {
 	// Server is the server whose own policy is over, "" when the limit is one
 	// every node's policy shares.
 	Server string `json:"server,omitempty"`
+	// Unrestricted names the inbounds a node over a limit has no source rule
+	// for in what it still runs: they accept every source until the policy
+	// fits. Only on a node's own state.
+	Unrestricted []string `json:"unrestricted,omitempty"`
 }
 
 // DestPolicyState is the single row (id 1) that debounces publication: every

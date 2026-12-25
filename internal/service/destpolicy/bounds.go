@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +27,9 @@ import (
 // counts, one that never reported is judged as taking the expanded form, and
 // one that loses the capability after a publish is caught by Compile's own
 // per-node limit. Nil without the fleet's inbounds and reports (Deps).
-func (s *Service) serverViews(ctx context.Context) (map[int64]nodeView, error) {
+//
+// added are inbounds about to be made, counted with the stored ones.
+func (s *Service) serverViews(ctx context.Context, added ...*domain.Node) (map[int64]nodeView, error) {
 	if s.nodes == nil || s.reports == nil {
 		return nil, nil
 	}
@@ -43,7 +46,7 @@ func (s *Service) serverViews(ctx context.Context) (map[int64]nodeView, error) {
 		capable[a.PanelID] = slices.Contains(a.ObservedCapabilities, protocol.CapabilitySourceCountries)
 	}
 	views := map[int64]nodeView{}
-	for _, n := range nodes {
+	for _, n := range append(slices.Clone(nodes), added...) {
 		v, ok := views[n.PanelID]
 		if !ok {
 			v = nodeView{bound: true, countries: capable[n.PanelID], nodeIDs: map[int64]bool{}, parents: map[int64]int64{}}
@@ -55,6 +58,52 @@ func (s *Service) serverViews(ctx context.Context) (map[int64]nodeView, error) {
 		}
 	}
 	return views, nil
+}
+
+// CheckTunnelListeners refuses making listeners of landing's tunnel lines on the
+// servers panels when its source rule, which they take with them, puts one of
+// those servers over a limit. A listener is neither a publish nor a rule save,
+// and its server's node would keep a last known good that has no rule for it:
+// the new listener would accept every source.
+func (s *Service) CheckTunnelListeners(ctx context.Context, landing int64, panels []int64) error {
+	st, err := s.state.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if st.PublishedGeneration == 0 {
+		return nil
+	}
+	cb, err := s.baseFor(ctx, st.PublishedGeneration)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(cb.base.sources, func(g baseSource) bool { return !g.report && slices.Contains(g.nodes, landing) }) {
+		return nil
+	}
+	// Stand-ins for the listeners, which have no row yet: ids no inbound has.
+	added := make([]*domain.Node, len(panels))
+	for i, panel := range panels {
+		added[i] = &domain.Node{ID: math.MaxInt64 - int64(i), PanelID: panel, ParentNodeID: landing}
+	}
+	views, err := s.serverViews(ctx, added...)
+	if err != nil {
+		return err
+	}
+	usage := bounds(cb.base, views).usage
+	for _, panel := range panels {
+		over := usage[panel].over()
+		if over == nil {
+			continue
+		}
+		server := s.serverName(ctx, panel)
+		return &domain.CodedValidationError{
+			Code:   CodePolicyOverLimit,
+			Params: map[string]string{"server": server, "kind": over.Kind, "used": strconv.Itoa(over.Used), "limit": strconv.Itoa(over.Limit)},
+			Msg: fmt.Sprintf("the listener would take its landing's source rule to server %s, whose policy would be over its %s limit (%d of %d)",
+				server, over.Kind, over.Used, over.Limit),
+		}
+	}
+	return nil
 }
 
 // sharedServer is the key of the policy every server shares: no source rules.
