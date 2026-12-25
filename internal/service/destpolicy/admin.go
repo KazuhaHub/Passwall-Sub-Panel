@@ -301,7 +301,8 @@ type BudgetItem struct {
 }
 
 // Budget is how much of each limit the definitions use, measured the way the
-// publish measures them: on the upper bound that does not depend on the node.
+// publish measures them: on the upper bound of each server's policy, each figure
+// that of the server that uses the most of it.
 // Subjects is an estimate: the accounts of the groups a policy is scoped to,
 // plus the exemptions; the exact figure is per node and is judged there.
 type Budget struct {
@@ -310,16 +311,22 @@ type Budget struct {
 	Regexps     BudgetItem `json:"regexps"`
 	CIDRs       BudgetItem `json:"cidrs"`
 	SourceCIDRs BudgetItem `json:"source_cidrs"`
-	Subjects    BudgetItem `json:"subjects"`
-	Bytes       BudgetItem `json:"bytes"`
+	// Countries and CountryRanges are the country table of the nodes that take
+	// one; their source rules then count nothing towards SourceCIDRs for it.
+	Countries     BudgetItem `json:"countries"`
+	CountryRanges BudgetItem `json:"country_ranges"`
+	Subjects      BudgetItem `json:"subjects"`
+	Bytes         BudgetItem `json:"bytes"`
 }
 
 func budgetOf(u Usage) *Budget {
 	return &Budget{
 		Rules: BudgetItem{u.Rules, Limits.Rules}, Domains: BudgetItem{u.Domains, Limits.Domains},
 		Regexps: BudgetItem{u.Regexps, Limits.Regexps}, CIDRs: BudgetItem{u.CIDRs, Limits.CIDRs},
-		SourceCIDRs: BudgetItem{u.SourceCIDRs, Limits.SourceCIDRs}, Subjects: BudgetItem{u.Subjects, Limits.Subjects},
-		Bytes: BudgetItem{u.Bytes, Limits.Bytes},
+		SourceCIDRs: BudgetItem{u.SourceCIDRs, Limits.SourceCIDRs},
+		Countries:   BudgetItem{u.Countries, Limits.Countries}, CountryRanges: BudgetItem{u.CountryRanges, Limits.CountryRanges},
+		Subjects: BudgetItem{u.Subjects, Limits.Subjects},
+		Bytes:    BudgetItem{u.Bytes, Limits.Bytes},
 	}
 }
 
@@ -385,15 +392,22 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 	if err != nil {
 		return nil, err
 	}
+	bounds, err := a.Service.boundPolicies(ctx, b)
+	if err != nil {
+		return nil, err
+	}
 	var usage Usage
-	if p := b.assemble(nodeView{bound: true}); p != nil {
-		usage = usageOf(p)
+	for _, p := range bounds {
+		if p != nil {
+			usage = usage.busiest(usageOf(p))
+		}
 	}
 	usage.Subjects = len(doc.Exempt)
 	// The allowlist groups: each member once per rule the group has on a node
 	// (the upper bound has no roster, so its synthetic subjects are not counted).
 	groupRules := map[int64]int{}
-	if p := b.assemble(nodeView{bound: true}); p != nil {
+	// Source rules carry no subjects, so no server's are needed here.
+	if p := b.assemble(nodeView{bound: true, nodeIDs: map[int64]bool{}}); p != nil {
 		for _, r := range p.Rules {
 			if kind, gid, ok := ruleOrigin(r.ID); ok && kind == 'g' {
 				groupRules[gid]++
@@ -472,7 +486,8 @@ func (b *Budget) over() error {
 		item BudgetItem
 	}{
 		{"rules", b.Rules}, {"domains", b.Domains}, {"regexps", b.Regexps}, {"cidrs", b.CIDRs},
-		{"source_cidrs", b.SourceCIDRs}, {"subjects", b.Subjects}, {"bytes", b.Bytes},
+		{"source_cidrs", b.SourceCIDRs},
+		{"countries", b.Countries}, {"country_ranges", b.CountryRanges}, {"subjects", b.Subjects}, {"bytes", b.Bytes},
 	} {
 		if c.item.Used > c.item.Limit {
 			return &ValidationError{Code: CodePolicyOverLimit, Field: c.kind, Kind: c.kind, Used: c.item.Used, Limit: c.item.Limit,
@@ -552,8 +567,8 @@ func (a *Admin) PrepareSourceRule(ctx context.Context, nodeID int64, in SourceRu
 		return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "cidrs", Msg: "too many prefixes"}
 	}
 	if mode == domain.DestSourceAllow && in.State != domain.DestStateOff {
-		_, note, err := a.Service.deniedSources(ctx, mode, countries, cidrs)
-		switch {
+		set, err := a.Service.deniedSources(ctx, mode, countries, cidrs)
+		switch note := set.note; {
 		case err != nil:
 			return nil, err
 		case note == noteGeoIPUnavailable:
@@ -737,6 +752,7 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 				res.Nodes = append(res.Nodes, TestNode{PanelID: panelID, Name: p.Name, State: "published"})
 			}
 		}
+		view.countries = panelID != 0 && a.takesCountries(ctx, panelID)
 		policy = cb.base.assemble(view)
 		if len(snapNodes) > 0 {
 			// What this node is actually sent: the rules that need the sniffer run
@@ -793,6 +809,21 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 		res.Notes = append(res.Notes, string(n))
 	}
 	return res, nil
+}
+
+// takesCountries reports whether the panel's node declared the country table
+// in its last report, which decides the form its source rules are sent in.
+func (a *Admin) takesCountries(ctx context.Context, panelID int64) bool {
+	if a.Agents == nil {
+		return false
+	}
+	agents, err := a.Agents.List(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(agents, func(ag *domain.NodeAgent) bool {
+		return ag.PanelID == panelID && slices.Contains(ag.ObservedCapabilities, protocol.CapabilitySourceCountries)
+	})
 }
 
 // GroupHypo is an allowlist group as it would be after a save: its state and

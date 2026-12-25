@@ -179,17 +179,26 @@ func (s *Service) SetPaused(ctx context.Context, paused bool) error {
 	return nil
 }
 
-// validateDoc compiles the UPPER BOUND of the document and validates it: every
-// rule, no subjects, no exemptions, every source group on every inbound it
-// names. Rule counts, domains, regexps, CIDRs and the serialised size are the
-// same for every node, so they are judged once here; what is specific to a node
-// (its roster, its sniffing) is judged per node in Compile.
+// validateDoc compiles the UPPER BOUND of the document for each server and
+// validates it: every rule, no subjects, no exemptions, and the source groups
+// of that server's own inbounds, in the form its node takes (boundPolicies).
+// What is specific to a node (its roster, its sniffing) is judged per node in
+// Compile, which also catches a node that lost a capability after a publish.
 func (s *Service) validateDoc(ctx context.Context, doc *snapshotDoc) *PublishRefusedError {
 	b, err := s.buildBase(ctx, doc)
 	if err != nil {
 		return &PublishRefusedError{Detail: domain.DestPublishError{Kind: "invalid", Field: truncate(err.Error(), 200)}}
 	}
-	return refusalFor(b.assemble(nodeView{bound: true}))
+	bounds, err := s.boundPolicies(ctx, b)
+	if err != nil {
+		return &PublishRefusedError{Detail: domain.DestPublishError{Kind: "invalid", Field: truncate(err.Error(), 200)}}
+	}
+	for _, p := range bounds {
+		if refused := refusalFor(p); refused != nil {
+			return refused
+		}
+	}
+	return nil
 }
 
 // refusalFor is the verdict on a policy: nil when it validates, else which
@@ -217,13 +226,14 @@ func truncate(s string, n int) string {
 
 // Usage is how much of each limit a policy uses.
 type Usage struct {
-	Rules, Domains, Regexps, CIDRs, SourceCIDRs, Subjects, Inbounds, Bytes int
+	Rules, Domains, Regexps, CIDRs, SourceCIDRs, Countries, CountryRanges, Subjects, Inbounds, Bytes int
 }
 
 // Limits is the protocol's limits, for the budget the admin page shows.
 var Limits = Usage{
 	Rules: protocol.MaxPolicyRules, Domains: protocol.MaxPolicyDomains, Regexps: protocol.MaxPolicyRegexps,
-	CIDRs: protocol.MaxPolicyCIDRs, SourceCIDRs: protocol.MaxPolicySourceCIDRs, Subjects: protocol.MaxPolicySubjects,
+	CIDRs: protocol.MaxPolicyCIDRs, SourceCIDRs: protocol.MaxPolicySourceCIDRs,
+	Countries: protocol.MaxPolicyCountries, CountryRanges: protocol.MaxPolicyCountryRanges, Subjects: protocol.MaxPolicySubjects,
 	Inbounds: protocol.MaxPolicyInbounds, Bytes: protocol.MaxPolicyBytes,
 }
 
@@ -242,6 +252,10 @@ func usageOf(p *protocol.DestinationPolicy) Usage {
 		u.Subjects += len(r.Subjects)
 		u.Inbounds += len(r.Inbounds)
 	}
+	u.Countries = len(p.Countries)
+	for _, c := range p.Countries {
+		u.CountryRanges += packedRanges(c.Ranges)
+	}
 	if b, err := jsonMarshal(p); err == nil {
 		u.Bytes = len(b)
 	}
@@ -257,6 +271,7 @@ func (u Usage) over() *domain.DestPublishError {
 	}{
 		{"rules", u.Rules, Limits.Rules}, {"domains", u.Domains, Limits.Domains}, {"regexps", u.Regexps, Limits.Regexps},
 		{"cidrs", u.CIDRs, Limits.CIDRs}, {"source_cidrs", u.SourceCIDRs, Limits.SourceCIDRs},
+		{"countries", u.Countries, Limits.Countries}, {"country_ranges", u.CountryRanges, Limits.CountryRanges},
 		{"subjects", u.Subjects, Limits.Subjects}, {"inbounds", u.Inbounds, Limits.Inbounds}, {"bytes", u.Bytes, Limits.Bytes},
 	} {
 		if c.used > c.most {

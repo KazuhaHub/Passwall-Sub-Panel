@@ -67,9 +67,15 @@ type ListExpander interface {
 	Expand(ctx context.Context, l *domain.DestList) (*destlist.Expanded, error)
 }
 
-// CountryExpander expands source countries (destlist.CountryExpander).
+// CountryExpander expands source countries (destlist.CountryExpander): the
+// merged ranges of the set, and each country packed for the wire.
 type CountryExpander interface {
-	CIDRs(ctx context.Context, countries []string) ([]string, error)
+	Tables(ctx context.Context, countries []string) (cidrs []string, tables map[string]string, err error)
+}
+
+// NodeLister lists every inbound (ports.NodeRepo).
+type NodeLister interface {
+	List(ctx context.Context) ([]*domain.Node, error)
 }
 
 // SettingsReader is the slice of the settings store publication reads.
@@ -102,6 +108,12 @@ type Deps struct {
 	Lists       ListExpander
 	Countries   CountryExpander
 	Settings    SettingsReader
+	// Nodes and NativeAgents say which inbounds are on which server and what
+	// each server's node declares. Source rules are a node's own, so the limits
+	// they count against are judged a server at a time (boundPolicies). Without
+	// both, every source rule is judged as if it were on one server.
+	Nodes        NodeLister
+	NativeAgents AgentLister
 	// GroupMembers counts the members of an allowlist group that a panel's tags
 	// select, for the per-node limit. Nil: the roster's members, which is the
 	// same until members can be made ineligible for a panel.
