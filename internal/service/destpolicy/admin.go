@@ -783,6 +783,13 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 			for _, n := range snap.Nodes {
 				if n != nil {
 					view.nodeIDs[n.ID] = true
+					// A tunnel listener is judged by its landing's source rule.
+					if n.IsTunnelChild() {
+						if view.parents == nil {
+							view.parents = map[int64]int64{}
+						}
+						view.parents[n.ID] = n.ParentNodeID
+					}
 					snapNodes = append(snapNodes, n)
 				}
 			}
