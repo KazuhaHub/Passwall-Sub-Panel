@@ -343,10 +343,7 @@ func userStatusForNode(n *domain.Node) userNodeStatus {
 
 func relayStatusForNode(n *domain.Node, index int) userRelayStatus {
 	relay := n.Relays[index]
-	port := relay.Port
-	if port <= 0 {
-		port = n.DesiredPort
-	}
+	port := relay.DialPort(n)
 	factor := relay.EffectiveTrafficFactor()
 	status := userRelayStatus{Name: render.ReplaceFactorPlaceholder(strings.TrimSpace(relay.Name), factor),
 		OnlyLineName: relay.OnlyLineName, Status: "unknown", TrafficFactorMilli: factor,

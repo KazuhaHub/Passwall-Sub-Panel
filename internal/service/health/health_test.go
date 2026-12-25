@@ -209,6 +209,67 @@ func TestCheckOnce_RelayHealthIncludesEnabledLines(t *testing.T) {
 	}
 }
 
+// A tunnel line is served by its hidden listener node, so that listener's port
+// and protocol are what users dial; the landing's own are not involved.
+func TestCheckOnce_TunnelLineProbesItsListener(t *testing.T) {
+	const relayAddr = "entry.example"
+	line := func(child *domain.Node) domain.RelayLine {
+		return domain.RelayLine{ID: "l1", Address: relayAddr, Enabled: true,
+			Mode: domain.RelayModeTunnel, EntryPanelID: 20, TunnelNodeID: 2, TunnelNode: child, ManagedReady: child != nil}
+	}
+	listener := &domain.Node{ID: 2, ParentNodeID: 1, ParentLineID: "l1", DesiredPort: 18443, DesiredProtocol: "vless"}
+	udpListener := &domain.Node{ID: 2, ParentNodeID: 1, ParentLineID: "l1", DesiredPort: 18443, DesiredProtocol: "hysteria2"}
+	cases := []struct {
+		name         string
+		landingPort  int
+		landingProto string
+		relay        domain.RelayLine
+		wantCall     string // "" = the relay must not be probed
+		wantPort     int
+		wantState    domain.NodeHealthState
+	}{
+		{"listener port differs from landing", 443, "vless", line(listener), "tcp entry.example:18443", 18443, domain.NodeHealthOK},
+		{"listener protocol differs from landing", 443, "hysteria2", line(listener), "tcp entry.example:18443", 18443, domain.NodeHealthOK},
+		{"UDP listener under a TCP landing", 443, "vless", line(udpListener), "udp entry.example:18443", 18443, domain.NodeHealthOK},
+		{"landing port unknown", 0, "vless", line(listener), "tcp entry.example:18443", 18443, domain.NodeHealthOK},
+		{"listener missing", 443, "vless", line(nil), "", 0, domain.NodeHealthUnreachable},
+		{"direct relay with its own port", 443, "vless", domain.RelayLine{Address: relayAddr, Port: 8443, Enabled: true}, "tcp entry.example:8443", 8443, domain.NodeHealthOK},
+		{"direct relay reusing the landing port", 443, "hysteria2", domain.RelayLine{Address: relayAddr, Enabled: true}, "udp entry.example:443", 443, domain.NodeHealthOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeNodeRepo{nodes: []*domain.Node{{
+				ID: 1, Enabled: true, ServerAddress: "landing.example", DesiredPort: tc.landingPort,
+				DesiredProtocol: tc.landingProto,
+				// The second line keeps the node's relays probed even when the first
+				// is not publishable (its listener is gone).
+				Relays: []domain.RelayLine{tc.relay, {Address: "other.example", Port: 9443, Enabled: true}},
+			}}}
+			s := New(repo)
+			var mu sync.Mutex
+			var relayCalls []string
+			s.probe = func(_ context.Context, network, host string, port int) error {
+				if host == relayAddr {
+					mu.Lock()
+					defer mu.Unlock()
+					relayCalls = append(relayCalls, network+" "+host+":"+strconv.Itoa(port))
+				}
+				return nil
+			}
+			if err := s.CheckOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(relayCalls, ","); got != tc.wantCall {
+				t.Errorf("relay probes = %q, want %q", got, tc.wantCall)
+			}
+			got := repo.updates[0].RelayHealth
+			if len(got) != 2 || got[0].Port != tc.wantPort || got[0].State != tc.wantState {
+				t.Errorf("relay health = %+v, want port %d state %q", got, tc.wantPort, tc.wantState)
+			}
+		})
+	}
+}
+
 // Pre-v3.5 row (or freshly imported node before reconcile backfills) with no
 // captured port: must not probe, surfaces as Unreachable so the UI doesn't
 // show a stale green dot. The "panel_unreachable" attribution and the

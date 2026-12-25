@@ -344,9 +344,10 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 				if !relay.Enabled {
 					continue
 				}
-				port := relay.Port
-				if port <= 0 {
-					port = n.DesiredPort
+				port := relay.DialPort(n)
+				relayNetwork := "tcp"
+				if listener := relay.Listener(n); listener != nil && isUDPProtocol(listener.DesiredProtocol) {
+					relayNetwork = "udp"
 				}
 				state.relays = append(state.relays, domain.RelayHealth{
 					Index: relayIndex, Address: relay.Address, Port: port, CheckedAt: &now,
@@ -356,7 +357,7 @@ func (s *Service) CheckOnce(ctx context.Context) error {
 					state.relays[slot].State = domain.NodeHealthUnreachable
 					continue
 				}
-				targets = append(targets, target{owner: state, relaySlot: slot, familySlot: -1, host: relay.Address, port: port, network: network})
+				targets = append(targets, target{owner: state, relaySlot: slot, familySlot: -1, host: relay.Address, port: port, network: relayNetwork})
 			}
 		}
 	}

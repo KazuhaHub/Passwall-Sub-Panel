@@ -158,10 +158,7 @@ func relayHealthOf(n *domain.Node, line domain.RelayLine) *orderHealthDTO {
 			break
 		}
 	}
-	port := line.Port
-	if port <= 0 {
-		port = n.DesiredPort
-	}
+	port := line.DialPort(n)
 	for _, h := range n.RelayHealth {
 		if h.Index == index && h.Address == line.Address && h.Port == port {
 			return &orderHealthDTO{State: healthStateOrUnknown(string(h.State)), CheckedAt: h.CheckedAt}

@@ -28,6 +28,30 @@ const RelayModeTunnel = "tunnel"
 // Tunnel reports whether the line is carried by a listener of its own.
 func (r RelayLine) Tunnel() bool { return r.Mode == RelayModeTunnel }
 
+// Listener is the node whose inbound users of this line reach: the hidden
+// listener for a tunnel line, nil when that row is gone, and the landing itself
+// for every other line.
+func (r RelayLine) Listener(landing *Node) *Node {
+	if r.Tunnel() {
+		return r.TunnelNode
+	}
+	return landing
+}
+
+// DialPort is the port users dial on the line's address: a tunnel line's is its
+// listener's, any other line's is its own or, when it has none, the landing's.
+// 0 means it is not known. The health worker records this port and the status
+// pages match on it, so both must read it here.
+func (r RelayLine) DialPort(landing *Node) int {
+	if !r.Tunnel() && r.Port > 0 {
+		return r.Port
+	}
+	if listener := r.Listener(landing); listener != nil {
+		return listener.DesiredPort
+	}
+	return 0
+}
+
 // IsTunnelChild reports whether the node is the hidden listener of a tunnel
 // line.
 func (n *Node) IsTunnelChild() bool { return n != nil && n.ParentNodeID != 0 }
