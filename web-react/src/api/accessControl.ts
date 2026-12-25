@@ -40,6 +40,9 @@ export interface DestBudget {
   regexps: DestBudgetItem
   cidrs: DestBudgetItem
   source_cidrs: DestBudgetItem
+  /** The country table of nodes that take one; absent from an older panel. */
+  countries?: DestBudgetItem
+  country_ranges?: DestBudgetItem
   subjects: DestBudgetItem
   bytes: DestBudgetItem
 }

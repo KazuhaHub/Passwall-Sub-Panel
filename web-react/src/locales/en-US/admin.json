@@ -6582,6 +6582,9 @@
         "domains": "domains",
         "regexps": "regular expressions",
         "cidrs": "IP ranges",
+        "source_cidrs": "source IP ranges",
+        "country_ranges": "country IP ranges",
+        "countries": "countries",
         "bytes": "configuration size",
         "invalid": "invalid configuration",
         "entries": "entries"
@@ -7341,6 +7344,9 @@
           "domains": "Domains",
           "regexps": "Regexps",
           "cidrs": "IP ranges",
+          "source_cidrs": "Source IP ranges",
+          "country_ranges": "Country ranges",
+          "countries": "Countries",
           "subjects": "Accounts",
           "bytes": "Config size"
         },
@@ -7601,6 +7607,7 @@
         "would_deny": "Would be denied",
         "allowlist_deny": "Allowlist denied"
       },
+      "source_not_in_set": "none of the countries or ranges it names",
       "verdict": {
         "block": "Blocked at step {{step}} by \"{{name}}\" ({{entry}})",
         "allow": "Allowed at step {{step}} by \"{{name}}\"",

@@ -109,11 +109,11 @@ export function isNativeKind(kind: string): boolean {
 }
 
 /** The `{{what}}` of an over-limit or refused publish: the limit's kind as a key suffix. */
-export function limitKindKey(kind: string | undefined): 'rules' | 'domains' | 'regexps' | 'cidrs' | 'bytes' | 'entries' | 'invalid' {
+export function limitKindKey(kind: string | undefined): 'rules' | 'domains' | 'regexps' | 'cidrs' | 'source_cidrs' | 'country_ranges' | 'countries' | 'bytes' | 'entries' | 'invalid' {
   switch (kind) {
-    case 'rules': case 'domains': case 'regexps': case 'bytes': case 'cidrs': case 'entries': return kind
+    case 'rules': case 'domains': case 'regexps': case 'bytes': case 'cidrs': case 'entries':
+    case 'source_cidrs': case 'country_ranges': case 'countries': return kind
     case 'remote_bytes': return 'bytes'
-    case 'source_cidrs': return 'cidrs'
     case 'subjects': return 'rules'
     default: return 'invalid'
   }
@@ -290,10 +290,10 @@ export function budgetLevel(item: DestBudgetItem | undefined): BudgetLevel {
   return item.used / item.limit >= 0.8 ? 'near' : 'ok'
 }
 
-/** The four quotas always shown; `subjects` and `bytes` only when ≥ 80%. */
+/** The four quotas always shown; the rest only when ≥ 80%. */
 export function visibleBudget(b: DestBudget): (keyof DestBudget)[] {
   const always: (keyof DestBudget)[] = ['rules', 'domains', 'regexps', 'cidrs']
-  const sometimes: (keyof DestBudget)[] = ['subjects', 'bytes']
+  const sometimes: (keyof DestBudget)[] = ['source_cidrs', 'country_ranges', 'countries', 'subjects', 'bytes']
   return [...always, ...sometimes.filter(k => budgetLevel(b[k]) !== 'ok')]
 }
 

@@ -6551,6 +6551,9 @@
         "domains": "域名",
         "regexps": "正则",
         "cidrs": "IP 段",
+        "source_cidrs": "来源 IP 段",
+        "country_ranges": "国家网段",
+        "countries": "国家数",
         "bytes": "配置大小",
         "invalid": "配置无效",
         "entries": "条目"
@@ -7277,6 +7280,9 @@
           "domains": "域名",
           "regexps": "正则",
           "cidrs": "IP 段",
+          "source_cidrs": "来源 IP 段",
+          "country_ranges": "国家网段",
+          "countries": "国家数",
           "subjects": "账号",
           "bytes": "配置大小"
         },
@@ -7528,6 +7534,7 @@
         "would_deny": "本应拒绝",
         "allowlist_deny": "白名单拒绝"
       },
+      "source_not_in_set": "不在所选国家和网段内",
       "verdict": {
         "block": "在第 {{step}} 步被「{{name}}」拦截（{{entry}}）",
         "allow": "在第 {{step}} 步被「{{name}}」放行",
