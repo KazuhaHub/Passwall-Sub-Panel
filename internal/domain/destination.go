@@ -348,6 +348,9 @@ type DestPublishError struct {
 	Used  int    `json:"used,omitempty"`
 	Limit int    `json:"limit,omitempty"`
 	Field string `json:"field,omitempty"`
+	// Server is the server whose own policy is over, "" when the limit is one
+	// every node's policy shares.
+	Server string `json:"server,omitempty"`
 }
 
 // DestPolicyState is the single row (id 1) that debounces publication: every

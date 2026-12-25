@@ -217,7 +217,7 @@ func TestBudgetAndOverLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Rules != (BudgetItem{1, 256}) || b.Domains != (BudgetItem{2, 50000}) || b.Regexps != (BudgetItem{1, 256}) || b.Subjects != (BudgetItem{1, 50000}) || b.Bytes.Used == 0 {
+	if b.Rules != (BudgetItem{Used: 1, Limit: 256}) || b.Domains != (BudgetItem{Used: 2, Limit: 50000}) || b.Regexps != (BudgetItem{Used: 1, Limit: 256}) || b.Subjects != (BudgetItem{Used: 1, Limit: 50000}) || b.Bytes.Used == 0 {
 		t.Fatalf("budget = %+v", b)
 	}
 

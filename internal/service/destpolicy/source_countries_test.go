@@ -282,6 +282,11 @@ func (h *harness) servers(inbounds map[int64]int64, caps map[int64][]string) {
 		agents = append(agents, &domain.NodeAgent{PanelID: panel, ObservedCapabilities: c})
 	}
 	h.svc.nodes, h.svc.reports = nodes, agents
+	panels := map[int64]*domain.XUIPanel{}
+	for panel := range caps {
+		panels[panel] = &domain.XUIPanel{ID: panel, Kind: domain.PanelKindPSP, Name: fmt.Sprintf("server-%d", panel)}
+	}
+	h.svc.panels = fakePanels{panels: panels}
 }
 
 // manyCountryNets gives CN n /24s, every other one, so that CN and everything
@@ -333,6 +338,9 @@ func TestSourceLimits_OneServerOverIsStillRefused(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Detail.Kind != "source_cidrs" || refused.Detail.Limit != protocol.MaxPolicySourceCIDRs {
 		t.Fatalf("publish = %v", err)
 	}
+	if refused.Detail.Server != "server-9" || !strings.Contains(refused.Error(), "server-9") {
+		t.Fatalf("the refusal does not name the server: %q in %v", refused.Detail.Server, err)
+	}
 	// The same server takes both once its node takes the table.
 	h.servers(map[int64]int64{1: 9, 2: 9, 3: 10, 4: 9}, map[int64][]string{9: capable, 10: capable})
 	h.publishNow()
@@ -361,7 +369,7 @@ func TestBudget_ShowsTheBusiestServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.over() != nil || b.SourceCIDRs.Used < 35000 || b.SourceCIDRs.Used > 36000 || b.CountryRanges.Used != 0 {
+	if b.SourceCIDRs.Server != "" || b.SourceCIDRs.Used < 35000 || b.SourceCIDRs.Used > 36000 || b.CountryRanges.Used != 0 {
 		t.Fatalf("older = %+v", b)
 	}
 	ah.servers(productionInbounds, map[int64][]string{9: capable, 10: capable, 11: capable})
@@ -576,5 +584,44 @@ func TestSourceCountries_NewStyleRulesNeverCarrySourceCIDRs(t *testing.T) {
 	kept := h.compile(base1(), capable...).Policy
 	if protocol.PolicyDigest(kept) != protocol.PolicyDigest(p) {
 		t.Fatalf("kept %+v, want %+v", kept.Rules, p.Rules)
+	}
+}
+
+// A node that lost the capability can leave its server over the limit of the
+// expanded form. That server already keeps its last known good; the rest of the
+// fleet must still be able to publish. What would make it worse is refused.
+func TestSourceLimits_AServerAlreadyOverDoesNotBlockUnrelatedChanges(t *testing.T) {
+	ah := newAdminHarness(t)
+	h := ah.harness
+	productionRules(h)
+	both := map[int64]int64{1: 9, 2: 9, 3: 10, 4: 9}
+	h.servers(both, map[int64][]string{9: capable, 10: capable})
+	h.publishNow()
+	h.servers(both, map[int64][]string{9: older, 10: capable})
+	ah.clock.Advance(2 * budgetTTL)
+
+	unrelated := &domain.DestPolicy{Name: "smtp", Action: domain.DestActionBlock, State: domain.DestStateOn, Scope: domain.DestScopeAll,
+		Inline: domain.DestPolicyInline{Ports: "25"}}
+	if err := ah.admin.CheckBudget(h.ctx, unrelated); err != nil {
+		t.Fatalf("saving an unrelated policy: %v", err)
+	}
+	smtpPolicy(h, "new")
+	h.publishNow()
+
+	// A third distinct set on the server that is over makes it worse.
+	worse := &domain.DestSourceRule{NodeID: 2, Countries: []string{"CN"}, CIDRs: []string{"203.0.113.0/24"}, State: domain.DestStateOn}
+	var verr *ValidationError
+	if err := ah.admin.CheckSourceRuleBudget(h.ctx, worse); !errors.As(err, &verr) || verr.Server != "server-9" || verr.Kind != "source_cidrs" {
+		t.Fatalf("saving it = %v", err)
+	}
+	h.sourceRule(*worse)
+	_, err := h.svc.Publish(h.ctx)
+	var refused *PublishRefusedError
+	if !errors.As(err, &refused) || refused.Detail.Server != "server-9" {
+		t.Fatalf("publishing it = %v", err)
+	}
+	b, err := ah.admin.Budget(h.ctx, nil)
+	if err != nil || b.SourceCIDRs.Server != "server-9" {
+		t.Fatalf("budget = %+v, %v", b, err)
 	}
 }

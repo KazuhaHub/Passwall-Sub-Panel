@@ -24,6 +24,7 @@ type Service struct {
 	members   GroupMemberCounter
 	nodes     NodeLister
 	reports   AgentLister
+	panels    PanelLookup
 	// fallbackChanged is told when an agent enters or leaves a fallback that
 	// stops it enforcing a group allowlist (Deps.FallbackChanged).
 	fallbackChanged func(ctx context.Context, agentID string)
@@ -86,7 +87,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		defs: d.Definitions, state: d.State, agents: d.Agents, lists: d.Lists, countries: d.Countries,
-		settings: d.Settings, members: d.GroupMembers, nodes: d.Nodes, reports: d.NativeAgents, fallbackChanged: d.FallbackChanged, metrics: d.Metrics, now: now,
+		settings: d.Settings, members: d.GroupMembers, nodes: d.Nodes, reports: d.NativeAgents, panels: d.Panels, fallbackChanged: d.FallbackChanged, metrics: d.Metrics, now: now,
 		agentMeta: map[string]*domain.DestAgentPolicy{}, compiled: map[string]*compiledEntry{},
 		digests: map[string]digestInfo{},
 	}, nil
@@ -102,7 +103,7 @@ func (s *Service) GroupMembersWired() bool { return s.members != nil }
 // (Deps.Nodes and Deps.NativeAgents). It exists for the application's wiring
 // test: left out, the source rules of every server count against one policy,
 // and a fleet whose servers each fit is refused.
-func (s *Service) ServersWired() bool { return s.nodes != nil && s.reports != nil }
+func (s *Service) ServersWired() bool { return s.nodes != nil && s.reports != nil && s.panels != nil }
 
 func (s *Service) countCompile(result string) {
 	if s.metrics.Compile != nil {

@@ -10,10 +10,11 @@ import (
 	"strings"
 
 	"github.com/KazuhaHub/passwall-protocol/protocol"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 )
 
-// boundPolicies are the upper bounds the limits are judged on, one for each
-// server that differs in what it can be sent.
+// serverViews are the upper-bound views the limits are judged on, one for each
+// server, by panel id.
 //
 // THE LIMITS ARE A NODE'S OWN. A server is only sent the source rules of its
 // own inbounds (and of the landings whose tunnel listeners it has), in the form
@@ -24,10 +25,10 @@ import (
 // "Takes" is what the node's last report declared. A node that is offline still
 // counts, one that never reported is judged as taking the expanded form, and
 // one that loses the capability after a publish is caught by Compile's own
-// per-node limit.
-func (s *Service) boundPolicies(ctx context.Context, b *base) ([]*protocol.DestinationPolicy, error) {
-	if len(b.sources) == 0 || s.nodes == nil || s.reports == nil {
-		return []*protocol.DestinationPolicy{b.assemble(nodeView{bound: true})}, nil
+// per-node limit. Nil without the fleet's inbounds and reports (Deps).
+func (s *Service) serverViews(ctx context.Context) (map[int64]nodeView, error) {
+	if s.nodes == nil || s.reports == nil {
+		return nil, nil
 	}
 	nodes, err := s.nodes.List(ctx)
 	if err != nil {
@@ -53,21 +54,104 @@ func (s *Service) boundPolicies(ctx context.Context, b *base) ([]*protocol.Desti
 			v.parents[n.ID] = n.ParentNodeID
 		}
 	}
-	// The bound with no source rules stands for every server that has none.
-	out := []*protocol.DestinationPolicy{b.assemble(nodeView{bound: true, nodeIDs: map[int64]bool{}})}
-	// Servers whose policies differ only in their inbounds' numbers are the
-	// same size, and assembling and measuring one is not free.
-	seen := map[string]bool{}
+	return views, nil
+}
+
+// sharedServer is the key of the policy every server shares: no source rules.
+const sharedServer int64 = 0
+
+// boundOf is the upper bounds of b: the one every server shares, under
+// sharedServer, and one for each server that has source rules of its own.
+type boundOf struct {
+	usage map[int64]Usage
+	// policies are the distinct ones, for validation: servers whose policies
+	// differ only in their inbounds' numbers are the same size, and assembling
+	// and measuring one is not free.
+	policies []serverBound
+}
+
+type serverBound struct {
+	panel  int64
+	policy *protocol.DestinationPolicy
+}
+
+// bounds measures b on views (serverViews).
+func bounds(b *base, views map[int64]nodeView) boundOf {
+	out := boundOf{usage: map[int64]Usage{}}
+	add := func(panel int64, p *protocol.DestinationPolicy) Usage {
+		var u Usage
+		if p != nil {
+			u = usageOf(p)
+		}
+		out.usage[panel] = u
+		out.policies = append(out.policies, serverBound{panel, p})
+		return u
+	}
+	if views == nil || len(b.sources) == 0 {
+		add(sharedServer, b.assemble(nodeView{bound: true}))
+		return out
+	}
+	add(sharedServer, b.assemble(nodeView{bound: true, nodeIDs: map[int64]bool{}}))
+	seen := map[string]Usage{}
 	for _, panel := range slices.Sorted(maps.Keys(views)) {
 		v := views[panel]
 		shape := v.sourceShape(b)
-		if shape == "" || seen[shape] {
+		if shape == "" {
 			continue
 		}
-		seen[shape] = true
-		out = append(out, b.assemble(v))
+		if u, ok := seen[shape]; ok {
+			out.usage[panel] = u
+			continue
+		}
+		seen[shape] = add(panel, b.assemble(v))
 	}
-	return out, nil
+	return out
+}
+
+// worseThan is the first limit a server passes that it did not already pass, or
+// passes by more than it did, under was (nil: nothing was there before).
+//
+// A SERVER THAT IS ALREADY OVER MUST NOT STOP THE FLEET. A node that loses a
+// capability can leave its server's expanded rules over a limit; its node keeps
+// the last known good and says so. Refusing every later change for that would
+// freeze the policy of every other server, so only what this change adds to a
+// limit is refused. The size in bytes of a server that was already over is not
+// held against a change either: any unrelated rule grows it, and that node does
+// not take the new policy whatever its size. The content every server shares is
+// judged on its own (sharedServer), and is allowed no excess at all: it is
+// every node's policy.
+func worseThan(now, was map[int64]Usage) (int64, *domain.DestPublishError) {
+	for _, panel := range slices.Sorted(maps.Keys(now)) {
+		before, known := was[panel]
+		if !known {
+			before = was[sharedServer]
+		}
+		if panel == sharedServer {
+			// Refused whenever it is over, whatever was there before.
+			before = Usage{}
+		}
+		broken := before.over() != nil
+		old := before.figures()
+		for i, f := range now[panel].figures() {
+			if f.used > f.most && f.used > old[i].used && !(broken && f.kind == "bytes") {
+				return panel, &domain.DestPublishError{Kind: f.kind, Used: f.used, Limit: f.most}
+			}
+		}
+	}
+	return 0, nil
+}
+
+// serverName is what a refusal calls a server, "" for the shared content.
+func (s *Service) serverName(ctx context.Context, panel int64) string {
+	if panel == sharedServer {
+		return ""
+	}
+	if s.panels != nil {
+		if p, err := s.panels.GetByID(ctx, panel); err == nil && p.Name != "" {
+			return p.Name
+		}
+	}
+	return "#" + strconv.FormatInt(panel, 10)
 }
 
 // sourceShape is which source groups a server has, on how many inbounds each and
@@ -96,17 +180,6 @@ func (v nodeView) sourceShape(b *base) string {
 	return shape.String() + strconv.FormatBool(v.countries)
 }
 
-// busiest is, figure by figure, the larger of two usages: what the budget shows
-// is the server that comes closest to each limit.
-func (u Usage) busiest(o Usage) Usage {
-	return Usage{
-		Rules: max(u.Rules, o.Rules), Domains: max(u.Domains, o.Domains), Regexps: max(u.Regexps, o.Regexps),
-		CIDRs: max(u.CIDRs, o.CIDRs), SourceCIDRs: max(u.SourceCIDRs, o.SourceCIDRs),
-		Countries: max(u.Countries, o.Countries), CountryRanges: max(u.CountryRanges, o.CountryRanges),
-		Subjects: max(u.Subjects, o.Subjects), Inbounds: max(u.Inbounds, o.Inbounds), Bytes: max(u.Bytes, o.Bytes),
-	}
-}
-
 // packedRanges is how many prefixes a packed country table entry holds, counted
 // without building them: a country can be hundreds of thousands, and a policy is
 // measured several times over one compile.
@@ -121,4 +194,15 @@ func packedRanges(packed string) int {
 		n++
 	}
 	return n
+}
+
+// busiest is, figure by figure, the larger of two usages: what the budget shows
+// is the server that comes closest to each limit.
+func (u Usage) busiest(o Usage) Usage {
+	return Usage{
+		Rules: max(u.Rules, o.Rules), Domains: max(u.Domains, o.Domains), Regexps: max(u.Regexps, o.Regexps),
+		CIDRs: max(u.CIDRs, o.CIDRs), SourceCIDRs: max(u.SourceCIDRs, o.SourceCIDRs),
+		Countries: max(u.Countries, o.Countries), CountryRanges: max(u.CountryRanges, o.CountryRanges),
+		Subjects: max(u.Subjects, o.Subjects), Inbounds: max(u.Inbounds, o.Inbounds), Bytes: max(u.Bytes, o.Bytes),
+	}
 }

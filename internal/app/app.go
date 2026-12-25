@@ -845,7 +845,7 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 		GroupMembers: groupSvc,
 		// Source rules are a server's own, so their limits are judged one
 		// server at a time, in the form that server's node takes.
-		Nodes: repos.Node, NativeAgents: repos.NodeAgent,
+		Nodes: repos.Node, NativeAgents: repos.NodeAgent, Panels: repos.XUIPanel,
 		FallbackChanged: func(ctx context.Context, agentID string) {
 			if agent, err := repos.NodeAgent.GetByAgentID(ctx, agentID); err == nil {
 				allowlistResync(ctx, agent.PanelID)

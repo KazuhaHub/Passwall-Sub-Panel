@@ -114,6 +114,8 @@ type Deps struct {
 	// both, every source rule is judged as if it were on one server.
 	Nodes        NodeLister
 	NativeAgents AgentLister
+	// Panels names the server a refusal is about.
+	Panels PanelLookup
 	// GroupMembers counts the members of an allowlist group that a panel's tags
 	// select, for the per-node limit. Nil: the roster's members, which is the
 	// same until members can be made ineligible for a panel.
