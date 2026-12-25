@@ -55,16 +55,16 @@ describe('appearance store', () => {
 })
 
 describe('density default', () => {
-  it('is compact for a user with no saved preference', async () => {
+  it('is comfortable for a user with no saved preference', async () => {
     vi.resetModules()
     localStorage.clear()
     const { useAppearanceStore: fresh } = await import('./appearance')
-    expect(fresh.getState().density).toBe('compact')
-  })
-  it('honours a saved preference, including comfortable', async () => {
-    vi.resetModules()
-    localStorage.setItem('psp-user-density', 'comfortable')
-    const { useAppearanceStore: fresh } = await import('./appearance')
     expect(fresh.getState().density).toBe('comfortable')
+  })
+  it.each(['compact', 'comfortable'] as const)('honours a saved %s', async saved => {
+    vi.resetModules()
+    localStorage.setItem('psp-user-density', saved)
+    const { useAppearanceStore: fresh } = await import('./appearance')
+    expect(fresh.getState().density).toBe(saved)
   })
 })

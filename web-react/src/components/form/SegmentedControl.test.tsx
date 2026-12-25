@@ -61,7 +61,7 @@ describe('SegmentedControl contrast', () => {
   it.each([['light', /(?:^|\n):root\s*\{([^}]*--background[^}]*)\}/], ['dark', /(?:^|\n)\.dark\s*\{([^}]*)\}/]] as const)('muted text on the %s track is at least 4.5:1', (_, re) => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/ui.css'), 'utf8')
     const decl = (name: string) => new RegExp(`${name}:\\s*oklch\\(([\\d.]+)`).exec(re.exec(css)![1])![1]
-    const y = (L: number) => { const v = L ** 3; return v } // a grey: linear luminance is L cubed
+    const y = (L: number) => { const v = L ** 3; return v } // close to a grey (chroma under 0.03): linear luminance is about L cubed
     const [a, b] = [y(Number(decl('--muted-foreground'))), y(Number(decl('--segment-track')))]
     expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5)
   })

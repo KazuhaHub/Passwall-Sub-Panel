@@ -11,7 +11,7 @@ export type ThemeMode = 'light' | 'dark' | 'auto'
 //   - comfortable: taller controls and rows.
 //   - compact: shorter controls and rows.
 // Choice persists in localStorage. The default for a visitor with no saved
-// choice is "compact" (owner decision); a saved choice is always honoured.
+// choice is "comfortable"; a saved choice is always honoured.
 export type Density = 'comfortable' | 'compact'
 
 interface AppearanceState {
@@ -49,9 +49,10 @@ function loadUserMode(): ThemeMode {
 function loadUserDensity(): Density {
   const v = localStorage.getItem(USER_DENSITY_KEY)
   if (v === 'comfortable' || v === 'compact') return v
-  // Compact is the default for a visitor with no saved choice; a saved choice
-  // (either value) is honoured.
-  return 'compact'
+  // Comfortable is the default for a visitor with no saved choice: at compact's
+  // 36px rows a long table read as one dense block. A saved choice (either
+  // value) is honoured.
+  return 'comfortable'
 }
 
 export const useAppearanceStore = create<AppearanceState>((set) => ({
