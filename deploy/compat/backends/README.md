@@ -15,13 +15,15 @@ deploy/compat/backends/third-party.sh down   # removes only this case's containe
 Measured on `ghcr.io/mhsanaei/3x-ui:3.8.5` (Xray 26.9.9) and
 `ghcr.io/alireza0/s-ui:v1.6.6`, from an empty host:
 
-The current S-UI review is **1.6.11**. It used an upstream source build of the
-v1.6.11 tag (linux/amd64, upstream `test` build tags), because the review host could
-not download the image layers; the official `ghcr.io/alireza0/s-ui:v1.6.11` image
-pinned in CI carries the same tag and is exercised by `third-party-isolated`. See
-[S-UI 1.6.11 evidence](../../../docs/compat/evidence/s-ui-1.6.11.json). The previous
-review, 1.6.10, ran the official container end to end
-([evidence](../../../docs/compat/evidence/s-ui-1.6.10.json)).
+The current S-UI review is **1.7.0**, with **1.7.1** run the same way. Both used the
+official linux/amd64 release archives run natively (the review host could not pull the
+image layers); the official `ghcr.io/alireza0/s-ui:v1.7.0` image pinned in CI carries
+the same tag and is exercised by `third-party-isolated`. No official v1.7.1 image exists
+yet, so the ceiling and the pin stay at 1.7.0. See
+[S-UI 1.7.0 evidence](../../../docs/compat/evidence/s-ui-1.7.0.json) and
+[S-UI 1.7.1 evidence](../../../docs/compat/evidence/s-ui-1.7.1.json). The previous
+review, 1.6.11, used an upstream source build
+([evidence](../../../docs/compat/evidence/s-ui-1.6.11.json)).
 
 `env` prints `export` statements, because the documented way to consume it is
 `eval` and the consumer is a **child** process: `go test` inherits the exported
@@ -56,13 +58,15 @@ not actually exercise it at first: the job was skipped on the #302 PR and then
 failed on every main commit (see the random-first-user item below). The first
 passing run against the pinned digest was workflow run 43377699643. See [3.11.0 evidence](../../../docs/compat/evidence/3x-ui-3.11.0.json).
 
-The current **3.12.0** review ran the official `ghcr.io/mhsanaei/3x-ui:v3.12.0`
-container (linux/amd64, Xray 26.11.9) through this launcher, with ports bound to
-127.0.0.1 and the data directory chowned through `docker exec` rather than sudo
-because the host is shared. All ten required adapter tests passed — the nine earlier
-ones plus `TestLive_XUIDisableSurvivesQuotaSweep`, which guards the 3.12.0 behaviour
-where `/clients/update` re-enables a quota-disabled client despite `enable:false` —
-and the two fail2ban probes are N/A. See [3.12.0 evidence](../../../docs/compat/evidence/3x-ui-3.12.0.json).
+The current **3.13.0** review ran the official v3.13.0 linux/amd64 release archive
+natively, seeded with the same requests this launcher sends, because the review host
+could not pull the image layers; the pinned `ghcr.io/mhsanaei/3x-ui:v3.13.0` image is
+exercised by `third-party-isolated`. All ten required adapter tests passed and the two
+fail2ban probes are N/A; `TestLive_XUISurface` ran with `PSP_LIVE_XUI_NO_GITHUB=1`
+because that host cannot reach api.github.com. See
+[3.13.0 evidence](../../../docs/compat/evidence/3x-ui-3.13.0.json). The previous review,
+3.12.0, ran the official container through this launcher
+([evidence](../../../docs/compat/evidence/3x-ui-3.12.0.json)).
 
 ## The two probes that skip, and why a waiver has to be REQUIRED to count
 

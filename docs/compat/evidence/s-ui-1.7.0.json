@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-26T15:15:00Z",
+  "scope": "current V4 PSP source adapter, with the last-client re-enable, against the official S-UI v1.7.0 Linux release archive",
+  "psp_commit_note": "branch fix/sui-reenable-emptied-inbounds: 403a6ee0 (S-UI last-client re-enable) and aae67e8f (3X-UI 3.13.0 permanent-error markers) on c28a7bda (origin/main, = v4.4.0-beta.2), plus the profile change in the commit that adds this file (TestLive_SUIReenablesEmptiedInbound required).",
+  "upstream": {
+    "version": "1.7.0",
+    "commit": "0ff57e83a41c1669898c59f012291188965f5a71",
+    "release_url": "https://github.com/alireza0/s-ui/releases/tag/v1.7.0",
+    "build": "official release archive s-ui-linux-amd64.tar.gz, sha256 a0a252559a2c1adbe5a7f9cfae5c1e691f46c7c307bc5885aa5b6bb970a4b365, equal to the release's SHA256SUMS",
+    "sing_box_version": "1.14.10",
+    "core_state": "running"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux container (ghcr.io image blobs not reachable)",
+    "runtime": "release binary run natively with SUI_DB_FOLDER in a fresh directory; token row inserted the way deploy/compat/backends/third-party.sh does, then the panel restarted",
+    "database": "fresh isolated SQLite",
+    "authentication": "Token header"
+  },
+  "ci_image": "ghcr.io/alireza0/s-ui:v1.7.0@sha256:4823fa3fc5b01aca3a23a91061a6a61c8f8835a8c3546d495e71526350104162",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The pinned tag@digest is exercised by the weekly third-party job and the release gate; its layers could not be pulled here, so the same tag was run from the official release archive.",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/sui -run '^TestLive_SUI'",
+  "log_sha256": "8c3335e5bd86596c22d2d2bf8f9e700e0a854b54471a18e0ddc203c897ee9818",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-sui-live",
+  "result": {
+    "profile": "third-party-sui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_SUIReenablesEmptiedInbound",
+      "TestLive_SUISurface"
+    ],
+    "passed": [
+      "TestLive_SUIReenablesEmptiedInbound",
+      "TestLive_SUISurface"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_SUIReenablesEmptiedInbound/2022-blake3-aes-128-gcm",
+      "TestLive_SUIReenablesEmptiedInbound/2022-blake3-aes-256-gcm"
+    ],
+    "notApplicable": []
+  },
+  "behaviour_finding": {
+    "summary": "From 1.6.12 (upstream a4480f5) S-UI disables an opensWithoutUsers inbound (unmanaged SS-2022 aes-128/aes-256, mixed, socks, http, snell) when its last assigned client is deleted or unassigned; from b4cc6e0 an inbound edit that omits enable keeps the stored value, so a later client add does not turn it back on.",
+    "psp_impact": "PSP reported every S-UI inbound as enabled and never re-enabled one, so a user added to an emptied SS-2022 node was accepted by the panel and could not connect.",
+    "fix": "internal/adapters/sui/inbound_reenable.go: report the stored enable flag; after a client add, attach, bulk create or update, re-enable each inbound of those types stored as disabled whose only assigned clients are the ones PSP just wrote. An inbound with another client assigned is left alone.",
+    "live_check": "TestLive_SUIReenablesEmptiedInbound, for both SS-2022 methods: delete the last client (the panel disables), add a new one (re-enabled), detach (disabled again), attach (re-enabled), then switch the inbound off with a client still on it and add another client (stays off). The panel log recorded four last-client disables per run.",
+    "negative_check": "With origin/main's adapter the live test fails on 1.7.1 at the first step (GetInbound Enable = true, panel stores false); the unit tests in inbound_reenable_test.go fail on origin/main as well. On a 1.6.11 panel, which never disables, the live test passes with the change."
+  },
+  "not_covered": [
+    "mixed, socks, http and snell inbounds are covered by the type rule and unit tests only: PSP neither creates these types nor lists them as importable, so a PSP client write cannot reach them.",
+    "An admin who switched off an inbound of one of these types while it had no clients at all, and then lets PSP put a user on it, gets it turned back on: the stored row is identical to a panel-disabled one."
+  ],
+  "limits": [
+    "Adapter-surface evidence only.",
+    "The official container image was not executed locally.",
+    "No historical PSP binary verification.",
+    "No existing database upgrade verification, including 1.7.0's routing-table migration.",
+    "No full proxy dataplane or quota enforcement verification.",
+    "Only linux/amd64 was run."
+  ]
+}
