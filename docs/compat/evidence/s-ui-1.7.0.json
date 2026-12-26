@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-26T14:07:00Z",
+  "scope": "current V4 source adapter against an isolated official S-UI v1.7.0 Linux release archive",
+  "psp_commit_note": "compat/upstream-ceilings-3xui-3.13-sui-1.7 (this change) on c28a7bda (origin/main) plus the working tree of the commit that adds this file: expanded TestLive_SUISurface assertions (expiry seconds, volume/password retention, list omitting config/links, links shape). The S-UI adapter itself is unchanged.",
+  "upstream": {
+    "version": "1.7.0",
+    "commit": "0ff57e83a41c1669898c59f012291188965f5a71",
+    "release_url": "https://github.com/alireza0/s-ui/releases/tag/v1.7.0",
+    "build": "official release archive s-ui-linux-amd64.tar.gz, sha256 verified against the release SHA256SUMS",
+    "sing_box_version": "1.14.10",
+    "core_state": "running"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux VM (no container runtime available on the review host)",
+    "runtime": "official release binary run directly with SUI_DB_FOLDER in a fresh isolated directory; token row inserted the same way deploy/compat/backends/third-party.sh does, then the panel restarted",
+    "database": "fresh isolated SQLite (SUI_DB_FOLDER), sequential tests clean up their objects",
+    "authentication": "Token header"
+  },
+  "ci_image": "ghcr.io/alireza0/s-ui:v1.7.0@sha256:4823fa3fc5b01aca3a23a91061a6a61c8f8835a8c3546d495e71526350104162",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The review host has no container runtime, so the same upstream tag was run from the official release archive instead. The pinned tag@digest is exercised by the weekly third-party job.",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/sui -run '^TestLive_SUI'",
+  "log_sha256": "8d840a5beccc9b1f1b88cc2d99f89057a897e5989fc59048442de24c77b16c83",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-sui-live",
+  "result": {
+    "profile": "third-party-sui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_SUISurface"
+    ],
+    "passed": [
+      "TestLive_SUISurface"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [],
+    "notApplicable": []
+  },
+  "supplementary_raw_checks": {
+    "method": "raw /apiv2 calls against the same isolated 1.7.0 panel, outside the Go profile",
+    "findings": [
+      "GET clients (no id) omits config and links; GET clients?id= returns both, links is an array containing a local vless URI",
+      "expiry round-trips in unix seconds (1893456000 in, 1893456000 stored and listed); volume 123456789 kept; a single edit clears expiry to 0 and links survive a disable edit",
+      "a shadowsocks-2022 inbound (managed=false) whose last assigned client is deleted is disabled by the panel: enable true before, false after",
+      "status reports appVersion 1.7.0 with the core running"
+    ]
+  },
+  "surface_review": {
+    "method": "git diff v1.6.11..v1.6.12 (200 files) and v1.6.12..v1.7.0 (47 files), plus upstream release notes",
+    "unchanged_for_psp": [
+      "api/apiV2Handler.go routes for clients/inbounds/tls/status/save and Token header handling (POST delChanges and GET rules/dnsservers/dnsrules are additive)",
+      "database/model Client and Tls; Inbound gains only the non-serialised EnableSet flag",
+      "service/client.go Get/GetAll select lists (list omits config and links, id= returns the full row), Save actions, link generation, expiry in unix seconds",
+      "service/inbounds.go Get/GetAll shapes; service/tls.go; status sys/sbd fields; {success,msg,obj} envelope"
+    ],
+    "touched": [
+      "1.6.12 service/inbounds.go + database/model/inbounds.go: an inbound edit that omits enable keeps the stored flag; a shadowsocks-2022 (managed=false, which PSP always sends) inbound that loses its last assigned client is disabled by the panel, and a naive inbound with no enabled client is left out of the core instead of failing the save",
+      "1.6.12 service/client.go: editbulk restores plan columns, usage counters and a set expiry from the stored row; traffic resets re-enable only over-volume clients, not manually disabled or expired ones",
+      "1.6.12 service/route_refs.go, service/client.go, service/inbounds.go: renaming an inbound or client a route/DNS rule selects by the old name only is refused; a tls_id naming no TLS pair and an edit of a deleted object are refused instead of silently degrading",
+      "1.6.12 service/setting.go: new installations only get default route rules rejecting private/CGNAT destinations and a public DoH final DNS server; stored configs are untouched. sing-box 1.14.9 -> 1.14.10, migration drops ccm/ocm services and back-fills api service secrets",
+      "1.6.12 api/apiV2Handler.go, service/user.go, middleware/: apiv2 token re-checked after the body is read, ownerless tokens skipped, domain check wraps the whole engine; SameOrigin still guards only /api, not /apiv2",
+      "1.7.0 service/routing.go, service/config.go, cmd/migration/1_7_0.go: route rules, DNS servers and DNS rules move from the base config into tables; saving obj=config carrying route.rules/dns.servers/dns.rules is refused, and routing saves are pre-checked and hot-reloaded. PSP never saves the config object and sends no configBase, so neither refusal reaches it; clients/inbounds/tls saves are not pre-checked"
+    ],
+    "conclusion": "every /apiv2 route, Token header handling, Client/Inbound/Tls model field and request field PSP uses is unchanged between 1.6.11 and 1.7.0; PSP only saves clients, inbounds and tls objects, sends links as an opaque round-trip, and treats expiry as unix seconds. No adapter change is required; the behaviour changes above belong in the advisories."
+  },
+  "limits": [
+    "Adapter-surface evidence only; no historical PSP binary verification.",
+    "The official container image was not executed locally; the same tag was run from the official release archive.",
+    "No existing database upgrade verification, including the 1.7.0 routing-table migration on a populated 1.6.11 database.",
+    "No full proxy dataplane or quota enforcement verification; the new-install private-destination route refusal is a dataplane behaviour and was not traffic-tested.",
+    "BulkCreate/BulkDel, managed-TLS inbounds and the naive no-enabled-client path are covered by source review and unit tests, not by the required live profile.",
+    "Only linux/amd64 was run."
+  ]
+}
