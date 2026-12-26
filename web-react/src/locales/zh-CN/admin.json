@@ -1244,6 +1244,8 @@
       "cdn_landing_unfit": "CDN 线路被撤下：节点已不适合 CDN",
       "cdn_line_client_tls": "CDN 线路被撤下：客户端 TLS 已关闭",
       "source_guard_withheld": "线路被撤下：无法检查来源",
+      "source_rule_spoofable": "来源规则可被绕过：客户端可以自行指定来源地址",
+      "source_set_file_failed": "来源规则文件无法修复（规则仍在生效）",
       "source_guard_refused": "连接被拒绝：未登记的来源地址",
       "tunnel_factor_stale": "隧道监听器的流量倍率未同步",
       "routes_not_sent": "路由未下发",
@@ -6553,6 +6555,9 @@
         "domains": "域名",
         "regexps": "正则",
         "cidrs": "IP 段",
+        "source_cidrs": "来源 IP 段",
+        "country_ranges": "国家网段",
+        "countries": "国家数",
         "bytes": "配置大小",
         "invalid": "配置无效",
         "entries": "条目"
@@ -6572,7 +6577,8 @@
         "waiting_unknown_other": "改动已保存，几分钟内下发到 {{count}} 台节点",
         "rolling": "正在下发：已生效 {{done}} / {{total}} 台",
         "applied_other": "策略在 {{count}} 台节点上生效",
-        "idle": "还没有启用的策略"
+        "idle": "还没有启用的策略",
+        "publish_refused_server": "改动没有下发：服务器 {{server}} 的{{what}} {{used}} / {{limit}} 超出额度；各节点仍执行上一版"
       },
       "skip": {
         "prefix": "不执行：",
@@ -6751,7 +6757,8 @@
       "dest_source_rule_invalid": "来源规则的内容无效",
       "dest_group_not_found": "分组不存在",
       "dest_group_stale": "状态已被其他人修改，已重新载入",
-      "dest_list_not_ready": "有名单还没就绪，不能继续：名单没下载成功，或这次改动会让已开启白名单的分组用到未就绪、为空的名单。请先把该分组改回仅报告。"
+      "dest_list_not_ready": "有名单还没就绪，不能继续：名单没下载成功，或这次改动会让已开启白名单的分组用到未就绪、为空的名单。请先把该分组改回仅报告。",
+      "dest_policy_over_limit_server": "服务器 {{server}} 超出额度：{{what}} {{used}} / {{limit}}。超出额度时新版本不会下发，节点继续执行上一版"
     },
     "node_state": {
       "applied": "已生效",
@@ -6792,7 +6799,10 @@
       "allowlist_groups": "已下发的白名单分组：{{groups}}",
       "groups_dropped": "因入站的嗅探识别不出域名，这些分组没有下发：{{groups}}。它们在本节点的所有入站上都不生效。",
       "groups_separator": "、",
-      "usage_refused": "节点拒绝了记录用量的设置，没有记录用量"
+      "usage_refused": "节点拒绝了记录用量的设置，没有记录用量",
+      "over_limit_unrestricted": "在此之前，这些入站没有来源规则，任何来源都能连接：{{inbounds}}。",
+      "source_spoofable": "这些入站上客户端可以自行指定来源，来源规则拦不住：{{inbounds}}",
+      "source_cdn": "经 CDN 进来的连接，来源规则判断的是 CDN 上报的地址：{{inbounds}}"
     },
     "node_action": {
       "retry": "重新下发",
@@ -7215,6 +7225,17 @@
         "off": "不下发这条来源规则。",
         "report": "不拒绝任何来源，只记录它本应拒绝的连接；它排在所有生效的规则之后判断，不改变任何连接的结果。",
         "on": "拒绝来自这些国家或地区、这些 IP 段的连接；它排在最前，豁免账号也绕不过。"
+      },
+      "warn": {
+        "separator": "、",
+        "spoofable": {
+          "summary": "这些入站上客户端可以自行指定来源：{{inbounds}}",
+          "detail": "这些入站从客户端可以发送的请求头或 PROXY 数据里读取来源地址（sing-box 在纯 TCP 以外的任何传输上如此；Xray 在信任 X-Forwarded-For 或接受 PROXY 头时如此），这条规则在它们上面可以被绕过。规则仍然可以保存。"
+        },
+        "cdn": {
+          "summary": "经 CDN 进来的连接，规则判断的是 CDN 上报的地址：{{inbounds}}",
+          "detail": "这些入站有 CDN 线路。节点看到的是 CDN，或 CDN 转告的地址，规则判断的就是它。"
+        }
       }
     },
     "coverage": {
@@ -7279,12 +7300,16 @@
           "domains": "域名",
           "regexps": "正则",
           "cidrs": "IP 段",
+          "source_cidrs": "来源 IP 段",
+          "country_ranges": "国家网段",
+          "countries": "国家数",
           "subjects": "账号",
           "bytes": "配置大小"
         },
         "over_note": "超出额度时新版本不会下发，节点继续执行上一版",
         "after_save": "额度（保存后）",
-        "no_executor": "当前没有节点执行"
+        "no_executor": "当前没有节点执行",
+        "over_note_server": "服务器 {{server}} 超出额度。超出额度时新版本不会下发，节点继续执行上一版"
       },
       "rail": {
         "steps_aria": "匹配顺序",
@@ -7530,6 +7555,7 @@
         "would_deny": "本应拒绝",
         "allowlist_deny": "白名单拒绝"
       },
+      "source_not_in_set": "不在所选国家和网段内",
       "verdict": {
         "block": "在第 {{step}} 步被「{{name}}」拦截（{{entry}}）",
         "allow": "在第 {{step}} 步被「{{name}}」放行",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1546,5 +1547,28 @@ func TestEditingTheListenerChecksItsRealityTarget(t *testing.T) {
 	}
 	if got := realityOf(t, env.repo.child(1, lineID))["target"]; got != "www.example.org:8443" {
 		t.Fatalf("target = %v", got)
+	}
+}
+
+// A listener takes its landing's source rule to the entry server: what that
+// server cannot hold is refused before the listener or the line exists.
+func TestATunnelLineIsCheckedAgainstTheLandingsSourceRule(t *testing.T) {
+	env := newTunnelEnv(t, nil)
+	refusal := &domain.CodedValidationError{Code: "dest_policy_over_limit", Msg: "over"}
+	var asked []int64
+	env.svc.SetSourceRuleCheck(func(_ context.Context, landing int64, entries []int64) error {
+		if landing != 1 {
+			t.Fatalf("landing = %d", landing)
+		}
+		asked = entries
+		return refusal
+	})
+	n := env.landing(t)
+	n.Relays = append(n.Relays, tunnelLine(9, 0))
+	if err := env.svc.UpdateMetadata(context.Background(), n); !errors.Is(err, refusal) {
+		t.Fatalf("save = %v", err)
+	}
+	if !slices.Equal(asked, []int64{9}) || len(env.landing(t).Relays) != 0 {
+		t.Fatalf("asked %v, lines %+v", asked, env.landing(t).Relays)
 	}
 }

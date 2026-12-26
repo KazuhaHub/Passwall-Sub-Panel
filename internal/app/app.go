@@ -852,6 +852,9 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 		// node entering or leaving a refusal or an over-limit fallback is a
 		// change in what it can enforce (allowlistResync, below).
 		GroupMembers: groupSvc,
+		// Source rules are a server's own, so their limits are judged one
+		// server at a time, in the form that server's node takes.
+		Nodes: repos.Node, NativeAgents: repos.NodeAgent, Panels: repos.XUIPanel,
 		FallbackChanged: func(ctx context.Context, agentID string) {
 			if agent, err := repos.NodeAgent.GetByAgentID(ctx, agentID); err == nil {
 				allowlistResync(ctx, agent.PanelID)
@@ -867,6 +870,8 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("destination policy: %w", err)
 	}
+	// A tunnel line's listeners take their landing's source rule with them.
+	nodeSvc.SetSourceRuleCheck(destPolicy.CheckTunnelListeners)
 	destAdmin, err := destpolicy.NewAdmin(destpolicy.AdminDeps{
 		Service: destPolicy, Policies: destRepos.Policies, Lists: destRepos.Lists, Counter: destRepos,
 		Groups: repos.Group, GroupPanels: groupSvc, Panels: repos.XUIPanel, Nodes: repos.Node, Clients: repos.PSPClient,

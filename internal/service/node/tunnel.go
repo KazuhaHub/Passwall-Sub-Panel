@@ -690,6 +690,17 @@ func (s *Service) planTunnels(ctx context.Context, previous, n *domain.Node, swi
 		if err := s.checkTunnelEntries(previous, n, work); err != nil {
 			return nil, err
 		}
+		// The listeners take the landing's source rule to their servers, which
+		// neither a publish nor a rule save looks at.
+		if s.checkSourceRule != nil {
+			entries := make([]int64, len(work.creates))
+			for i, job := range work.creates {
+				entries[i] = n.Relays[job.index].EntryPanelID
+			}
+			if err := s.checkSourceRule(ctx, previous.ID, entries); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Switching a line asks first, and so does removing a listener. A new line
 	// in tunnel mode is the act of adding it: it creates its listener without.

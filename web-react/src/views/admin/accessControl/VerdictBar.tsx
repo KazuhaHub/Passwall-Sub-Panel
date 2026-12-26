@@ -120,7 +120,7 @@ export default function VerdictBar({ onOpenNodes, onOpenLists, onResume, onPubli
   const what = t(`${V}what.${limitKindKey(verdict.limit?.kind)}`)
   const limit = verdict.limit
   const publishTitle = limit && limit.kind !== 'invalid' && limit.used !== undefined && limit.limit !== undefined
-    ? t(`${V}title.publish_refused`, { what, used: num.format(limit.used), limit: num.format(limit.limit) })
+    ? t(`${V}title.publish_refused${limit.server ? '_server' : ''}`, { what, server: limit.server, used: num.format(limit.used), limit: num.format(limit.limit) })
     : t(`${V}title.publish_refused_invalid`)
   const ago = (ms: number | null) => (ms === null ? '' : formatRelativeTimeShort(now - ms, t))
   const failedList = lists.data?.items.find(l => l.name === verdict.name)
@@ -182,7 +182,10 @@ export default function VerdictBar({ onOpenNodes, onOpenLists, onResume, onPubli
             used: num.format(node.over_limit.used ?? 0), limit: num.format(node.over_limit.limit ?? 0),
           })
           : t(`${V}detail.rejected`)
-      detail = `${verdict.node}: ${reason}`
+      const open = verdict.kind === 'over_limit' && node?.over_limit?.unrestricted?.length
+        ? ` ${t(`admin:access_control.node_note.over_limit_unrestricted`, { inbounds: node.over_limit.unrestricted.join(t(`${V}detail.list_separator`)) })}`
+        : ''
+      detail = `${verdict.node}: ${reason}${open}`
       break
     }
     case 'publish_refused': detail = t(`${V}detail.publish_refused`); break

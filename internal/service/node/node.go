@@ -106,7 +106,10 @@ type Service struct {
 	orderMu sync.Mutex
 	// canGuard says whether a landing on a server can check where connections come
 	// from (SetSourceGuardCheck).
-	canGuard func(ctx context.Context, panelID int64) bool
+	// checkSourceRule refuses tunnel listeners their servers have no room for
+	// (SetSourceRuleCheck).
+	checkSourceRule func(ctx context.Context, landing int64, panels []int64) error
+	canGuard        func(ctx context.Context, panelID int64) bool
 	// guardInputs are the facts the source guard rules are judged by
 	// (SetSourceGuardInputs).
 	guardInputs func(ctx context.Context, nodes []*domain.Node) (domain.SourceInputs, error)

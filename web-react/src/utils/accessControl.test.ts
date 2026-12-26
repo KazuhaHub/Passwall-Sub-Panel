@@ -157,7 +157,7 @@ describe('shared node counts and limit kinds', () => {
   })
   it('maps every limit kind the server names', () => {
     expect(limitKindKey('entries')).toBe('entries'); expect(limitKindKey('remote_bytes')).toBe('bytes')
-    expect(limitKindKey('source_cidrs')).toBe('cidrs'); expect(limitKindKey('zzz')).toBe('invalid')
+    expect(limitKindKey('source_cidrs')).toBe('source_cidrs'); expect(limitKindKey('country_ranges')).toBe('country_ranges'); expect(limitKindKey('countries')).toBe('countries'); expect(limitKindKey('zzz')).toBe('invalid')
   })
 })
 
@@ -179,6 +179,10 @@ describe('small decisions', () => {
     expect(visibleBudget(b)).toEqual(['rules', 'domains', 'regexps', 'cidrs'])
     b.bytes = { used: 900, limit: 1000 }
     expect(visibleBudget(b)).toEqual(['rules', 'domains', 'regexps', 'cidrs', 'bytes'])
+    // Source rules have limits of their own, shown when a server comes close.
+    b.source_cidrs = { used: 50000, limit: 60000 }
+    b.country_ranges = { used: 390000, limit: 400000 }
+    expect(visibleBudget(b)).toEqual(['rules', 'domains', 'regexps', 'cidrs', 'source_cidrs', 'country_ranges', 'bytes'])
   })
 
   it('polls while a node applies or a change waits, and not otherwise', () => {

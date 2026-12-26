@@ -40,6 +40,9 @@ export default function QuotaMeters({ budget, variant, loading = false, failed =
   }
   const kinds = budget ? visibleBudget(budget) : (['rules', 'domains', 'regexps', 'cidrs'] as (keyof DestBudget)[])
   const over = anyBudgetOver(budget)
+  // A limit that is one server's says which.
+  const server = budget ? kinds.map(k => budget[k]?.server).find(Boolean) : undefined
+  const overNote = t(`${Q}over_note${server ? '_server' : ''}`, { server })
 
   if (variant === 'compact') {
     return (
@@ -61,7 +64,7 @@ export default function QuotaMeters({ budget, variant, loading = false, failed =
           })}
           {suffix ? ` · ${suffix}` : ''}
         </p>
-        {over && <p className="text-xs text-destructive">{t(`${Q}over_note`)}</p>}
+        {over && <p className="text-xs text-destructive">{overNote}</p>}
       </div>
     )
   }
@@ -82,7 +85,7 @@ export default function QuotaMeters({ budget, variant, loading = false, failed =
           </div>
         )
       })}
-      {over && <p className="text-xs text-destructive">{t(`${Q}over_note`)}</p>}
+      {over && <p className="text-xs text-destructive">{overNote}</p>}
     </div>
   )
 }

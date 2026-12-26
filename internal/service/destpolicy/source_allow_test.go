@@ -401,13 +401,13 @@ func TestTrimSourceRule_StaysWithinItsRoom(t *testing.T) {
 	names := newRuleNames([]protocol.DestinationRule{r})
 	// Room for the split.
 	spare := 3
-	if got := b.trimSourceRule(v, r, 1, names, &spare); len(got) != 2 || spare != 0 {
+	if got := b.trimSourceRule(v, r, nil, 1, names, &spare); len(got) != 2 || spare != 0 {
 		t.Fatalf("with room = %+v, spare %d", got, spare)
 	}
 	// No room, and nothing both refuse.
 	b.sources[1].cidrs = []string{"2.0.0.0/25", "2.0.0.128/26"}
 	spare = 0
-	got := b.trimSourceRule(v, r, 1, newRuleNames([]protocol.DestinationRule{r}), &spare)
+	got := b.trimSourceRule(v, r, nil, 1, newRuleNames([]protocol.DestinationRule{r}), &spare)
 	if len(got) != 1 || !slices.Equal(got[0].Inbounds, listenerKeys(1)) || len(got[0].SourceCIDRs) != 3 || spare != 0 {
 		t.Fatalf("without room = %+v, spare %d", got, spare)
 	}
@@ -430,7 +430,7 @@ func TestTrimSourceRules_NamesStayUniqueWhenAListenerChangesItsLanding(t *testin
 	seen := map[string]bool{}
 	var inbounds int
 	for i, r := range lkg {
-		for _, x := range b.trimSourceRule(v, r, int64(i+1), names, &spare) {
+		for _, x := range b.trimSourceRule(v, r, nil, int64(i+1), names, &spare) {
 			if seen[x.ID] {
 				t.Errorf("two rules are called %s", x.ID)
 			}
@@ -481,7 +481,7 @@ func TestTrimSourceRule_ASmallPartDoesNotLoosenTheLargeOnes(t *testing.T) {
 	}}
 	v := nodeView{nodeIDs: map[int64]bool{1: true, 2: true, 3: true}}
 	spare := 0
-	got := b.trimSourceRule(v, r, 1, newRuleNames([]protocol.DestinationRule{r}), &spare)
+	got := b.trimSourceRule(v, r, nil, 1, newRuleNames([]protocol.DestinationRule{r}), &spare)
 	if len(got) != 2 || spare != 0 ||
 		got[0].ID != "s1" || !slices.Equal(got[0].Inbounds, listenerKeys(1, 2)) || !slices.Equal(got[0].SourceCIDRs, r.SourceCIDRs[:3]) ||
 		got[1].ID != "s3" || !slices.Equal(got[1].Inbounds, listenerKeys(3)) || !slices.Equal(got[1].SourceCIDRs, r.SourceCIDRs[3:]) {

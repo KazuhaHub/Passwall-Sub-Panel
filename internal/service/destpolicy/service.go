@@ -22,6 +22,9 @@ type Service struct {
 	countries CountryExpander
 	settings  SettingsReader
 	members   GroupMemberCounter
+	nodes     NodeLister
+	reports   AgentLister
+	panels    PanelLookup
 	// fallbackChanged is told when an agent enters or leaves a fallback that
 	// stops it enforcing a group allowlist (Deps.FallbackChanged).
 	fallbackChanged func(ctx context.Context, agentID string)
@@ -84,7 +87,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		defs: d.Definitions, state: d.State, agents: d.Agents, lists: d.Lists, countries: d.Countries,
-		settings: d.Settings, members: d.GroupMembers, fallbackChanged: d.FallbackChanged, metrics: d.Metrics, now: now,
+		settings: d.Settings, members: d.GroupMembers, nodes: d.Nodes, reports: d.NativeAgents, panels: d.Panels, fallbackChanged: d.FallbackChanged, metrics: d.Metrics, now: now,
 		agentMeta: map[string]*domain.DestAgentPolicy{}, compiled: map[string]*compiledEntry{},
 		digests: map[string]digestInfo{},
 	}, nil
@@ -95,6 +98,12 @@ func New(d Deps) (*Service, error) {
 // wiring test: left out, the limit counts the roster, which shrinks when
 // members are made ineligible and lets the policy flap in and out of the limit.
 func (s *Service) GroupMembersWired() bool { return s.members != nil }
+
+// ServersWired reports whether the limits can be judged a server at a time
+// (Deps.Nodes and Deps.NativeAgents). It exists for the application's wiring
+// test: left out, the source rules of every server count against one policy,
+// and a fleet whose servers each fit is refused.
+func (s *Service) ServersWired() bool { return s.nodes != nil && s.reports != nil && s.panels != nil }
 
 func (s *Service) countCompile(result string) {
 	if s.metrics.Compile != nil {
@@ -113,8 +122,9 @@ func policyHasCapability(caps []string) bool {
 	return false
 }
 
-// capsToken is the three capabilities that gate delivery, as a short token:
-// "p" policy, "h" hits, "u" usage, "g" groups, "r" resolve, "e" hit egress. A change of the set is a reason to try a
+// capsToken is the capabilities that gate delivery, as a short token:
+// "p" policy, "h" hits, "u" usage, "g" groups, "r" resolve, "e" hit egress,
+// "c" source countries. A change of the set is a reason to try a
 // refused policy again; any other capability change is not (a node's task
 // capabilities come and go).
 func capsToken(caps []string) string {
@@ -147,6 +157,11 @@ func capsToken(caps []string) string {
 	for _, c := range caps {
 		if c == capabilityAuditHitsEgress {
 			tok = append(tok, 'e')
+		}
+	}
+	for _, c := range caps {
+		if c == protocol.CapabilitySourceCountries {
+			tok = append(tok, 'c')
 		}
 	}
 	return string(tok)

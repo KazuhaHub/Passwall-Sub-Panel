@@ -188,6 +188,7 @@ func settleResolve(p *protocol.DestinationPolicy, nodes []*domain.Node, engine s
 		withCollect(res, p.Collect)
 		withResolve(res, p.Resolve)
 		withAuditEgress(res, p.AuditEgress)
+		withCountries(res, countryTable(p))
 		return res
 	}
 	res := build(false)
