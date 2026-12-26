@@ -17,6 +17,7 @@ const (
 	CodeInboundHostHeader          = "inbound_host_header"
 	CodeInboundCertificateRequired = "inbound_certificate_required"
 	CodeInboundOptionUnsupported   = "inbound_option_unsupported"
+	CodeInboundFlowNetwork         = "inbound_flow_network"
 )
 
 type coreHeaders struct {
@@ -137,9 +138,56 @@ func InboundCoreRefusal(n *Node, engine NodeCoreEngine) *CodedValidationError {
 		if name := unknownSniffer(sniffing.DestOverride); name != "" {
 			return option("sniffing.destOverride " + name)
 		}
-		return xrayRefusal(stream, network, security, refuse, option, badNetwork)
+		if r := xrayRefusal(stream, network, security, refuse, option, badNetwork); r != nil {
+			return r
+		}
+	} else if r := singBoxRefusal(n, protocol, stream, network, security, refuse, option, badNetwork); r != nil {
+		return r
 	}
-	return singBoxRefusal(n, protocol, stream, network, security, refuse, option, badNetwork)
+	return VisionNetworkRefusal(n, engine)
+}
+
+// VisionNetworkRefusal is the part of InboundCoreRefusal about the VLESS flow,
+// on its own for a save that changes only the flow: whatever else is stored
+// wrong must not stop the flow from being changed.
+//
+// Vision hands the connection's TLS records through, so it needs the transport
+// to give it that connection. Unlike the other refusals the core loads such an
+// inbound and then fails every user of it: a client with the flow cannot use
+// the transport, and one without it is rejected.
+func VisionNetworkRefusal(n *Node, engine NodeCoreEngine) *CodedValidationError {
+	// The flow the panel provisions is this one or none (clientplan).
+	if lowerTrim(n.DesiredProtocol) != "vless" || n.Flow != "xtls-rprx-vision" {
+		return nil
+	}
+	var stream coreStream
+	decodeLoose(n.StreamSettings, &stream)
+	network := lowerTrim(stream.Network)
+	switch network {
+	case "", "raw", "tcp":
+		return nil
+	}
+	core := "Xray"
+	if NormalizeNodeCoreEngine(engine) == NodeCoreSingBox {
+		// sing-box passes HTTPUpgrade's TLS connection on as it is.
+		if network == "httpupgrade" {
+			return nil
+		}
+		core = "sing-box"
+	} else {
+		// With VLESS Encryption Vision works on Xray's own layer, over any transport.
+		var settings struct {
+			Decryption string `json:"decryption"`
+		}
+		decodeLoose(n.InboundSettings, &settings)
+		if settings.Decryption != "" && settings.Decryption != "none" {
+			return nil
+		}
+	}
+	return &CodedValidationError{
+		Code: CodeInboundFlowNetwork, Params: map[string]string{"network": network, "core": core},
+		Msg: fmt.Sprintf("%s does not carry the xtls-rprx-vision flow over %q: use TCP or remove the flow", core, network),
+	}
 }
 
 func xrayRefusal(stream coreStream, network, security string, refuse func(string, map[string]string, string, ...any) *CodedValidationError,

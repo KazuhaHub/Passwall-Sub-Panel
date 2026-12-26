@@ -217,6 +217,10 @@ export interface InboundFormState {
   sniffing_dest_override_text: string
   sniffing_metadata_only: boolean
   sniffing_route_only: boolean
+  // The form was read from an inbound that exists: what it is stored without is not given a default.
+  stored?: boolean
+  // A flow the form took off itself, and the security it was on, to put back when both fit again.
+  vless_flow_held?: { flow: string; security: VlessSecurity }
   // Carry-over for edit (round-trip preserve unknown fields)
   raw_settings?: string
   raw_stream_settings?: string

@@ -104,6 +104,8 @@ export interface InboundSpec {
   sniffing: string
   allocate: string
   expiry_time?: number
+  /** Update only: take the VLESS flow off the node in the same save. */
+  clear_flow?: boolean
   /** Update-only hint: inject this managed certificate before the adapter
    * writes a TLS inbound. Kept on the same DTO for API compatibility. */
   cert_source?: 'psp_managed'

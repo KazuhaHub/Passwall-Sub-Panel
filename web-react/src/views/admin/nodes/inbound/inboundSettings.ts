@@ -438,7 +438,10 @@ export function parseInboundForEdit(node: Node, ib: InboundDetail, { sniffingDef
     port: ib.port ?? 443,
     enable: ib.enable,
     protocol,
-    vless_flow: node.flow ?? (stringValue(stream.security) === 'reality' ? 'xtls-rprx-vision' : ''),
+    // The API leaves an empty flow out, so absent is "none": a default here would be saved
+    // over the stored one by any edit, and Vision only works where the listener carries it.
+    vless_flow: node.flow ?? '',
+    stored: true,
     vless_encryption: stringValue(settings.decryption, 'none'),
     vless_network: (stringValue(stream.network, 'tcp') as VlessNetwork),
     vless_security: (stringValue(stream.security, 'none') as VlessSecurity),

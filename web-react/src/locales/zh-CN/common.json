@@ -59,6 +59,7 @@
       "inbound_protocol_unsupported": "Passwall Node 服务器上的 {{core}} 不能运行 {{protocol}} 入站。请使用 VLESS、VMess、Trojan 或 Shadowsocks 2022。",
       "inbound_network_unsupported": "这台服务器的 {{core}} 不支持 {{network}} 传输，请换一种。",
       "inbound_reality_network": "Xray 不能在 {{network}} 上使用 REALITY。请改用 TCP、XHTTP 或 gRPC，或把传输安全改为 TLS。",
+      "inbound_flow_network": "{{core}} 无法在 {{network}} 上承载 xtls-rprx-vision 流控。请改用 TCP，或清除 VLESS 流控。",
       "inbound_ss_method_unsupported": "Passwall Node 为每个用户使用单独的密钥，而 {{method}} 不支持这种方式。请使用 2022-blake3-aes-128-gcm 或 2022-blake3-aes-256-gcm。",
       "inbound_allow_insecure": "Xray 已不再接受 allowInsecure，带有它的入站会使 Xray 无法启动。请将其关闭。",
       "inbound_host_header": "Xray 不接受 {{option}} 中的 Host 请求头，请把主机名填到它的 host 字段。",

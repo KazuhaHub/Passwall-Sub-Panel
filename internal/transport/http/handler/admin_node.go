@@ -306,6 +306,9 @@ type inboundSpecDTO struct {
 	ExpiryTime     int64  `json:"expiry_time"`
 	CertSource     string `json:"cert_source"`
 	CertID         int64  `json:"cert_id"`
+	// ClearFlow, on an update, takes the VLESS flow off the node in the same
+	// save: the new transport may be refused while the flow is still stored.
+	ClearFlow bool `json:"clear_flow,omitempty"`
 	// FrontConfirm confirms joining the shared port this inbound lands on.
 	FrontConfirm *frontConfirmDTO `json:"front_confirm,omitempty"`
 }
@@ -1019,7 +1022,11 @@ func (h *AdminNodeHandler) UpdateInboundConfig(c *gin.Context) {
 	}
 	ctx, conf := frontContext(c, req.FrontConfirm, false)
 	// Audited whatever happens next: a join or leave that was done stays done.
-	err = h.node.UpdateInboundConfig(ctx, id, spec)
+	update := h.node.UpdateInboundConfig
+	if req.ClearFlow {
+		update = h.node.UpdateInboundConfigWithoutFlow
+	}
+	err = update(ctx, id, spec)
 	h.auditFrontJoin(c, conf)
 	if err != nil {
 		mapNodeServiceError(c, err)

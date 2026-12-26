@@ -1109,7 +1109,7 @@ func (s *Service) UpdateTunnelListener(ctx context.Context, landingID int64, lin
 	}
 	encoded, _ := json.Marshal(stream)
 	spec.StreamSettings = string(encoded)
-	return s.updateInboundConfigLockedNode(ctx, child, spec)
+	return s.updateInboundConfigLockedNode(ctx, child, spec, false)
 }
 
 // TunnelSyncDiff is one setting a re-copy from the landing changes.
@@ -1217,7 +1217,7 @@ func (s *Service) PreviewTunnelSync(ctx context.Context, landingID int64, lineID
 	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
 		return nil, err
 	}
-	if err := s.checkTunnelSync(ctx, child, spec); err != nil {
+	if err := s.checkTunnelSync(ctx, child, spec, flow); err != nil {
 		return nil, err
 	}
 	return diffTunnel(child, spec, flow), nil
@@ -1317,7 +1317,7 @@ func (s *Service) SyncTunnelFromLanding(ctx context.Context, landingID int64, li
 	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
 		return nil, err
 	}
-	if err := s.checkTunnelSync(ctx, child, spec); err != nil {
+	if err := s.checkTunnelSync(ctx, child, spec, flow); err != nil {
 		return nil, err
 	}
 	diffs := diffTunnel(child, spec, flow)

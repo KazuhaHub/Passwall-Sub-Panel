@@ -113,6 +113,19 @@ export const takesNetwork = ({ core, networks }: CoreSupport, network: string) =
 const SNIFFERS = ['http', 'tls', 'https', 'ssl', 'quic', 'fakedns', 'fakedns+others']
 const REALITY_NETWORKS = ['', 'tcp', 'raw', 'xhttp', 'splithttp', 'grpc']
 
+export const VISION = 'xtls-rprx-vision'
+
+/**
+ * Whether the transport gives Vision the TLS connection it needs. Only a Passwall Node server is judged; a panel
+ * with its own rules is left to them. VLESS Encryption carries it over any transport on Xray, and sing-box passes
+ * HTTPUpgrade's connection on as it is.
+ */
+export function carriesVision({ core }: CoreSupport, f: Pick<InboundFormState, 'vless_network' | 'vless_encryption'>): boolean {
+  const network: string = f.vless_network
+  if (!core || ['', 'tcp', 'raw'].includes(network)) return true
+  return core === 'Xray' ? !['', 'none'].includes(f.vless_encryption) : network === 'httpupgrade'
+}
+
 /**
  * Why a Passwall Node server could not run this inbound, as a code of `common:errors.codes`, or null. The server refuses
  * the same things with the same codes; one inbound its core refuses would stop every inbound on it from updating.
@@ -150,6 +163,10 @@ export function coreProblem(f: InboundFormState, support: CoreSupport): { code: 
     if (!support.sockopt.has('proxyProtocol') && f.sockopt_accept_proxy_protocol) return option('sockopt.acceptProxyProtocol')
     if (!support.sockopt.has('userTimeout') && f.sockopt_tcp_user_timeout > 0) return option('sockopt.tcpUserTimeout')
     if (!support.sockopt.has('tproxy') && !['', 'off'].includes(f.sockopt_tproxy)) return option('sockopt.tproxy')
+  }
+  // Last, as on the server: everything above stops the core from loading the inbound at all.
+  if (f.protocol === 'vless' && f.vless_flow === VISION && !carriesVision(support, f)) {
+    return { code: 'inbound_flow_network', params: { network: f.vless_network, core } }
   }
   return null
 }
