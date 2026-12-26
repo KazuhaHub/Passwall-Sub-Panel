@@ -178,3 +178,29 @@ func TestDefaultRulesSpecialCasesComeAfterUDPPolicy(t *testing.T) {
 		}
 	}
 }
+
+// The Mihomo template resolves these names abroad (geosite geolocation-!cn), so
+// from mainland China a DIRECT rule dials a Google address that times out. They
+// must reach the proxy selector, whichever later rule sends them there.
+func TestDefaultRulesSendGoogleNamesResolvedAbroadToTheProxy(t *testing.T) {
+	rules := defaultDomainRules(t)
+	for _, host := range []string{
+		"dl.google.com", "dl.l.google.com", "cache.pack.google.com", "tools.google.com",
+		"tools.l.google.com", "toolbarqueries.google.com", "safebrowsing-cache.google.com",
+		"ssl-google-analytics.l.google.com", "googletraveladservices.com", "crl.pki.goog",
+		"ocsp.pki.goog", "app-measurement.com", "clickserve.dartsearch.net",
+	} {
+		got := "no domain rule"
+		for _, r := range rules {
+			if r.kind == "DOMAIN" && host == r.value ||
+				r.kind == "DOMAIN-SUFFIX" && (host == r.value || strings.HasSuffix(host, "."+r.value)) ||
+				r.kind == "DOMAIN-KEYWORD" && strings.Contains(host, r.value) {
+				got = r.to
+				break
+			}
+		}
+		if got != "🚀 节点选择" {
+			t.Errorf("%s goes to %s, want 🚀 节点选择", host, got)
+		}
+	}
+}

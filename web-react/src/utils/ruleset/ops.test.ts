@@ -100,15 +100,15 @@ describe('single edits touch only their lines (invariant B)', () => {
     expect(changes(before, after)).toEqual({ removed: ['- AND,((NETWORK,UDP),(DST-PORT,443)),⚡ QUIC控制'], added: ['- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT'] })
   })
 
-  it('changing the target of the 5,685-rule group changes exactly those lines', () => {
+  it('changing the target of the 5,687-rule group changes exactly those lines', () => {
     const before = defaultRulesContent()
     const doc = D(before)
     const blocks = buildBlocks(doc)
-    const big = blocks.find(b => b.count === 5685)!
+    const big = blocks.find(b => b.count === 5687)!
     const after = text(retargetLines(doc, range(big.ruleStart, big.end), '🚀 新目标'))
     const c = changes(before, after)
-    expect(c.removed).toHaveLength(5685)
-    expect(c.added).toHaveLength(5685)
+    expect(c.removed).toHaveLength(5687)
+    expect(c.added).toHaveLength(5687)
     expect(c.added.every(l => l.endsWith(',🚀 新目标') || l.endsWith(',🚀 新目标,no-resolve'))).toBe(true)
   })
 

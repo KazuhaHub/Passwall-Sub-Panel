@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current)))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, current))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, current))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, current)
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -887,6 +887,81 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	}{
 		{"LF", previousLF, "339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8"},
 		{"CRLF", previousCRLF, "ac641d0159912a1d640da593fc45d4b4754c8f151dfb266608f35c5ca7084493"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// rulesBeforeGoogleProxy returns the official rules as shipped while the Google
+// names with servers in mainland China were still 🎯 全球直连: the two proxy lines
+// (no comment sits above them, as a comment would split the rule group in the
+// editor) are removed and each DIRECT line goes back where it was.
+func rulesBeforeGoogleProxy(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	const first, last = "  - DOMAIN-SUFFIX,app-measurement.com,🚀 节点选择\n", "  - DOMAIN-SUFFIX,clickserve.dartsearch.net,🚀 节点选择\n"
+	start, end := strings.Index(body, first), strings.Index(body, last)
+	if start < 0 || end < start {
+		t.Fatalf("Google proxy lines not found: start=%d end=%d", start, end)
+	}
+	body = body[:start] + body[end+len(last):]
+	insert := func(before string, rules ...string) {
+		t.Helper()
+		at := "  - " + before + ",🎯 全球直连\n"
+		if strings.Count(body, at) != 1 {
+			t.Fatalf("anchor %q found %d times", before, strings.Count(body, at))
+		}
+		body = strings.Replace(body, at, "  - "+strings.Join(rules, ",🎯 全球直连\n  - ")+",🎯 全球直连\n"+at, 1)
+	}
+	insert("DOMAIN-SUFFIX,tracking-protection.cdn.mozilla.net", "DOMAIN,dl.google.com", "DOMAIN-SUFFIX,googletraveladservices.com")
+	insert("DOMAIN-SUFFIX,googletagmanager.com", "DOMAIN-SUFFIX,app-measurement.com", "DOMAIN-SUFFIX,cache.pack.google.com",
+		"DOMAIN-SUFFIX,clickserve.dartsearch.net", "DOMAIN-SUFFIX,crl.pki.goog", "DOMAIN-SUFFIX,dl.google.com", "DOMAIN-SUFFIX,dl.l.google.com")
+	insert("DOMAIN-SUFFIX,recaptcha.net", "DOMAIN-SUFFIX,ocsp.pki.goog")
+	insert("DOMAIN-SUFFIX,settings.crashlytics.com", "DOMAIN-SUFFIX,safebrowsing-cache.google.com")
+	insert("DOMAIN-SUFFIX,www-googletagmanager.l.google.com", "DOMAIN-SUFFIX,ssl-google-analytics.l.google.com",
+		"DOMAIN-SUFFIX,toolbarqueries.google.com", "DOMAIN-SUFFIX,tools.google.com", "DOMAIN-SUFFIX,tools.l.google.com")
+	return []byte(body)
+}
+
+func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeGoogleProxy(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2"},
+		{"CRLF", previousCRLF, "ac6ba59b0de418a977565fd872a2f21721a469e8bdd2b5909f81ce301fb181b8"},
 	} {
 		if got := testSHA256(source.body); got != source.hash {
 			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
