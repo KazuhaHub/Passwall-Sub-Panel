@@ -167,6 +167,9 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedTencentCIDRs(configDir); err != nil {
 		return err
 	}
+	if err := upgradeUnmodifiedGoogleProxy(configDir); err != nil {
+		return err
+	}
 	return upgradeUnmodifiedDNSTransportDirect(configDir)
 }
 
@@ -191,6 +194,29 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedGoogleProxy moves the Google names that have servers in
+// mainland China (dl.google.com, crl.pki.goog, ...) from 🎯 全球直连 to the proxy
+// in an untouched official ruleset. The template resolves them abroad, so from
+// mainland China the direct connection went to a foreign address and timed out.
+// Most of them then match DOMAIN-KEYWORD google or DOMAIN-SUFFIX pki.goog; the
+// two that match neither get proxy rules of their own.
+func upgradeUnmodifiedGoogleProxy(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with the Tencent CIDRs and these names DIRECT.
+			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
+			"ac6ba59b0de418a977565fd872a2f21721a469e8bdd2b5909f81ce301fb181b8",
 		},
 		newBody: body,
 	}})
@@ -397,6 +423,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7",
 			// 📢 苹果推送, before the Tencent CIDRs; same reason.
 			"339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8",
+			// Tencent CIDRs, before the Google names left DIRECT; same reason.
+			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
 		}},
 	}
 	for i := range updates {
