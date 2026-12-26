@@ -605,7 +605,23 @@ func isPermanentPanelMsg(msg string) bool {
 		strings.Contains(m, "does not support multiple users") ||
 		// The same validator rejects malformed or wrong-length server keys.
 		// A retry cannot repair the configured key.
-		strings.Contains(m, "shadowsocks inbound password:")
+		strings.Contains(m, "shadowsocks inbound password:") ||
+		// >= 3.13.0 validates enabled-inbound TLS and several protocol
+		// settings at save time and refuses deterministically: a missing or
+		// unparseable certificate, a key that does not match it, an invalid
+		// VLESS testseed, TUN guid, WireGuard clientAllowedIPs entry, or a
+		// non-canonical Shadowsocks+REALITY shape (web/service/
+		// inbound_tls.go, inbound_protocol.go, inbound.go,
+		// xray/vless_testseed.go). Only an admin editing the inbound can
+		// clear any of these. The markers are the validators' exact
+		// prefixes, deliberately not a bare "invalid", so a transient
+		// failure that merely mentions TLS still retries.
+		strings.Contains(m, "tls certificate") ||
+		strings.Contains(m, "vless testseed") ||
+		strings.Contains(m, "tun guid:") ||
+		strings.Contains(m, "tun autosystemwfpblockleak:") ||
+		strings.Contains(m, "clientallowedips: invalid entry") ||
+		strings.Contains(m, "shadowsocks reality requires")
 }
 
 // isUnsafeMethod reports whether m is a state-changing HTTP method that 3X-UI's
