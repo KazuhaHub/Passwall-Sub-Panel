@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-26T14:07:00Z",
+  "scope": "current PSP source adapter plus the permanent-error classification for the 3.13.0 save-time validators against the official 3X-UI v3.13.0 Linux release archive",
+  "psp_commit_note": "compat/upstream-ceilings-3xui-3.13-sui-1.7 (this change) on c28a7bda (origin/main) plus the working tree of the commit that adds this file: isPermanentPanelMsg markers for the new validator wordings and their unit cases.",
+  "upstream": {
+    "version": "3.13.0",
+    "commit": "522ad1e4b1da642e3acb3c22af0e920b585ca5ce",
+    "release_url": "https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.0",
+    "build": "official release archive x-ui-linux-amd64.tar.gz, sha256 verified against the release checksum file",
+    "xray_core_module": "v1.260327.1-0.20261222153708-cb0b20ee851d",
+    "xray_version": "26.12.22"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux VM (no container runtime available on the review host)",
+    "runtime": "official release binary run directly with XUI_DB_FOLDER in a fresh isolated directory, panel port bound to 127.0.0.1 via -listenIP, first user set through the panel CLI, Bearer admin-scope token minted through the panel login flow, two seed inbounds created the way deploy/compat/backends/third-party.sh seeds its container",
+    "database": "fresh isolated SQLite",
+    "authentication": "Bearer admin-scope API token created through the panel"
+  },
+  "ci_image": "ghcr.io/mhsanaei/3x-ui:v3.13.0@sha256:d67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The review host has no container runtime, so the same upstream tag was run from the official release archive instead. The pinned tag@digest is exercised by the weekly third-party job.",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/xui -run '^TestLive_'",
+  "log_sha256": "8aacf745d9d524a7e175393ae4c8e774874b13da42a56e9e519d73b313d9ec85",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-3xui-live",
+  "result": {
+    "profile": "third-party-3xui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/xui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "passed": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_XUIConnectionLimits/an_unrelated_update_does_not_wipe_the_device_cap",
+      "TestLive_XUIConnectionLimits/create_carries_both_caps",
+      "TestLive_XUIConnectionLimits/update_carries_both_caps",
+      "TestLive_XUIConnectionLimits/zero_clears_both_caps",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_admin_disable_holds_while_quota_remains",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_exhausted_user_stays_suspended",
+      "TestLive_XUITrafficFloorMatrix/an_exhausted_user_is_cut_the_moment_they_move_traffic",
+      "TestLive_XUITrafficFloorMatrix/first_period,_deep_into_quota",
+      "TestLive_XUITrafficFloorMatrix/first_period,_past_half_quota",
+      "TestLive_XUITrafficFloorMatrix/fresh_period,_zero_used,_aged_client",
+      "TestLive_XUITrafficFloorMatrix/the_pushed_cap_does_not_move_as_traffic_accrues"
+    ],
+    "notApplicable": [
+      {
+        "test": "TestLive_Fail2banStatus",
+        "reason": "needs a fail2ban endpoint the 3X-UI image does not run; not part of the panel-backed surface"
+      },
+      {
+        "test": "TestLive_Fail2banStatusUnknownRouteIsUnsupported",
+        "reason": "same fail2ban endpoint as TestLive_Fail2banStatus"
+      }
+    ]
+  },
+  "behaviour_finding": {
+    "summary": "3.13.0 refuses enabled-inbound TLS and several protocol settings at save time with wordings PSP classified as transient, so a sync task would retry an unsatisfiable config to its attempt cap.",
+    "upstream_change": "validateEnabledInboundTLS (internal/web/service/inbound_tls.go) deep-validates enabled TLS at add/update/setEnable with no grandfathering; validateVlessTestseed, TUN guid, WireGuard clientAllowedIPs and non-canonical Shadowsocks+REALITY shapes are refused at save (inbound_protocol.go, inbound.go, xray/vless_testseed.go).",
+    "psp_impact": "PSP passes operator inbound settings through, so an admin can configure a shape a 3.13.0 panel deterministically refuses. The rejection messages matched no isPermanentPanelMsg marker and were treated as transient.",
+    "fix": "isPermanentPanelMsg in internal/adapters/xui/client.go now matches the validators' exact prefixes: 'tls certificate', 'vless testseed', 'tun guid:', 'tun autosystemwfpblockleak:', 'clientallowedips: invalid entry', 'shadowsocks reality requires'.",
+    "negative_check": "Unit cases with the verbatim upstream wordings failed before the fix and pass after; a transient 'tls handshake timeout' case stays transient. The TLS wording was reproduced live against the 3.13.0 panel: adding an enabled VLESS+TLS inbound with an invalid PEM returned success=false, msg 'Something went wrong (TLS certificate 1 certificate has invalid PEM)'."
+  },
+  "source_review": {
+    "method": "git diff v3.12.0..v3.13.0 on the official tagged source, plus upstream release notes",
+    "changed_files": 1499,
+    "changed_go_files": 839,
+    "commits": 443,
+    "findings": [
+      "No PSP route removed, renamed, or method-changed; route registrations 234 -> 278 are additive",
+      "Auth unchanged for PSP: Bearer and cookie+CSRF paths intact, token scope allowlist only widened, Protobuf and master-push are opt-in (controller/api.go, controller/node_pb.go)",
+      "Config-envelope middleware passes plain JSON through untouched; the 8 MiB decoded cap applies only to zstd/hash envelope requests (middleware/config_envelope.go)",
+      "Client add/update/attach/detach/delete obj now carries ClientNodeApplyResponse (all-omitempty, nil without node outcomes); PSP passes out=nil and reads only success/msg (service/client_node_apply.go)",
+      "Bulk attach/create/delete results keep attached/skipped/errors, created, deleted and add optional node fields plus skippedCount; PSP decodes only the original fields",
+      "Partial client update semantics unchanged: omitted flow/comment/group/limitHwid and renewal fields keep stored values (service/client_partial_update.go fillAbsentClientFields)",
+      "Omitted client credentials are still minted per protocol on create/attach (service/client_crud.go fillProtocolDefaultsAgainstExisting)",
+      "renewalReenables and the depleted-client predicate are byte-identical to 3.12.0; the PSP disable read-back remains required (service/client_renewal_reenable.go, inbound_disable.go)",
+      "Create identity lookup is now case-insensitive for email/subId; BulkCreate skips negative totalGB instead of creating (service/client_bulk.go)",
+      "Enabled inbound TLS is validated deeply at add/update/setEnable (PEM parse, key-pair match, no grandfathering); disabled incomplete TLS may now be saved (service/inbound_tls.go)",
+      "New save-time rejections: invalid VLESS testseed, TUN guid, WG/AWG clientAllowedIPs, non-canonical Shadowsocks+REALITY, refused XMC finalmask (inbound_protocol.go, inbound.go)",
+      "VLESS Vision flow is now preserved on raw transport, and live-added Vision clients inherit the inbound testseed",
+      "Stored outbounds/streams are rewritten once at startup and on template save: nested vnext/servers flattened, mux lifted to settings.multiplex, brutal congestion and refused XHTTP ranges replaced (database/db.go seeders, util/outboundcompat, util/streamcompat)",
+      "Inbound list/slim order now follows the inboundListOrder panel setting (default id); slim uses a settings projection cache",
+      "Defaults: traffic alerts 5000 MB/30 min (notify only), MCP still off, OpenVPN experimental on unless XUI_EXPERIMENTAL_OPENVPN=0, empty API token scope still migrates to admin",
+      "DatabaseWork middleware returns plain 503 during DB pool replacement/restore; PSP treats 503 as transient",
+      "XDRIVE transport and xmc mask wire formats changed with Xray 26.12.22 and do not inter-operate with older cores; Iran/Russia geo databases are no longer in the Docker image and download on demand; PostgreSQL now holds a session-level lock"
+    ]
+  },
+  "limits": [
+    "Adapter-surface evidence only.",
+    "The official container image was not executed locally; the same tag was run from the official release archive.",
+    "No historical PSP binary verification.",
+    "No existing-database upgrade verification, including the stored outbound/stream rewrite on a populated database.",
+    "No full proxy dataplane verification.",
+    "Cookie-mode auth, enabled-TLS inbound creation through the adapter, SS+REALITY shapes, raw-transport Vision and the retired-route cleanup against a legacy template were reviewed in source (and the TLS rejection reproduced raw) but are not covered by the required live profile.",
+    "3X-UI native XDRIVE, AmneziaWG kernel datapath, TUIC relay, MTProto, per-client host binding, HWID blocking, OpenVPN outbounds, shared/master routing and the MCP endpoint are outside this PSP adapter certification."
+  ]
+}
