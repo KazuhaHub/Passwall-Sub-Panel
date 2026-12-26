@@ -345,6 +345,7 @@ P1 的具体 schema 与 P2 反方向验证的旧 PSP 清单应在实现 PR 中�
 - 2026-11-18：PN `4.3.0-beta.4`（`9947cf89`，gzip 回退以明文重发结果为准，协议 v0.10.1）加入 `released_nodes`，成为兼容性矩阵上限和固定契约来源。核心目录未变。
 - 2026-12-16：PN `4.3.0-beta.5`（`7d2aa92a`，主机遥测按网卡上报地址 `host.interface_addresses.v1`，协议 v0.11.0）、`4.3.0-beta.6`（`fc0f3fa7`，核心重启后用量计数保持累计）与 `4.3.0-beta.7`（`ea49fbff`，读取 Xray 带方括号的 IPv6 在线 IP）加入 `released_nodes`；`4.3.0-beta.7` 成为兼容性矩阵上限和固定契约来源。三版的 `corecatalog/catalog.json` 与 beta.4 相同，核心目录未变。
 - 2026-12-21：PN `4.3.0` 正式版（`ea49fbff`，由“Advance a published candidate”从 `4.3.0-beta.7` 同一提交晋升，协议 v0.11.0）加入 `released_nodes`，成为兼容性矩阵上限和固定契约来源。与 `4.3.0-beta.7` 内容完全相同，核心目录未变。
+- 2026-12-26：PN `4.4.0-beta.1`（`d93f7307`，来源规则按国家下发并可取反 `policy.source.countries.v1`，协议 v0.12.0）加入 `released_nodes`，成为兼容性矩阵上限和固定契约来源。`corecatalog/catalog.json` 与 `4.3.0` 相同，核心目录未变。
 
 原反方向实测日期记录为 2026-09-19，组合为 PN `v0.0.1-beta11` 与 PSP `v4.0.0-beta.19`；
 原始过程见 [观测进展记录](psp-node-rootless-observability-progress.md)。本文未重新执行该测试。
