@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeSetupPlan } from '@/api/nodes'
+import { supportOf } from '../inbound/coreSupport'
 import { EMPTY_INBOUND } from '../inbound/inboundModel'
 import { buildSetupRequest, setupOptions } from './setupRequest'
 
 const form = { ...EMPTY_INBOUND, panel_id: 1, display_name: 'Taipei', server_address: 'tpe.example', region: 'TW', tags_text: 'a, b,,c', private_key: 'k', public_key: 'p', short_ids_text: 'ab', reality_dest: 'x.com:443', reality_server_names_text: 'x.com' }
-const base = { form, panelType: '3xui' as const, json: false, entries: [], direct: true, egress: 0, options: { loopbacks: {}, tunnels: {} } }
+const base = { form, support: supportOf({ panel_type: '3xui' }), json: false, entries: [], direct: true, egress: 0, options: { loopbacks: {}, tunnels: {} } }
 
 describe('the create request', () => {
   it('carries the node, the inbound documents and the setup options, and never a sort_order', () => {
@@ -21,7 +22,19 @@ describe('the create request', () => {
   it('sends the raw documents in JSON mode, and empty sniffing for S-UI', () => {
     const raw = { ...form, raw_settings: '{"a":1}', raw_stream_settings: '{"b":2}', raw_sniffing: '{"c":3}' }
     expect(buildSetupRequest({ ...base, form: raw, json: true }).inbound).toMatchObject({ settings: '{"a":1}', stream_settings: '{"b":2}', sniffing: '{"c":3}' })
-    expect(buildSetupRequest({ ...base, panelType: 'sui' }).inbound).toMatchObject({ enable: true, sniffing: '{}' })
+    expect(buildSetupRequest({ ...base, support: supportOf({ panel_type: 'sui' }) }).inbound).toMatchObject({ enable: true, sniffing: '{}' })
+  })
+
+  it('sends a Passwall Node only what its core takes', () => {
+    const f = { ...form, vless_network: 'httpupgrade' as const, vless_security: 'tls' as const, httpupgrade_host: 'cdn.example', httpupgrade_path: '/u' }
+    const xray = buildSetupRequest({ ...base, form: f, support: supportOf({ panel_type: 'psp', desired_core_engine: 'xray' }) }).inbound
+    // Xray refuses a "host" in the headers of HTTPUpgrade; it has its own field.
+    expect(JSON.parse(xray.stream_settings).httpupgradeSettings).toMatchObject({ host: 'cdn.example', path: '/u', headers: {} })
+    expect(JSON.parse(xray.sniffing)).toMatchObject({ enabled: true, destOverride: ['http', 'tls', 'quic', 'fakedns'] })
+    const sing = buildSetupRequest({ ...base, form: f, support: supportOf({ panel_type: 'psp', desired_core_engine: 'sing-box' }) }).inbound
+    expect(sing.sniffing).toBe('{}')
+    // 3X-UI keeps the shape its own panel writes.
+    expect(JSON.parse(buildSetupRequest({ ...base, form: f }).inbound.stream_settings).httpupgradeSettings.headers).toEqual({ Host: 'cdn.example' })
   })
 
   it('binds a PSP-managed certificate only when one is chosen', () => {

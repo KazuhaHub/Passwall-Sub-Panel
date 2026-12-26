@@ -55,7 +55,15 @@
       "engine_reality_links": "此更改会使以下从 sing-box 入口到 Xray 出口的 REALITY 隧道无法连接：{{links}}。请先把这些隧道改为 Shadowsocks 2022。",
       "cdn_client_tls_trojan": "{{node}} 的 CDN 线路「{{line}}」关闭了客户端 TLS，但 Trojan 始终使用 TLS，客户端不开 TLS 就连不上 CDN。请开启客户端 TLS。",
       "cdn_client_tls_grpc": "{{node}} 的 CDN 线路「{{line}}」关闭了客户端 TLS，但经 CDN 的 gRPC 需要客户端使用 TLS（Cloudflare 只通过 HTTPS 提供 gRPC）。请开启客户端 TLS。",
-      "dest_policy_over_limit": "监听器会把落地节点的来源规则带到服务器 {{server}}，该服务器的策略会超出 {{kind}} 上限（{{used}} / {{limit}}）。请先缩小规则，或升级该服务器的 Passwall Node。"
+      "dest_policy_over_limit": "监听器会把落地节点的来源规则带到服务器 {{server}}，该服务器的策略会超出 {{kind}} 上限（{{used}} / {{limit}}）。请先缩小规则，或升级该服务器的 Passwall Node。",
+      "inbound_protocol_unsupported": "Passwall Node 服务器上的 {{core}} 不能运行 {{protocol}} 入站。请使用 VLESS、VMess、Trojan 或 Shadowsocks 2022。",
+      "inbound_network_unsupported": "这台服务器的 {{core}} 不支持 {{network}} 传输，请换一种。",
+      "inbound_reality_network": "Xray 不能在 {{network}} 上使用 REALITY。请改用 TCP、XHTTP 或 gRPC，或把传输安全改为 TLS。",
+      "inbound_ss_method_unsupported": "Passwall Node 为每个用户使用单独的密钥，而 {{method}} 不支持这种方式。请使用 2022-blake3-aes-128-gcm 或 2022-blake3-aes-256-gcm。",
+      "inbound_allow_insecure": "Xray 已不再接受 allowInsecure，带有它的入站会使 Xray 无法启动。请将其关闭。",
+      "inbound_host_header": "Xray 不接受 {{option}} 中的 Host 请求头，请把主机名填到它的 host 字段。",
+      "inbound_certificate_required": "{{core}} 的 TLS 入站需要证书和私钥，请选择证书。",
+      "inbound_option_unsupported": "这台服务器的 {{core}} 不支持 {{option}}，请关闭或清空它。"
     }
   },
   "auth": {

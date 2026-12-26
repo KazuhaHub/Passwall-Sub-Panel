@@ -1,4 +1,5 @@
 import type { PanelType, Server } from '@/api/servers'
+import { adaptForm, supportOf } from './coreSupport'
 import { ALPN_HY2, ALPN_TLS, type CreateProtocol, type InboundFormState, SUI_ONLY_PROTOCOLS, type VlessSecurity, defaultAlpn, serverHost } from './inboundModel'
 import { buildSniffing, buildStreamSettings, settingsBuilderFor } from './inboundSettings'
 
@@ -60,38 +61,21 @@ export function applySecurityChange(prev: InboundFormState, next: VlessSecurity)
 /**
  * Picking another server on create. The name, region and address defaults follow it, but only while the
  * field is still untouched (empty, or equal to what the previous server gave): a manual edit wins. The
- * options the new server's panel does not take are reset, so nothing is carried over that it would not apply.
+ * options the new server does not take are reset, so nothing is carried over that it would not apply.
  */
 export function applyServerChange(prev: InboundFormState, servers: Server[], next: Server): InboundFormState {
   const previous = servers.find(s => s.id === prev.panel_id)
   const previousHost = serverHost(previous)
-  const out: InboundFormState = { ...prev, panel_id: next.id }
+  const support = supportOf(next)
+  const out: InboundFormState = { ...adaptForm(prev, supportOf(previous), support), panel_id: next.id }
+  if (!support.protocols.includes(out.protocol)) {
+    out.protocol = 'vless'
+    out.vless_security = 'reality'
+    out.tls_alpn_text = defaultAlpn('vless')
+    if (support.core) out.vless_flow = 'xtls-rprx-vision'
+  }
   if (!prev.display_name || prev.display_name === previous?.name) out.display_name = next.name
   if (!prev.region || prev.region === previous?.region) out.region = next.region ?? ''
-  if (next.panel_type !== '3xui') {
-    if (out.vless_network === 'xhttp') out.vless_network = 'tcp'
-    out.enable = true
-    out.tcp_header_type = 'none'
-    out.tcp_accept_proxy_protocol = false
-    out.ws_accept_proxy_protocol = false
-    out.httpupgrade_accept_proxy_protocol = false
-    out.grpc_authority = ''
-    out.grpc_multi_mode = false
-    out.tls_reject_unknown_sni = false
-    // S-UI builds its own TLS block and never reads cipherSuites, so a value carried over from a 3X-UI
-    // server would sit in the snapshot advertising a restriction the panel does not apply.
-    out.tls_cipher_suites = ''
-    out.ss_iv_check = false
-    out.sockopt_enabled = false
-    out.sockopt_tproxy = ''
-  } else {
-    if (SUI_ONLY_PROTOCOLS.has(out.protocol)) {
-      out.protocol = 'vless'
-      out.vless_security = 'reality'
-      out.tls_alpn_text = defaultAlpn('vless')
-    }
-    if (out.vless_network === 'http') out.vless_network = 'tcp'
-  }
   if (!prev.server_address || prev.server_address === previousHost) out.server_address = serverHost(next)
   return out
 }

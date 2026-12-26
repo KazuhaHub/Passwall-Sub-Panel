@@ -117,6 +117,9 @@ func (s *Service) planSetup(ctx context.Context, n *domain.Node, spec ports.Inbo
 	}
 	inboundcfg.ApplySpec(n, spec)
 	n.Enabled = spec.Enable
+	if err := s.checkInboundCore(ctx, nil, n); err != nil {
+		return nil, err
+	}
 	if err := s.validateEgress(n, n.EgressPanelID); err != nil {
 		return nil, err
 	}
@@ -184,6 +187,9 @@ func (s *Service) planSetup(ctx context.Context, n *domain.Node, spec ports.Inbo
 			return nil, err
 		}
 		settings.Spec.Listen = entry.Listen
+		if err := s.fitEntrySniffing(ctx, line.EntryPanelID, &settings.Spec); err != nil {
+			return nil, err
+		}
 		child := &domain.Node{
 			PanelID: line.EntryPanelID, DisplayName: name, ServerAddress: line.Address,
 			Flow: settings.Flow, Region: n.Region, Tags: domain.CopyLineTags(n.Tags),
@@ -191,6 +197,9 @@ func (s *Service) planSetup(ctx context.Context, n *domain.Node, spec ports.Inbo
 			EgressPanelID: n.PanelID,
 		}
 		inboundcfg.ApplySpec(child, settings.Spec)
+		if err := s.checkInboundCore(ctx, nil, child); err != nil {
+			return nil, err
+		}
 		listener, err := s.planSetupListener(ctx, child, settings.Spec, opts.Loopbacks[child.PanelID], "tunnel")
 		if err != nil {
 			return nil, err

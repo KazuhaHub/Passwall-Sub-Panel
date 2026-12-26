@@ -9,7 +9,8 @@ import { RawJsonEditor } from './RawJsonEditor'
 import { SecuritySection } from './SecuritySection'
 import { TransportSection } from './TransportSection'
 import type { SectionProps } from './controls'
-import { canUseJson, panelTypeOf, snapshotRaw, xrayVersionOf } from './formRules'
+import { supportOf } from './coreSupport'
+import { canUseJson, snapshotRaw, xrayVersionOf } from './formRules'
 import { type InboundFormState, usesVlessStream } from './inboundModel'
 
 export { canUseJson, snapshotRaw }
@@ -40,7 +41,7 @@ export interface InboundFormProps {
 export function InboundForm({ form, setForm, server, servers, protocolReadonly, json, onLeaveJson, onGenKeys, onRandomRealitySite, onGenSSPassword, genKeysBusy }: InboundFormProps) {
   // The server being created on wins over the one the caller passed, which is where an existing inbound lives.
   const selected = servers?.find(s => s.id === form.panel_id) ?? server
-  const panelType = panelTypeOf(selected)
+  const support = supportOf(selected)
   const fingerprintLocked = xrayRequiresMLKEMFirst(xrayVersionOf(selected))
   const canScan = selected?.capabilities?.includes('reality.scan') ?? false
 
@@ -59,7 +60,7 @@ export function InboundForm({ form, setForm, server, servers, protocolReadonly, 
     setForm(prev => prev.reality_fingerprint === 'chrome' ? prev : { ...prev, reality_fingerprint: 'chrome' })
   }, [fingerprintLocked, setForm])
 
-  const section: SectionProps = { form, setForm, update, panelType }
+  const section: SectionProps = { form, setForm, update, support }
   return (
     <div className="flex flex-col gap-6">
       <ProtocolSection {...section} servers={servers} protocolReadonly={protocolReadonly} json={json} onLeaveJson={onLeaveJson} />

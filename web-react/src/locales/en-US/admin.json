@@ -3094,6 +3094,7 @@
     },
     "edit_inbound": "Edit inbound config",
     "edit_inbound_dialog": {
+      "core_corrected": "This inbound has a setting that {{core}} refuses and this form has no field for. It is corrected here. Save to apply.",
       "title": "Edit inbound config",
       "load_failed": "Failed to load existing inbound: {{error}}",
       "unsupported": "This inbound protocol is not supported by the editor. Supported: VLESS, VMess, Trojan, Shadowsocks 2022, Hysteria2, AnyTLS, TUIC and Naive. Keep the original protocol and configuration; do not recreate the node to edit it.",
@@ -3148,6 +3149,7 @@
       "listen": "Listen (blank = all)",
       "port": "Port",
       "enable": "Enabled",
+      "core_refuses": "{{core}} on this server refuses this. Change it before saving.",
       "vless_flow": "VLESS Flow",
       "vless_network": "Transport (network)",
       "vless_security": "Transport security",
