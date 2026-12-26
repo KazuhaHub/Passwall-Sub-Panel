@@ -61,7 +61,9 @@ func TestLive_SUIReenablesEmptiedInbound(t *testing.T) {
 				}
 				return on
 			}
-			email := func(tag string) string { return fmt.Sprintf("psp-livetest-%s-%d@psp.local", tag, time.Now().UnixNano()) }
+			email := func(tag string) string {
+				return fmt.Sprintf("psp-livetest-%s-%d@psp.local", tag, time.Now().UnixNano())
+			}
 
 			first := email("first")
 			if err := c.AddClient(ctx, id, ports.ClientSpec{Email: first, Enable: true, Password: key(tc.keyLen)}); err != nil {
