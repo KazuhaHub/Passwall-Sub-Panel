@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -605,8 +606,30 @@ func isPermanentPanelMsg(msg string) bool {
 		strings.Contains(m, "does not support multiple users") ||
 		// The same validator rejects malformed or wrong-length server keys.
 		// A retry cannot repair the configured key.
-		strings.Contains(m, "shadowsocks inbound password:")
+		strings.Contains(m, "shadowsocks inbound password:") ||
+		// >= 3.13.0 validates an enabled inbound's TLS and several protocol
+		// settings at add/update/setEnable and refuses deterministically. Each
+		// marker is the validator's own prefix (internal/web/service/
+		// inbound_tls.go validateEnabledInboundTLS, inbound_protocol.go,
+		// inbound.go shadowsocksRealityRejection), not a bare "tls" or
+		// "invalid", so a transient failure that merely mentions TLS still
+		// retries. Only an admin editing the inbound can clear any of them.
+		tlsCertificateRejection.MatchString(m) ||
+		strings.Contains(m, "vless testseed[") ||
+		strings.Contains(m, "tun guid: ") ||
+		strings.Contains(m, "tun autosystemwfpblockleak: ") ||
+		strings.Contains(m, "clientallowedips: invalid entry") ||
+		strings.Contains(m, "shadowsocks reality requires") ||
+		strings.Contains(m, "invalid shadowsocks streamsettings") ||
+		strings.Contains(m, "unknown shadowsocks streamsettings security") ||
+		strings.Contains(m, "invalid shadowsocks settings")
 }
+
+// tlsCertificateRejection matches 3.13.0's four enabled-TLS refusals,
+// "TLS certificate <n> is missing ...", "... is missing its private key ...",
+// "... certificate has invalid PEM" and "... private key is invalid or does
+// not match the certificate", lowercased.
+var tlsCertificateRejection = regexp.MustCompile(`tls certificate \d+ (is missing|certificate has invalid pem|private key is invalid)`)
 
 // isUnsafeMethod reports whether m is a state-changing HTTP method that 3X-UI's
 // cookie-mode CSRF middleware guards. PSP only issues GET and POST, but the

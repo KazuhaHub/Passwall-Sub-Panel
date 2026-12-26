@@ -338,7 +338,7 @@ func normaliseInbound(summary inboundSummary, raw map[string]any, tlsByID map[in
 	}
 	streamJSON, _ := json.Marshal(stream)
 	return ports.Inbound{
-		ID: summary.ID, Remark: summary.Tag, Enable: true,
+		ID: summary.ID, Remark: summary.Tag, Enable: inboundEnabled(raw),
 		Listen:   coalesce(summary.Listen, stringValue(raw["listen"])),
 		Port:     firstPositive(summary.ListenPort, intValue(raw["listen_port"])),
 		Protocol: summary.Type, Settings: string(settingsJSON), StreamSettings: string(streamJSON), Tag: summary.Tag,

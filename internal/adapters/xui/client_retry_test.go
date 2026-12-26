@@ -73,6 +73,26 @@ func TestIsPermanentPanelMsg(t *testing.T) {
 		// >= 3.10.0 salamander reject — caught by the pre-existing "finalmask"
 		// marker above; pinned here so a future edit to that marker cannot drop it.
 		{"Something went wrong (salamander finalmask password must be at least 4 bytes; xray-core refuses a shorter one)", true},
+		// >= 3.13.0 save-time validators, verbatim from 3X-UI v3.13.0
+		// (internal/web/service/inbound_tls.go, inbound_protocol.go,
+		// inbound.go). The invalid-PEM one was reproduced against a real
+		// 3.13.0 panel with exactly this wrapping.
+		{"Something went wrong (TLS certificate 1 certificate has invalid PEM)", true},
+		{"Something went wrong (TLS certificate 1 is missing. Configure a certificate file path or certificate content before saving the inbound.)", true},
+		{"Something went wrong (TLS certificate 2 is missing its private key. Configure a private key file path or private key content before saving the inbound.)", true},
+		{"Something went wrong (TLS certificate 1 private key is invalid or does not match the certificate)", true},
+		{"Something went wrong (VLESS testseed[1] and testseed[3] must be positive integers (0 panics Xray-core XtlsPadding))", true},
+		{"Something went wrong (VLESS testseed[0] must be a non-negative 32-bit integer)", true},
+		{"Something went wrong (TUN guid: invalid GUID)", true},
+		{"Something went wrong (TUN autoSystemWfpBlockLeak: must be a boolean)", true},
+		{`Something went wrong (clientAllowedIPs: invalid entry "10.0.0.0/33")`, true},
+		{"Something went wrong (Shadowsocks REALITY requires the RAW/TCP transport)", true},
+		{`Something went wrong (Shadowsocks REALITY requires settings.network="tcp"; native UDP is not protected by REALITY)`, true},
+		{"Something went wrong (invalid Shadowsocks streamSettings: unexpected end of JSON input)", true},
+		// Transient failures that mention TLS or a certificate keep retrying.
+		{"tls handshake timeout", false},
+		{"remote error: tls: bad certificate", false},
+		{"x509: certificate has expired or is not yet valid", false},
 	}
 	for _, tc := range cases {
 		if got := isPermanentPanelMsg(tc.msg); got != tc.want {

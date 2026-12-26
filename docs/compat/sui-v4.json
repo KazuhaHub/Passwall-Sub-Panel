@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "product": "sui",
-  "revision": 8,
-  "issued_at": "2026-12-16T05:15:00Z",
-  "expires_at": "2027-12-16T05:15:00Z",
+  "revision": 9,
+  "issued_at": "2026-12-26T15:15:00Z",
+  "expires_at": "2027-12-26T15:15:00Z",
   "applies_to_psp": {
     "min": "4.0.0",
     "max": "4.99.99"
@@ -13,8 +13,8 @@
     {
       "psp_min": "4.0.0",
       "psp_max": "4.99.99",
-      "max_tested_sui": "1.6.11",
-      "notes": "S-UI 1.6.11 LIVE-PANEL VERIFIED (2026-12-16 UTC) using PSP source 56f15fe5 (branch fix/xui-3.12-disable-reenable, whose S-UI adapter is identical to origin/main) against an upstream source build of tag v1.6.11 (commit 6c0724a2) / sing-box 1.14.9 on linux/amd64, Go 1.27.5, upstream test build tags, placeholder SPA, fresh isolated SQLite; core state was running. TestLive_SUISurface passed through third-party-sui-live. Source review of v1.6.10..v1.6.11 (29 files) found the /apiv2 routes, Token header handling and Client/Inbound models PSP uses unchanged; database/model, api/apiV2Handler.go and middleware are untouched. Two changes sit next to PSP's path and do not reach it: /apiv2/save now refuses a stale save of the global 'config' object when the caller sends a configBase stamp (PSP never saves 'config', and an absent configBase is accepted), and X-Forwarded-* is believed only from the new trustedProxies setting, loopback by default (affects the login log, the login limiter and the Secure cookie flag, not Token requests). The load response gains an additive configStamp key. The CI image is pinned to the official ghcr.io/alireza0/s-ui:v1.6.11 multi-arch index digest, which could not be executed locally (the image blob host was not reachable from the review host); the weekly third-party job exercises it. Evidence: docs/compat/evidence/s-ui-1.6.11.json. Historical binaries, existing database upgrades, full proxy traffic and quota enforcement were not tested."
+      "max_tested_sui": "1.7.0",
+      "notes": "S-UI 1.7.0 LIVE-PANEL VERIFIED (2026-12-26 UTC), and 1.7.1 run the same way, using PSP source branch fix/sui-reenable-emptied-inbounds: 403a6ee0 (S-UI last-client re-enable) and aae67e8f (3X-UI 3.13.0 permanent-error markers) on c28a7bda (origin/main, = v4.4.0-beta.2), plus the profile change in the commit that adds this file (TestLive_SUIReenablesEmptiedInbound required). Panels: the official linux/amd64 release archives of v1.7.0 (tag commit 0ff57e83, sing-box 1.14.10) and v1.7.1 (tag commit 41263f71, sing-box 1.14.11), each checked against the release's SHA256SUMS and run natively with SUI_DB_FOLDER in a fresh directory, token row inserted and the panel restarted as deploy/compat/backends/third-party.sh does. third-party-sui-live, now requiring TestLive_SUISurface and TestLive_SUIReenablesEmptiedInbound, passed on both. THE CEILING IS 1.7.0, NOT 1.7.1, because no official ghcr.io/alireza0/s-ui:v1.7.1 image exists yet and the CI pin must match the ceiling; raise it to 1.7.1 once that image is published. ADAPTER CHANGE (from 1.6.12, upstream a4480f5): S-UI disables an unmanaged SS-2022, mixed, socks, http or snell inbound once its last assigned client is deleted or detached, and an edit that omits enable keeps it off (b4cc6e0). PSP reported every S-UI inbound as enabled and never turned one back on, so the next user PSP put on an emptied SS-2022 node was accepted by the panel and could not connect. The adapter now reports the stored enable flag and, after a client add, attach, bulk create or update, turns back on an inbound of those types that is stored as disabled and whose only assigned clients are the ones PSP just wrote; an inbound that still has another client is left alone. TestLive_SUIReenablesEmptiedInbound fails on origin/main against 1.7.1 and passes with the change on 1.7.0, 1.7.1 and (where the panel never disables) 1.6.11. 1.7.0 also moves route rules, DNS servers and DNS rules into their own tables and refuses a config save that carries them; PSP never saves the config object. The CI image is pinned to the official ghcr.io/alireza0/s-ui:v1.7.0 multi-arch index digest, which could not be executed locally. Evidence: docs/compat/evidence/s-ui-1.7.0.json and s-ui-1.7.1.json. Historical binaries, existing database upgrades (including 1.7.0's routing-table migration), full proxy traffic and quota enforcement were not tested."
     }
   ],
   "sui_advisories": {
@@ -77,6 +77,21 @@
       "severity": "info",
       "affects_xray": true,
       "text": "S-UI 1.6.11 将 sing-box 从 1.14.7 升到 1.14.9、Go 升到 1.27.5，升级会重启 sing-box，请按维护窗口操作。安全方面：X-Forwarded-* 头改为只信任新设置项 trustedProxies 中列出的代理，默认只信任本机回环地址；如果 S-UI 前面的反向代理不在同一台主机（例如在另一台机器、同一局域网或另一个容器网络里），需要把它的地址加进 trustedProxies，否则登录日志和登录限流看到的是代理地址，HTTPS 场景下登录 Cookie 的 Secure 判断也会出错。PSP 使用 Token 请求，不受这项改动影响。另一个改动是：从过期页面保存全局 config 会被拒绝，这只作用于 config 对象，PSP 从不写这个对象，也不发送 configBase，因此不受影响。新增的交互式管理员重置、命令行设置证书/私钥路径、Hysteria2 外部链接保留 Gecko/BBR 以及 Naive 分享链接保留 UDP over TCP，均属 S-UI 自身功能；PSP 自行渲染订阅。v1.6.10..v1.6.11 的源码审阅中 PSP 使用的 /apiv2 路由、Token 认证及 Client/Inbound 模型未变，PSP 已在 v1.6.11 上游源码构建的真实临时面板上验证 Token、状态、入站及客户端读写，无需修改适配器。本次未在本地运行官方容器，也未验证已有数据库升级、历史发布二进制、完整代理流量或配额执法。"
+    },
+    "1.6.12": {
+      "severity": "warning",
+      "affects_xray": true,
+      "text": "S-UI 1.6.12 将 sing-box 升到 1.14.10。**重要**：从这个版本起，Shadowsocks 2022（非 managed，PSP 创建的都是）、mixed、socks、http 和 snell 入站的最后一个用户被删除或移出后，面板会自动停用这个入站，之后加新用户或编辑入站都不会恢复。旧版 PSP 读不到这个状态，也不会重新启用：用户全部离开后再加入的新用户会被面板接受，但连不上。当前 PSP 适配器会在自己加上用户后重新启用这类入站（仍有其他用户、被管理员停用的入站不会动），请勿把不含此修复的 PSP 构建配合 1.6.12 及以上版本使用。另外：编辑入站时不带 enable 会保留原值；只对新安装默认添加拒绝私网/CGNAT 目标的路由和公共 DoH 的最终 DNS；改名被路由或 DNS 规则引用的入站或用户会被拒绝。"
+    },
+    "1.7.0": {
+      "severity": "warning",
+      "affects_xray": true,
+      "text": "S-UI 1.7.0 把路由规则、DNS 服务器和 DNS 规则从基础配置移到单独的表里，升级时会迁移，保存带这些字段的全局 config 会被拒绝，路由改动会预检查并热重载。PSP 从不保存 config 对象，不受影响。1.6.12 起的入站自动停用仍然存在，需要含重新启用修复的 PSP 构建（见 1.6.12 说明）。当前 v4 适配器已在官方 1.7.0 发布包的真实临时面板上通过全部必需测试；本次未运行官方容器，也未验证已有数据库升级（包括这次的路由表迁移）、历史发布二进制、完整代理流量或配额执法。"
+    },
+    "1.7.1": {
+      "severity": "info",
+      "affects_xray": true,
+      "text": "S-UI 1.7.1 将 sing-box 升到 1.14.11，新增路由规则和 DNS 规则的单独启用开关，并更新依赖与前端，升级会重启 sing-box。PSP 使用的 /apiv2 路由、Token 认证及 Client/Inbound 模型与 1.7.0 相同，当前 v4 适配器已在官方 1.7.1 发布包的真实临时面板上通过全部必需测试。由于官方 1.7.1 容器镜像尚未发布，PSP 的已测上限暂时停在 1.7.0，面板会把 1.7.1 显示为未验证版本，但照常管理。"
     }
   }
 }
