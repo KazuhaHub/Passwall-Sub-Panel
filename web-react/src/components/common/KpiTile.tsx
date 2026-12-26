@@ -35,14 +35,14 @@ export function KpiTile({ label, value, caption, danger, tone, icon, title, pres
       {t !== 'neutral' && <span data-slot="kpi-tone-bar" aria-hidden="true" className={cn('absolute inset-y-2 left-0 w-0.5 rounded-full', TONE_STYLE[t].dot)} />}
       <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">{icon}{label}</span>
       {/* Amber text on white is too faint at this weight, so warning and info keep the plain foreground. */}
-      <span className={cn('block text-[1.0625rem] leading-snug font-semibold tabular-nums [overflow-wrap:anywhere]', valueClassName, t === 'danger' ? 'text-destructive' : t === 'success' ? 'text-success' : 'text-foreground')}>{value === undefined ? '—' : value}</span>
+      <span className={cn('block mt-0.5 text-xl leading-snug font-semibold tabular-nums [overflow-wrap:anywhere]', valueClassName, t === 'danger' ? 'text-destructive' : t === 'success' ? 'text-success' : 'text-foreground')}>{value === undefined ? '—' : value}</span>
       {caption ? <span className="block text-xs text-muted-foreground tabular-nums">{caption}</span> : null}
     </>
   )
   // One layout for both variants. A <button> centres its content vertically and a <div>
   // does not, so in a row the labels of a clickable and a plain tile sat ~9px apart;
   // both are a top-aligned column of the same minimum height now.
-  const base = 'relative flex min-h-11 min-w-0 flex-col items-start justify-start rounded-lg bg-card px-3 py-2.5 text-left ring-1 ring-foreground/10'
+  const base = 'relative flex min-h-11 min-w-0 flex-col items-start justify-start rounded-lg bg-card px-4 py-3 text-left ring-1 ring-foreground/10'
   if (!onToggle) {
     return <div data-slot="kpi-tile" title={title} className={cn(base, className)}>{body}</div>
   }
