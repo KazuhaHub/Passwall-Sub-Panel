@@ -982,6 +982,9 @@ func (s *Service) updateMetadataLocked(ctx context.Context, previous, n *domain.
 	// before planning any listeners.
 	saved := *previous
 	saved.Flow = n.Flow
+	if err := s.checkFlowChange(ctx, previous, &saved); err != nil {
+		return err
+	}
 	if err := settleCDN(previous.Relays, &saved, n.Relays); err != nil {
 		return err
 	}
@@ -1055,6 +1058,9 @@ func (s *Service) updateMetadataLocked(ctx context.Context, previous, n *domain.
 func (s *Service) updateTunnelListenerMetadata(ctx context.Context, previous, n *domain.Node) error {
 	next := *previous
 	next.Flow = n.Flow
+	if err := s.checkFlowChange(ctx, previous, &next); err != nil {
+		return err
+	}
 	return s.nodes.UpdateMetadata(ctx, &next)
 }
 
@@ -1284,7 +1290,19 @@ func (s *Service) UpdateInboundConfig(ctx context.Context, id int64, spec ports.
 	// then aligns 3X-UI. Use the column-scoped writer so a concurrent health
 	// pass doesn't clobber our snapshot — and we don't clobber its writes.
 	defer s.lockFronts(n.PanelID)()
-	return s.updateInboundConfigLockedNode(ctx, n, spec)
+	return s.updateInboundConfigLockedNode(ctx, n, spec, false)
+}
+
+// UpdateInboundConfigWithoutFlow is UpdateInboundConfig for a save that also
+// takes the VLESS flow off the node. The two go together: a transport that
+// cannot carry the stored flow is refused while the flow is still there.
+func (s *Service) UpdateInboundConfigWithoutFlow(ctx context.Context, id int64, spec ports.InboundSpec) error {
+	n, err := s.nodes.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer s.lockFronts(n.PanelID)()
+	return s.updateInboundConfigLockedNode(ctx, n, spec, true)
 }
 
 // updateInboundConfigLocked is UpdateInboundConfig for a caller that holds the
@@ -1294,16 +1312,19 @@ func (s *Service) updateInboundConfigLocked(ctx context.Context, id int64, spec 
 	if err != nil {
 		return err
 	}
-	return s.updateInboundConfigLockedNode(ctx, n, spec)
+	return s.updateInboundConfigLockedNode(ctx, n, spec, false)
 }
 
-func (s *Service) updateInboundConfigLockedNode(ctx context.Context, n *domain.Node, spec ports.InboundSpec) error {
+func (s *Service) updateInboundConfigLockedNode(ctx context.Context, n *domain.Node, spec ports.InboundSpec, dropFlow bool) error {
 	sniffingBefore := n.Sniffing
 	if err := s.tunnelListenerRefusal(ctx, n, spec); err != nil {
 		return err
 	}
 	next := *n
 	inboundcfg.ApplySpec(&next, spec)
+	if dropFlow {
+		next.Flow = ""
+	}
 	if err := s.checkInboundCore(ctx, n, &next); err != nil {
 		return err
 	}
@@ -1324,6 +1345,17 @@ func (s *Service) updateInboundConfigLockedNode(ctx context.Context, n *domain.N
 	inboundcfg.ApplySpec(n, spec)
 	if err := s.nodes.UpdateInboundConfig(ctx, n); err != nil {
 		return err
+	}
+	if dropFlow && n.Flow != "" {
+		// UpdateMetadata writes every identity column, so from a fresh read.
+		stored, err := s.nodes.GetByID(ctx, n.ID)
+		if err != nil {
+			return err
+		}
+		stored.Flow, n.Flow = "", ""
+		if err := s.nodes.UpdateMetadata(ctx, stored); err != nil {
+			return err
+		}
 	}
 	if err := s.finishFront(ctx, n, offer); err != nil {
 		return err

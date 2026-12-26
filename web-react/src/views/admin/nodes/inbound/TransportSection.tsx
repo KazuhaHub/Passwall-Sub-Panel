@@ -2,7 +2,7 @@ import { FormSection } from '@/components/form/FormSection'
 import { useNodesT } from '../shared/useNodesT'
 import { FieldRow, SelectField, SubHeading, SwitchField, TextField, dashed, type SectionProps } from './controls'
 import { offered, shows, takesNetwork } from './coreSupport'
-import { applySecurityChange } from './formRules'
+import { applyNetworkChange, applySecurityChange } from './formRules'
 import { PROTOCOL_OPTIONS, TCP_HEADER_TYPES, VLESS_FLOWS, VLESS_NETWORKS, VLESS_SECURITIES, XHTTP_MODES, type VlessNetwork, type VlessSecurity } from './inboundModel'
 
 /**
@@ -28,14 +28,14 @@ export function TransportSection({ form, setForm, update, support }: SectionProp
         <SelectField label={t('nodes.create_dialog.vless_network')} value={network}
           hint={support.core && !takesNetwork(support, network) ? t('nodes.create_dialog.core_refuses', { core: support.core }) : undefined}
           options={support.core ? offered(VLESS_NETWORKS, support.networks, network) : VLESS_NETWORKS.filter(o => support.networks.includes(o.value))}
-          onChange={v => update('vless_network', v as VlessNetwork)} />
+          onChange={v => setForm(prev => applyNetworkChange(prev, v as VlessNetwork, support))} />
         {/* Trojan must run over TLS, so its selector is locked: a config that would not start cannot be picked. REALITY is VLESS-only in
             practice (VMess clients never shipped it), so only VLESS is offered it. */}
         <SelectField label={t('nodes.create_dialog.vless_security')} value={locked ? 'tls' : form.vless_security} disabled={locked}
           options={VLESS_SECURITIES.filter(o => (!!support.core && o.value === form.vless_security) || !(o.value === 'reality' && form.protocol !== 'vless') && !(o.value === 'none' && trojan && !!support.core))}
-          onChange={v => setForm(prev => applySecurityChange(prev, v as VlessSecurity))} />
+          onChange={v => setForm(prev => applySecurityChange(prev, v as VlessSecurity, support))} />
         {form.protocol === 'vless' && (
-          <SelectField label={t('nodes.create_dialog.vless_flow')} value={form.vless_flow} options={support.core ? offered(dashed(VLESS_FLOWS), support.flows, form.vless_flow) : dashed(VLESS_FLOWS)} onChange={v => update('vless_flow', v)} />
+          <SelectField label={t('nodes.create_dialog.vless_flow')} value={form.vless_flow} options={support.core ? offered(dashed(VLESS_FLOWS), support.flows, form.vless_flow) : dashed(VLESS_FLOWS)} onChange={v => setForm(prev => ({ ...prev, vless_flow: v, vless_flow_held: undefined }))} />
         )}
       </FieldRow>
 

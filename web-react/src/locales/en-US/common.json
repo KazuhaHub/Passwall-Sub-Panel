@@ -59,6 +59,7 @@
       "inbound_protocol_unsupported": "{{core}} on a Passwall Node server does not run {{protocol}} inbounds. Use VLESS, VMess, Trojan or Shadowsocks 2022.",
       "inbound_network_unsupported": "{{core}} on this server does not support the {{network}} transport. Choose another one.",
       "inbound_reality_network": "Xray does not run REALITY over {{network}}. Use TCP, XHTTP or gRPC, or change the security to TLS.",
+      "inbound_flow_network": "{{core}} does not carry the xtls-rprx-vision flow over {{network}}. Use TCP, or remove the VLESS flow.",
       "inbound_ss_method_unsupported": "Passwall Node gives every user a separate key, and {{method}} does not support that. Use 2022-blake3-aes-128-gcm or 2022-blake3-aes-256-gcm.",
       "inbound_allow_insecure": "Xray no longer accepts allowInsecure and would not start with this inbound. Turn it off.",
       "inbound_host_header": "Xray does not accept a Host header in {{option}}. Put the host in its host field instead.",

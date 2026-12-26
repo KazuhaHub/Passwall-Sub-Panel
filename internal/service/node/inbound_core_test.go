@@ -153,3 +153,97 @@ func TestTunnelSyncChecksTheCoreBeforeWriting(t *testing.T) {
 		t.Errorf("listener changed: flow %q -> %q", before.Flow, after.Flow)
 	}
 }
+
+type enableStub struct{ *stubXUIClient }
+
+func (enableStub) SetInboundEnable(context.Context, int, bool) error { return nil }
+
+func visionNode(network string, flow string) *domain.Node {
+	return &domain.Node{ID: 1, PanelID: 7, InboundID: 1, DisplayName: "JP", ServerAddress: "jp.example.com", Region: "JP", Kind: domain.NodeKindReal,
+		DesiredProtocol: "vless", DesiredPort: 443, Flow: flow, StreamSettings: `{"network":"` + network + `"}`, Enabled: true}
+}
+
+func visionSpec(network string, port int) ports.InboundSpec {
+	return ports.InboundSpec{Protocol: "vless", Port: port, Settings: `{}`, StreamSettings: `{"network":"` + network + `"}`}
+}
+
+func visionService(n *domain.Node) (*Service, *memNodes) {
+	repo := newMemNodes(n)
+	svc := &Service{nodes: repo, pool: stubXUIPool{c: &stubXUIClient{}}}
+	svc.SetInboundEngine(engineOf(map[int64]domain.NodeCoreEngine{7: domain.NodeCoreXray}))
+	return svc, repo
+}
+
+func isFlowRefusal(err error) bool {
+	var coded *domain.CodedValidationError
+	return errors.As(err, &coded) && coded.Code == domain.CodeInboundFlowNetwork
+}
+
+func TestMovingAVisionInboundOffTCPIsRefusedUnlessTheFlowGoes(t *testing.T) {
+	ctx := context.Background()
+	svc, repo := visionService(visionNode("tcp", "xtls-rprx-vision"))
+	if err := svc.UpdateInboundConfig(ctx, 1, visionSpec("xhttp", 443)); !isFlowRefusal(err) {
+		t.Fatalf("err = %v", err)
+	}
+	// The form removes the flow with the same save.
+	if err := svc.UpdateInboundConfigWithoutFlow(ctx, 1, visionSpec("xhttp", 443)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.GetByID(ctx, 1); got.Flow != "" || !strings.Contains(got.StreamSettings, "xhttp") {
+		t.Fatalf("stored flow %q, stream %s", got.Flow, got.StreamSettings)
+	}
+}
+
+func TestAStoredVisionInboundOffTCPStillTakesUnrelatedEdits(t *testing.T) {
+	ctx := context.Background()
+	svc, repo := visionService(visionNode("xhttp", "xtls-rprx-vision"))
+	svc.pool = stubXUIPool{c: enableStub{&stubXUIClient{}}}
+	if err := svc.UpdateInboundConfig(ctx, 1, visionSpec("xhttp", 8443)); err != nil {
+		t.Errorf("port: %v", err)
+	}
+	n, _ := repo.GetByID(ctx, 1)
+	n.DisplayName = "renamed"
+	if err := svc.UpdateMetadata(ctx, n); err != nil {
+		t.Errorf("rename: %v", err)
+	}
+	if err := svc.SetEnabled(ctx, 1, false); err != nil {
+		t.Errorf("enable: %v", err)
+	}
+	// Another transport that cannot carry it is a new mistake.
+	if err := svc.UpdateInboundConfig(ctx, 1, visionSpec("grpc", 8443)); !isFlowRefusal(err) {
+		t.Errorf("another transport: %v", err)
+	}
+}
+
+func TestVisionIsNotAddedToAnInboundOffTCP(t *testing.T) {
+	ctx := context.Background()
+	svc, repo := visionService(visionNode("grpc", ""))
+	n, _ := repo.GetByID(ctx, 1)
+	n.Flow = "xtls-rprx-vision"
+	if err := svc.UpdateMetadata(ctx, n); !isFlowRefusal(err) {
+		t.Errorf("err = %v", err)
+	}
+	if got, _ := repo.GetByID(ctx, 1); got.Flow != "" {
+		t.Errorf("stored flow %q", got.Flow)
+	}
+}
+
+// The re-copy brings the landing's flow with its transport, so it is judged
+// with the flow it will have, not the one the listener has now.
+func TestTunnelSyncToAFlowlessXHTTPLandingIsNotRefused(t *testing.T) {
+	ctx := context.Background()
+	env := newTunnelEnv(t, nil)
+	line := env.addTunnel(t, 24443)
+	landing := env.landing(t)
+	landing.StreamSettings, landing.Flow = strings.Replace(landing.StreamSettings, `"tcp"`, `"xhttp"`, 1), ""
+	if err := env.repo.UpdateInboundConfig(ctx, landing); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.repo.UpdateMetadata(ctx, landing); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.SetInboundEngine(engineOf(map[int64]domain.NodeCoreEngine{9: domain.NodeCoreXray}))
+	if _, err := env.svc.PreviewTunnelSync(ctx, 1, line); err != nil {
+		t.Errorf("preview: %v", err)
+	}
+}

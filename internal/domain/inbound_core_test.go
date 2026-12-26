@@ -109,3 +109,53 @@ func TestInboundCoreRefusal(t *testing.T) {
 		t.Errorf("a document that does not parse is another check's to refuse: %v", err)
 	}
 }
+
+// Vision hands the connection's TLS records through, which only some transports
+// give it: elsewhere the core loads the inbound and then fails every user of it.
+// Checked against Xray 26.6.27 and sing-box 1.14.0.
+func TestInboundCoreRefusalOfVisionByTransport(t *testing.T) {
+	const vision = "xtls-rprx-vision"
+	for _, c := range []struct {
+		engine   NodeCoreEngine
+		protocol string
+		flow     string
+		settings string
+		network  string
+		refused  bool
+	}{
+		{engine: NodeCoreXray, flow: vision, network: ""},
+		{engine: NodeCoreXray, flow: vision, network: "tcp"},
+		{engine: NodeCoreXray, flow: vision, network: "raw"},
+		{engine: NodeCoreXray, flow: vision, network: "xhttp", refused: true},
+		{engine: NodeCoreXray, flow: vision, network: "grpc", refused: true},
+		{engine: NodeCoreXray, flow: vision, network: "ws", refused: true},
+		{engine: NodeCoreXray, flow: vision, network: "httpupgrade", refused: true},
+		{engine: NodeCoreXray, flow: vision, network: "xhttp", settings: `{"decryption":"none"}`, refused: true},
+		// VLESS Encryption carries Vision over every transport.
+		{engine: NodeCoreXray, flow: vision, network: "xhttp", settings: `{"decryption":"mlkem768x25519plus.native.600s.key"}`},
+		{engine: NodeCoreXray, flow: "", network: "xhttp"},
+		{engine: NodeCoreXray, protocol: "vmess", flow: vision, network: "ws"},
+		{engine: NodeCoreSingBox, flow: vision, network: "tcp"},
+		// sing-box hands HTTPUpgrade's TLS connection on as it is.
+		{engine: NodeCoreSingBox, flow: vision, network: "httpupgrade"},
+		{engine: NodeCoreSingBox, flow: vision, network: "ws", refused: true},
+		{engine: NodeCoreSingBox, flow: vision, network: "grpc", refused: true},
+		{engine: NodeCoreSingBox, flow: vision, network: "http", refused: true},
+		{engine: NodeCoreSingBox, flow: "", network: "ws"},
+	} {
+		if c.protocol == "" {
+			c.protocol = "vless"
+		}
+		n := &Node{DesiredProtocol: c.protocol, Flow: c.flow, InboundSettings: c.settings, StreamSettings: `{"network":"` + c.network + `"}`}
+		got := InboundCoreRefusal(n, c.engine)
+		switch {
+		case !c.refused && got != nil:
+			t.Errorf("%+v: refused: %v", c, got)
+		case c.refused && (got == nil || got.Code != CodeInboundFlowNetwork || got.Params["network"] != c.network || got.Params["core"] == ""):
+			t.Errorf("%+v: got %+v", c, got)
+		}
+		if alone := VisionNetworkRefusal(n, c.engine); (alone != nil) != c.refused {
+			t.Errorf("%+v: alone: %+v", c, alone)
+		}
+	}
+}

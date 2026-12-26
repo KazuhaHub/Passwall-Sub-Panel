@@ -1,6 +1,6 @@
 import type { PanelType, Server } from '@/api/servers'
-import { adaptForm, supportOf } from './coreSupport'
-import { ALPN_HY2, ALPN_TLS, type CreateProtocol, type InboundFormState, SUI_ONLY_PROTOCOLS, type VlessSecurity, defaultAlpn, serverHost } from './inboundModel'
+import { type CoreSupport, VISION, adaptForm, carriesVision, supportOf } from './coreSupport'
+import { ALPN_HY2, ALPN_TLS, type CreateProtocol, type InboundFormState, SUI_ONLY_PROTOCOLS, type VlessNetwork, type VlessSecurity, defaultAlpn, serverHost } from './inboundModel'
 import { buildSniffing, buildStreamSettings, settingsBuilderFor } from './inboundSettings'
 
 /** The panel type the form is for; a server not known yet is the original, a 3X-UI one. */
@@ -50,12 +50,34 @@ export function applyProtocolChange(prev: InboundFormState, p: CreateProtocol): 
   return { ...prev, protocol: p, vless_security: security, tls_alpn_text: alpn }
 }
 
-/** A security change moves the flow with it: REALITY wants Vision, and Vision is meaningless without REALITY. */
-export function applySecurityChange(prev: InboundFormState, next: VlessSecurity): InboundFormState {
-  let flow = prev.vless_flow
-  if (next === 'reality' && !flow) flow = 'xtls-rprx-vision'
-  else if (next !== 'reality' && flow === 'xtls-rprx-vision') flow = ''
-  return { ...prev, vless_security: next, vless_flow: flow }
+/**
+ * Takes Vision off a transport that cannot carry it, and puts back a flow the form took off once the transport
+ * carries it under the security it was on.
+ */
+export function settleFlow(f: InboundFormState, support: CoreSupport): InboundFormState {
+  const carries = carriesVision(support, f)
+  if (!carries && f.vless_flow === VISION) return { ...f, vless_flow: '', vless_flow_held: { flow: VISION, security: f.vless_security } }
+  const held = f.vless_flow_held
+  if (carries && !f.vless_flow && held?.security === f.vless_security) return { ...f, vless_flow: held.flow, vless_flow_held: undefined }
+  return f
+}
+
+export function applyNetworkChange(prev: InboundFormState, next: VlessNetwork, support: CoreSupport): InboundFormState {
+  return settleFlow({ ...prev, vless_network: next }, support)
+}
+
+/**
+ * A security change moves the flow with it: a new REALITY inbound wants Vision, and leaving REALITY drops it. An
+ * existing inbound is given no default, only back what this change took from it.
+ */
+export function applySecurityChange(prev: InboundFormState, next: VlessSecurity, support: CoreSupport): InboundFormState {
+  let { vless_flow: flow, vless_flow_held: held } = prev
+  if (next === 'reality' && !flow && !prev.stored) flow = VISION
+  else if (next !== 'reality' && flow === VISION) {
+    if (prev.stored) held = { flow, security: prev.vless_security }
+    flow = ''
+  }
+  return settleFlow({ ...prev, vless_security: next, vless_flow: flow, ...(held ? { vless_flow_held: held } : {}) }, support)
 }
 
 /**
@@ -72,12 +94,12 @@ export function applyServerChange(prev: InboundFormState, servers: Server[], nex
     out.protocol = 'vless'
     out.vless_security = 'reality'
     out.tls_alpn_text = defaultAlpn('vless')
-    if (support.core) out.vless_flow = 'xtls-rprx-vision'
+    if (support.core) out.vless_flow = VISION
   }
   if (!prev.display_name || prev.display_name === previous?.name) out.display_name = next.name
   if (!prev.region || prev.region === previous?.region) out.region = next.region ?? ''
   if (!prev.server_address || prev.server_address === previousHost) out.server_address = serverHost(next)
-  return out
+  return settleFlow(out, support)
 }
 
 /** The panel types that accept a server picked on create without leaving JSON mode. */

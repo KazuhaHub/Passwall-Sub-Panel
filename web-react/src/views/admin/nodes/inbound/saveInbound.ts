@@ -15,13 +15,19 @@ export interface PartialFailure { part: 'flow' | 'cert'; error: unknown }
  * two are separate writes that follow it; their failures are returned, not thrown, so the caller can say the
  * inbound IS saved and which part is not (they used to be swallowed after a toast).
  *
- * `flow` is a node property, not part of the inbound request: it goes through the metadata endpoint and only
+ * `flow` is a node property: a change goes through the metadata endpoint (a removal on a Passwall Node server
+ * excepted, see `clearing`) and only
  * `flow` is sent, because the server keeps every field that is empty or absent and assigns `flow` unconditionally.
  * No `sort_order`: an explicit value is a move through the order writer.
  */
 export async function saveInbound(node: Node, f: InboundFormState, support: CoreSupport, json: boolean, only?: ReadonlySet<PartialFailure['part']>): Promise<PartialFailure[]> {
   const docs = support.core ? editedDocuments(node, f, support) : inboundDocuments(f, support, json)
   const managed = f.tls_cert_mode === 'psp_managed' && f.cert_id > 0
+  // Non-VLESS protocols clear it.
+  const flow = f.protocol === 'vless' ? f.vless_flow.trim() : ''
+  // Removing a flow from a Passwall Node inbound goes with the inbound request: the server refuses a transport that
+  // cannot carry the flow still stored.
+  const clearing = !!support.core && !!node.flow && !flow
   // A retry after a partial save sends only the parts that failed: every inbound request is pushed to the upstream server, so repeating it is not free.
   if (!only) await updateInboundConfig(node.id, {
     remark: f.display_name,
@@ -35,11 +41,10 @@ export async function saveInbound(node: Node, f: InboundFormState, support: Core
     ...(support.core ? { expiry_time: f.raw_expiry_time } : {}),
     cert_source: managed ? 'psp_managed' : undefined,
     cert_id: managed ? f.cert_id : undefined,
+    ...(clearing ? { clear_flow: true } : {}),
   })
   const failed: PartialFailure[] = []
-  // Non-VLESS protocols clear it.
-  const flow = f.protocol === 'vless' ? f.vless_flow.trim() : ''
-  if ((!only || only.has('flow')) && flow !== (node.flow ?? '')) {
+  if ((!only || only.has('flow')) && !clearing && flow !== (node.flow ?? '')) {
     try { await updateNodeMetadata(node.id, { flow }) } catch (error) { failed.push({ part: 'flow', error }) }
   }
   // The update request already asks the backend to inject a managed cert before the panel update; this call
