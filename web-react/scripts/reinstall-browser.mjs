@@ -107,6 +107,10 @@ async function fixture(request, response, url) {
     // Match GetSUIRelease's read-only metadata DTO; no upstream request is made.
     // The servers page counts each server's nodes and lines from the node list; this fixture carries none.
     if (pathname === '/api/admin/nodes') return reply(response, { items: [], total: 0, page: 1, page_size: 200 });
+    // The traffic the servers list and a server's overview draw beside their own data: none in this fixture.
+    if (pathname === '/api/admin/traffic/breakdown') return reply(response, { by: 'server', period: 'day', since: '', until: '', series: [], other: { total_bytes: 0, items: [] } });
+    if (pathname === '/api/admin/traffic/servers/top') return reply(response, { items: [] });
+    if (pathname === '/api/admin/traffic/servers/history') return reply(response, { scope: 'server', period: 'day', since: '', until: '', nodes_count: 0, items: [] });
     if (pathname === '/api/admin/servers/sui-release') return reply(response, { version: 'v1.6.2' });
     // THE SERVERS PAGE READS THE PANEL'S OWN COMPATIBILITY STATE, so the fixture has
     // to answer it: a path this does not know is a throw, and the acceptance counts a
