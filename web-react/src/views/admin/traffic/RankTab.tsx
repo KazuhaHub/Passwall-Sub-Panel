@@ -86,11 +86,13 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
   // The name leads so the tree's expander sits beside it; the rank is the muted number in front, on top-level rows.
   const nodeColumns = useMemo<ColumnDef<NodeRankRow, any>[]>(() => [
     { id: 'name', header: t('traffic.node_table.name'), enableSorting: false,
-      meta: { label: t('traffic.node_table.name'), hideable: false, className: 'max-w-0 w-2/5' },
+      // No max-w-0 here: with the expander and the rank in the same cell, a cell allowed to shrink to nothing left the
+      // name no room at all on a narrow screen. The name keeps a floor and truncates past a ceiling; the frame scrolls.
+      meta: { label: t('traffic.node_table.name'), hideable: false, className: 'md:w-2/5' },
       cell: c => {
         const r = c.row.original
         return (
-          <span className="flex min-w-0 items-baseline gap-2">
+          <span className="flex max-w-80 min-w-36 items-baseline gap-2">
             {c.row.depth === 0 && <span className="w-6 shrink-0 text-muted-foreground tabular-nums">{c.row.index + 1}</span>}
             <span className={c.row.depth === 0 ? 'block truncate font-medium' : 'block truncate text-muted-foreground'} title={r.name}>{r.name}</span>
           </span>
@@ -113,9 +115,9 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
     { id: 'rank', header: t('traffic.rank_table.rank'), enableSorting: false,
       meta: { label: t('traffic.rank_table.rank'), hideable: false, className: 'w-12 text-muted-foreground tabular-nums' }, cell: c => c.row.index + 1 },
     { id: 'name', header: t('traffic.server_table.name'), enableSorting: false,
-      meta: { label: t('traffic.server_table.name'), hideable: false, className: 'max-w-0 w-2/5' },
+      meta: { label: t('traffic.server_table.name'), hideable: false, className: 'md:w-2/5' },
       cell: c => (
-        <Link to={`/admin/traffic?scope=server&server=${c.row.original.panel_id}`} className="block truncate font-medium hover:underline" title={c.row.original.name}>{c.row.original.name}</Link>
+        <Link to={`/admin/traffic?scope=server&server=${c.row.original.panel_id}`} className="block max-w-80 min-w-28 truncate font-medium hover:underline" title={c.row.original.name}>{c.row.original.name}</Link>
       ) },
     { id: 'listeners', header: t('traffic.server_table.listeners'), enableSorting: false,
       meta: { label: t('traffic.server_table.listeners'), className: 'whitespace-nowrap text-muted-foreground' },
@@ -150,10 +152,11 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
         {/* The button's wait is the query's fetching state, not isPending: that is false once data exists,
             so a refetch on a slow link would look like a click that did nothing. */}
         <AsyncButton variant="outline" icon={<IconRefresh />} pending={fetching} onClick={onRefresh}>{t('traffic.refresh')}</AsyncButton>
-        <p className="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">
-          {t('traffic.rank_note')}{scope === 'server' && <> {t('traffic.server_note')}</>}{scope === 'node' && <> {t('traffic.node_note')}</>}
-        </p>
       </div>
+      {/* Under the controls, at the table's width: beside them it wrapped into a tall narrow column. */}
+      <p className="text-xs text-muted-foreground">
+        {t('traffic.rank_note')}{scope === 'server' && <> {t('traffic.server_note')}</>}{scope === 'node' && <> {t('traffic.node_note')}</>}
+      </p>
       {scope === 'user'
         ? <DataTable tableId="admin.traffic.rankUsers" aria-label={t('traffic.tab_rank')} data={userRows} columns={userColumns} getRowId={r => String(r.user_id)} columnMenu={false} {...common} />
         : scope === 'server'
