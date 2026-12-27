@@ -21,7 +21,7 @@ export interface TrafficHistoryItem {
 }
 
 export interface TrafficHistoryResponse {
-  scope: 'all' | 'user'
+  scope: 'all' | 'user' | 'node' | 'server'
   user_id?: number
   period: TrafficHistoryPeriod
   since: string
@@ -120,14 +120,88 @@ export interface NodeTrafficRow {
   parent_node_id?: number
   parent_name?: string
   line_name?: string
+  /** Grouped reads only, on a landing with tunnel lines: the row's own figures are then the sum of `own` and `lines`. */
+  own?: TrafficFigures
+  lines?: NodeTrafficRow[]
 }
 
-export async function topNodes(limit = 20, opts: { signal?: AbortSignal } = {}) {
+/** The three figures every traffic row carries. */
+export interface TrafficFigures {
+  permanent_total_bytes: number
+  period_used_bytes: number
+  today_used_bytes: number
+}
+
+/**
+ * The node leaderboard. `grouped` folds each tunnel line under its landing (the landing then ranks by everything its
+ * users used), which is what the Traffic page shows; without it every listener is a row of its own.
+ */
+export async function topNodes(limit = 20, opts: { signal?: AbortSignal; grouped?: boolean } = {}) {
   const { data } = await client.get<{ items: NodeTrafficRow[] }>('/admin/traffic/nodes/top', {
-    params: { limit },
+    params: opts.grouped ? { limit, group: 'landing' } : { limit },
     signal: opts.signal,
   })
   return data.items
+}
+
+/** One server's traffic: what users sent through the listeners it runs (its nodes, and the tunnel lines it is the entry of). */
+export interface ServerTrafficRow extends TrafficFigures {
+  panel_id: number
+  name: string
+  nodes_count: number
+  lines_count: number
+}
+
+/** Every server, busiest this month first. */
+export async function topServers(opts: { silent?: boolean; signal?: AbortSignal } = {}) {
+  const { data } = await client.get<{ items: ServerTrafficRow[] }>('/admin/traffic/servers/top', { _skipErrorToast: opts.silent, signal: opts.signal })
+  return data.items
+}
+
+export async function serverTrafficHistory(
+  params: TrafficHistoryParams & { panel_id: number },
+  opts: { signal?: AbortSignal } = {},
+) {
+  const { data } = await client.get<TrafficHistoryResponse>('/admin/traffic/servers/history', {
+    params: withTz(params),
+    signal: opts.signal,
+  })
+  return data
+}
+
+export type TrafficBreakdownBy = 'node' | 'server'
+
+export interface TrafficBreakdownSeries {
+  /** A node id or a server id, by the read's `by`. */
+  id: number
+  name: string
+  panel_name?: string
+  tunnel_line?: boolean
+  total_bytes: number
+  items: TrafficHistoryItem[]
+}
+
+/** The node traffic trend split into its busiest series plus everything else; the series add up to the all-nodes trend. */
+export interface TrafficBreakdownResponse {
+  by: TrafficBreakdownBy
+  period: TrafficHistoryPeriod
+  since: string
+  until: string
+  series: TrafficBreakdownSeries[]
+  other: { total_bytes: number; items: TrafficHistoryItem[] }
+}
+
+export async function trafficBreakdown(
+  params: TrafficHistoryParams & { by: TrafficBreakdownBy; limit: number },
+  opts: { silent?: boolean; signal?: AbortSignal } = {},
+) {
+  const { data } = await client.get<TrafficBreakdownResponse>('/admin/traffic/breakdown', {
+    params: withTz(params),
+    // For a caller that draws it as an extra beside primary data (the servers list): see topTraffic.
+    _skipErrorToast: opts.silent,
+    signal: opts.signal,
+  })
+  return data
 }
 
 export async function nodeTrafficHistory(

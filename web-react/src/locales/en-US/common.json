@@ -301,7 +301,8 @@
     "col_date": "Date",
     "up": "Up",
     "down": "Down",
-    "total": "Total"
+    "total": "Total",
+    "split_aria": "Traffic from {{from}} to {{to}}, split into {{count}} series, {{total}} in total"
   },
   "ruleset": {
     "types": {

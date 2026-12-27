@@ -556,6 +556,11 @@ type nodeTrafficRow struct {
 	ParentNodeID int64  `json:"parent_node_id,omitempty"`
 	ParentName   string `json:"parent_name,omitempty"`
 	LineName     string `json:"line_name,omitempty"`
+	// Own and Lines are set only by ?group=landing, on a landing that has tunnel
+	// lines: the row's figures are then the sum, Own its own listener's, Lines
+	// the lines' (groupNodeRowsByLanding).
+	Own   *nodeTrafficFigures `json:"own,omitempty"`
+	Lines []nodeTrafficRow    `json:"lines,omitempty"`
 }
 
 // NodesTop returns the top-N nodes by current-month usage. N defaults to 20.
@@ -615,13 +620,7 @@ func (h *AdminTrafficHandler) NodesTop(c *gin.Context) {
 		}
 		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].PeriodUsedBytes > rows[j].PeriodUsedBytes
-	})
-	if len(rows) > n {
-		rows = rows[:n]
-	}
-	c.JSON(http.StatusOK, gin.H{"items": rows})
+	c.JSON(http.StatusOK, gin.H{"items": rankNodeRows(rows, c.Query("group") == "landing", n)})
 }
 
 // NodesHistory returns aggregate per-bucket history across all nodes (or a
