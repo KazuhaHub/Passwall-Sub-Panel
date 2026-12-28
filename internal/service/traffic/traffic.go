@@ -2370,8 +2370,10 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 	// A node with no raw sample before the split (or none at all) was not polled
 	// for longer than the raw retention: a server that was unreachable and came
 	// back, say. Its delta has nothing to start from, so its month is the kept
-	// hours of the whole month. A node that is simply younger than the split has
-	// no such hours yet and keeps "everything it ever counted", which is exact.
+	// hours of the whole month. So is a node younger than the split, once its
+	// first hours are rolled up: for it they add up to everything it counted,
+	// short only of what crossed a poll gap too long to be rolled up. A node with
+	// no hours at all this month keeps "everything it ever counted".
 	// Read once, and only when some node needs it.
 	var wholeMonth map[int64]int64
 	wholeMonthHours := func(id int64) (int64, bool) {
@@ -2379,7 +2381,10 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 			return 0, false
 		}
 		if wholeMonth == nil {
-			wholeMonth, _ = s.nodeTraffic.SumTotalsByNode(ctx, monthStart, now.Add(time.Hour))
+			var err error
+			if wholeMonth, err = s.nodeTraffic.SumTotalsByNode(ctx, monthStart, now.Add(time.Hour)); err != nil {
+				log.Warn("node report: whole-month hours unavailable", "err", err)
+			}
 			if wholeMonth == nil {
 				wholeMonth = map[int64]int64{}
 			}
