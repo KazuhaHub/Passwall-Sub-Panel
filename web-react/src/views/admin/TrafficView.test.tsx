@@ -22,7 +22,7 @@ vi.mock('react-i18next', () => ({
 
 function mount(entry = '/') {
   const router = createMemoryRouter([{ path: '/', element: <TrafficView /> }], { initialEntries: [entry] })
-  render(<RouterProvider router={router} />, { wrapper: queryWrapper(makeTestQueryClient()) })
+  return render(<RouterProvider router={router} />, { wrapper: queryWrapper(makeTestQueryClient()) })
 }
 
 beforeEach(() => vi.clearAllMocks())
@@ -156,5 +156,61 @@ describe('TrafficView', () => {
     expect(await screen.findByText('traffic.node_own')).toBeTruthy()
     expect(screen.getByText('traffic.node_line')).toBeTruthy()
     expect(screen.queryByText('hidden')).toBeNull()
+  })
+
+  it('shows a measured forward line as a part of the landing\'s own listener, beside what is left', async () => {
+    serve((url, params) => {
+      if (url === '/admin/traffic/nodes/top' && params.group === 'landing') {
+        return { items: [{
+          ...figures, node_id: 1, display_name: 'Tokyo', panel_name: 'tk', region: 'JP', tags: [], period_used_bytes: 100,
+          own: { ...figures, period_used_bytes: 100 },
+          direct: { ...figures, period_used_bytes: 70 },
+          forwards: [{ ...figures, line_id: 'a', line_name: 'via GZ', entry_panel_id: 20, entry_panel_name: 'gz-entry', period_used_bytes: 30 }],
+        }] }
+      }
+      return undefined
+    })
+    mount('/?tab=rank&scope=node')
+
+    fireEvent.click(await screen.findByRole('button', { name: /expand_row/ }))
+    // The listener is split: what is left carries the "direct" wording, not the unsplit one.
+    expect(await screen.findByText('traffic.node_direct')).toBeTruthy()
+    expect(screen.queryByText('traffic.node_own')).toBeNull()
+    const forward = screen.getByText('traffic.node_forward').closest('tr')!
+    // Measured on the entry server, which is the server the row names.
+    expect(forward.textContent).toContain('gz-entry')
+  })
+
+  it('shows what a server forwards beside its own traffic', async () => {
+    serve(url => {
+      if (url === '/admin/traffic/servers/top') {
+        return { items: [
+          { ...figures, panel_id: 20, name: 'gz-entry', nodes_count: 0, lines_count: 0, forwards_count: 2, forwarded: { period_used_bytes: 3 * 1024 ** 3, today_used_bytes: 0 } },
+          { ...figures, panel_id: 10, name: 'tk', nodes_count: 1, lines_count: 0, forwards_count: 0, forwarded: { period_used_bytes: 0, today_used_bytes: 0 } },
+        ] }
+      }
+      return undefined
+    })
+    mount('/?tab=rank&scope=server')
+
+    const entry = (await screen.findByText('gz-entry')).closest('tr')!
+    expect(entry.textContent).toContain('3.00 GB')
+    // A server that forwards nothing shows no figure there, not a zero that reads as "measured, idle".
+    expect(screen.getByText('tk').closest('tr')!.textContent).toContain('—')
+  })
+
+  it('sends the day window of the zone the history is read in, not the browser\'s', async () => {
+    // These two zones are 25 hours apart, so they are never on the same calendar day: a window built from the
+    // browser's date would send the same day for both.
+    const until = async (tz: string) => {
+      api.get.mockClear()
+      serve(() => undefined)
+      const view = mount(`/?scope=node&tz=${tz}`)
+      await waitFor(() => expect(api.get.mock.calls.some(([u]) => u === '/admin/traffic/nodes/history')).toBe(true))
+      const sent = api.get.mock.calls.find(([u]) => u === '/admin/traffic/nodes/history')![1].params.until as string
+      view.unmount()
+      return sent
+    }
+    expect(await until('Pacific/Kiritimati')).not.toBe(await until('Pacific/Pago_Pago'))
   })
 })

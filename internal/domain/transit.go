@@ -83,6 +83,14 @@ type TransitForward struct {
 	LastCounterEpoch uint64
 }
 
+// ForwardTrafficSum is what one entry server relayed for one managed forward
+// over some window. A line whose entry was changed has one sum per entry.
+type ForwardTrafficSum struct {
+	ForwardID    int64
+	EntryPanelID int64
+	TotalBytes   int64
+}
+
 // ValidateManagedRelays checks the managed lines of one landing node: an entry
 // on another server, a dialable address and an explicit port. Entry-server
 // existence, its kind and port collisions are checked by the node service,

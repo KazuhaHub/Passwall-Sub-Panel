@@ -3,6 +3,7 @@ package traffic
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 )
@@ -79,5 +80,40 @@ func TestNodesBreakdownHistoryOmitsIdleGroups(t *testing.T) {
 	}
 	if len(rep.Series) != 1 || rep.Series[0].Key != 10 || rep.OtherTotalBytes != 0 {
 		t.Fatalf("series = %+v other = %d, want only group 10 and no other", rep.Series, rep.OtherTotalBytes)
+	}
+}
+
+// A node's month must not depend on a raw sample from before the month began:
+// raw samples are pruned after a week, so from the 8th that baseline is gone
+// and the month used to read as the node's whole lifetime. The older part of
+// the month comes from the hourly rows, which are kept.
+func TestNodeReportForNodesMonthSurvivesTheRawPrune(t *testing.T) {
+	now := time.Now().UTC()
+	// The service reads the month in the panel's zone, which this test does not
+	// set: the margins below (days, not hours) hold in any zone.
+	if now.Day() <= 5 {
+		t.Skip("the month is younger than the raw window: the hourly part is not used yet")
+	}
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	repo := &fakeNodeTrafficRepo{
+		// Everything older than a week is pruned: no sample before the month.
+		snapshots: []*domain.NodeTrafficSnapshot{
+			{NodeID: 1, TotalBytes: 1000, CapturedAt: now.Add(-72 * time.Hour)},
+			{NodeID: 1, TotalBytes: 1100, CapturedAt: now},
+		},
+		hourlyByNode: map[int64][]domain.HourlyTraffic{1: {
+			{BucketStart: monthStart.Add(24 * time.Hour), TotalBytes: 40},
+			{BucketStart: monthStart.Add(-48 * time.Hour), TotalBytes: 7000}, // last month
+		}},
+	}
+	svc := New(nil, nil, nil, nil, repo, nil, nil)
+
+	got := svc.NodeReportForNodes(context.Background(), []*domain.Node{{ID: 1, LifetimeTotalBytes: 9000}})[1]
+
+	if got.PeriodUsedBytes != 140 {
+		t.Fatalf("month = %d, want 140 (40 from the kept hours + 100 since the last raw sample before them)", got.PeriodUsedBytes)
+	}
+	if got.PermanentTotalBytes != 9000 {
+		t.Fatalf("lifetime = %d", got.PermanentTotalBytes)
 	}
 }

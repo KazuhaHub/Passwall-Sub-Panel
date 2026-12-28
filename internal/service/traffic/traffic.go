@@ -2327,6 +2327,14 @@ type NodeReport struct {
 // node rows; this does ONE LatestForNodes + TWO LastBeforeForNodes
 // (today + month) regardless of how many nodes are in the slice.
 // Pre-fix the dashboard ran 3 SELECTs per node serially.
+//
+// The month cannot be "latest minus the last raw sample before the 1st": raw
+// samples are pruned after a week, so from the 8th that sample is gone and the
+// month read as the node's whole lifetime. Once the month is older than
+// nodeMonthRawDays, the part of it before that many days ago is summed from
+// the hourly rows (kept for the history retention, and long since rolled up),
+// and only the recent part is a raw delta. If the hourly read fails the old
+// calculation stands.
 func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) map[int64]*NodeReport {
 	out := make(map[int64]*NodeReport, len(nodes))
 	if len(nodes) == 0 || s.nodeTraffic == nil {
@@ -2346,7 +2354,14 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	todayBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, todayStart)
-	monthBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, monthStart)
+	rawFrom := monthStart
+	var monthHours map[int64]int64
+	if split := todayStart.AddDate(0, 0, -nodeMonthRawDays); monthStart.Before(split) {
+		if hours, err := s.nodeTraffic.SumTotalsByNode(ctx, monthStart, split); err == nil {
+			rawFrom, monthHours = split, hours
+		}
+	}
+	monthBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, rawFrom)
 	for _, n := range nodes {
 		report := &NodeReport{NodeID: n.ID, PermanentTotalBytes: n.LifetimeTotalBytes}
 		l := latest[n.ID]
@@ -2367,10 +2382,17 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 		} else {
 			report.PeriodUsedBytes = l.TotalBytes
 		}
+		report.PeriodUsedBytes += monthHours[n.ID]
 		out[n.ID] = report
 	}
 	return out
 }
+
+// nodeMonthRawDays is how many whole days back a node's month is still read
+// from raw samples. It is well inside the raw retention (a week), so the sample
+// the delta starts from exists, and far enough back that every hour before it
+// has been rolled up.
+const nodeMonthRawDays = 2
 
 // NodeReportFor returns the lifetime / current-period / today usage for one
 // node. Lifetime comes from the monotonic node counter; today / period are

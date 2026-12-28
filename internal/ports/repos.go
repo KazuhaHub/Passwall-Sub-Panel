@@ -2461,6 +2461,12 @@ type TransitRepo interface {
 	SetApplied(ctx context.Context, id int64, applied domain.ManagedForward, at time.Time) (bool, error)
 	ClearApplied(ctx context.Context, id int64) (bool, error)
 	RecordCounters(ctx context.Context, id int64, up, down int64, epoch uint64) error
+	// SumForwardTrafficSince is the bytes relayed, both directions, in the
+	// hours starting at or after since: one sum per forward and entry server.
+	SumForwardTrafficSince(ctx context.Context, since time.Time) ([]domain.ForwardTrafficSum, error)
+	// PruneForwardHourlyBefore deletes the forwards' hourly traffic before
+	// cutoff; their lifetime totals stay.
+	PruneForwardHourlyBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 // TransitProbeRepo stores the probe windows entry servers report for their

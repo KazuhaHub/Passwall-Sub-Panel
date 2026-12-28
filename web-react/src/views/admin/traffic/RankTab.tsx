@@ -15,13 +15,15 @@ export const RANK_LIMITS = [10, 20, 50] as const
 const NUM = 'whitespace-nowrap tabular-nums'
 
 /**
- * A row of the node rank. A landing with tunnel lines is a parent whose figures are the sum; under it come its own
- * listener (everything that reaches the landing directly or through a forwarded line, which the listener cannot tell
- * apart) and one row per tunnel line. Every other row has no parts.
+ * A row of the node rank. A landing with tunnel lines or measured forward lines is a parent; under it come its own
+ * listener and one row per tunnel line, which together are the parent's figures. The listener counts everything that
+ * reaches the landing directly or through a forwarded line. Where an entry server measures a forward line, the
+ * listener's row is split instead: one row per measured forward line, and one for what is left (direct use and the
+ * lines nothing measures). Every other row has no parts.
  */
 interface NodeRankRow extends TrafficFigures {
   id: string
-  kind: 'node' | 'own' | 'line' | 'orphan-line'
+  kind: 'node' | 'own' | 'forward' | 'line' | 'orphan-line'
   name: string
   panel: string
   region: string
@@ -37,10 +39,15 @@ function nodeRankRows(rows: readonly NodeTrafficRow[], t: (k: string, o?: Record
         name: t('traffic.node_tunnel_line', { parent: r.parent_name ?? `#${r.parent_node_id ?? 0}`, line: r.line_name ?? '' }) }
     }
     const row: NodeRankRow = { ...figures(r), id: String(r.node_id), kind: 'node', name: r.display_name, panel: r.panel_name, region: r.region }
-    if (r.own && r.lines?.length) {
+    if (r.own && (r.lines?.length || r.forwards?.length)) {
+      const split = r.direct && r.forwards?.length
       row.parts = [
-        { ...figures(r.own), id: `${r.node_id}:own`, kind: 'own', name: t('traffic.node_own'), panel: r.panel_name, region: '' },
-        ...r.lines.map(l => ({ ...figures(l), id: String(l.node_id), kind: 'line' as const, name: t('traffic.node_line', { line: l.line_name ?? '' }), panel: l.panel_name, region: '' })),
+        split
+          ? { ...figures(r.direct!), id: `${r.node_id}:own`, kind: 'own', name: t('traffic.node_direct'), panel: r.panel_name, region: '' }
+          : { ...figures(r.own), id: `${r.node_id}:own`, kind: 'own', name: t('traffic.node_own'), panel: r.panel_name, region: '' },
+        // A forward line is measured on its entry server, so that is the server its row names.
+        ...(r.forwards ?? []).map(f => ({ ...figures(f), id: `${r.node_id}:fwd:${f.line_id}`, kind: 'forward' as const, name: t('traffic.node_forward', { line: f.line_name }), panel: f.entry_panel_name, region: '' })),
+        ...(r.lines ?? []).map(l => ({ ...figures(l), id: String(l.node_id), kind: 'line' as const, name: t('traffic.node_line', { line: l.line_name ?? '' }), panel: l.panel_name, region: '' })),
       ]
     }
     return row
@@ -92,8 +99,11 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
       cell: c => {
         const r = c.row.original
         return (
-          <span className="flex max-w-80 min-w-36 items-baseline gap-2">
-            {c.row.depth === 0 && <span className="w-6 shrink-0 text-muted-foreground tabular-nums">{c.row.index + 1}</span>}
+          <span className="flex max-w-80 min-w-36 items-baseline gap-2 xl:max-w-136">
+            {/* A part has no rank number; the spacer keeps its name to the right of the landing's, not left of it. */}
+            {c.row.depth === 0
+              ? <span className="w-6 shrink-0 text-muted-foreground tabular-nums">{c.row.index + 1}</span>
+              : <span className="w-3 shrink-0" aria-hidden />}
             <span className={c.row.depth === 0 ? 'block truncate font-medium' : 'block truncate text-muted-foreground'} title={r.name}>{r.name}</span>
           </span>
         )
@@ -117,7 +127,7 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
     { id: 'name', header: t('traffic.server_table.name'), enableSorting: false,
       meta: { label: t('traffic.server_table.name'), hideable: false, className: 'md:w-2/5' },
       cell: c => (
-        <Link to={`/admin/traffic?scope=server&server=${c.row.original.panel_id}`} className="block max-w-80 min-w-28 truncate font-medium hover:underline" title={c.row.original.name}>{c.row.original.name}</Link>
+        <Link to={`/admin/traffic?scope=server&server=${c.row.original.panel_id}`} className="block max-w-80 min-w-28 truncate font-medium hover:underline xl:max-w-136" title={c.row.original.name}>{c.row.original.name}</Link>
       ) },
     { id: 'listeners', header: t('traffic.server_table.listeners'), enableSorting: false,
       meta: { label: t('traffic.server_table.listeners'), className: 'whitespace-nowrap text-muted-foreground' },
@@ -126,6 +136,17 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
         return r.lines_count > 0
           ? t('traffic.server_table.listeners_with_lines', { nodes: r.nodes_count, lines: r.lines_count })
           : t('traffic.server_table.listeners_nodes', { nodes: r.nodes_count })
+      } },
+    // What the server relayed for other servers' nodes, this month. Beside its own figures, not in them: the landing
+    // servers count those bytes. A server that is no forward's entry and relayed nothing has nothing measured here,
+    // so a dash, not a zero.
+    { id: 'forwarded', header: t('traffic.server_table.forwarded'), enableSorting: false,
+      meta: { label: t('traffic.server_table.forwarded'), align: 'right', className: `${NUM} text-muted-foreground` },
+      cell: c => {
+        const r = c.row.original
+        const f = r.forwarded
+        if (!f || (!r.forwards_count && !f.period_used_bytes && !f.today_used_bytes)) return '—'
+        return <span title={t('traffic.server_table.forwarded_title', { count: r.forwards_count ?? 0, today: bytesToHuman(f.today_used_bytes) })}>{bytesToHuman(f.period_used_bytes)}</span>
       } },
     { id: 'period', header: t('traffic.node_table.month_used'), enableSorting: false,
       meta: { label: t('traffic.node_table.month_used'), align: 'right', className: NUM }, cell: c => bytesToHuman(c.row.original.period_used_bytes) },
@@ -155,7 +176,7 @@ export function RankTab({ scope, userRows, nodeRows, serverRows, limit, onLimit,
       </div>
       {/* Under the controls, at the table's width: beside them it wrapped into a tall narrow column. */}
       <p className="text-xs text-muted-foreground">
-        {t('traffic.rank_note')}{scope === 'server' && <> {t('traffic.server_note')}</>}{scope === 'node' && <> {t('traffic.node_note')}</>}
+        {t('traffic.rank_note')}{scope === 'server' && <> {t('traffic.server_note')} {t('traffic.server_forwarded_note')}</>}{scope === 'node' && <> {t('traffic.node_note')}</>}
       </p>
       {scope === 'user'
         ? <DataTable tableId="admin.traffic.rankUsers" aria-label={t('traffic.tab_rank')} data={userRows} columns={userColumns} getRowId={r => String(r.user_id)} columnMenu={false} {...common} />

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,8 +26,17 @@ import (
 // server that runs its hidden listener, and a line that is merely forwarded
 // (直接转发, an external entry, a CDN) is indistinguishable from direct use of
 // the landing's listener and counts there. Nothing is counted twice, and a
-// server that only relays (forwards, or is a tunnel's exit) shows none of what
-// it relays. The pages say so next to the figures.
+// server that only relays (forwards, or is a tunnel's exit) has none of what
+// it relays in its own figures.
+//
+// A managed forward (the entry is a Passwall Node server) is the one forwarded
+// line that IS measured: its entry reports the bytes it relayed. That figure is
+// a second reading of bytes the landing's listener already counted, so it is
+// only ever shown as a part of that listener or beside a server's own figures
+// (what the server forwarded), never added to a total. The two readings differ
+// a little: the entry counts bytes on the wire, handshakes and refused
+// connections included, the landing counts the payload. An external entry and
+// a CDN line stay unmeasured. The pages say all this next to the figures.
 
 // nodeTrafficFigures are the three figures every traffic row carries.
 type nodeTrafficFigures struct {
@@ -35,12 +45,125 @@ type nodeTrafficFigures struct {
 	TodayUsedBytes      int64 `json:"today_used_bytes"`
 }
 
+// forwardTrafficRow is one managed forward line of a landing, as measured on
+// its entry server.
+type forwardTrafficRow struct {
+	LineID         string `json:"line_id"`
+	LineName       string `json:"line_name"`
+	EntryPanelID   int64  `json:"entry_panel_id"`
+	EntryPanelName string `json:"entry_panel_name"`
+	nodeTrafficFigures
+}
+
+// forwardUsage is what the entries relayed: the counter row of each forward
+// (its lifetime totals) and its bytes since today's and this month's start.
+type forwardUsage struct {
+	rows         []domain.TransitForward
+	today, month []domain.ForwardTrafficSum
+}
+
+// byForward and byEntry total the sums per line and per entry server. A line
+// whose entry was changed has a sum per entry: the line's figure is all of
+// them, and each entry keeps what it relayed itself.
+func byForward(sums []domain.ForwardTrafficSum) map[int64]int64 {
+	out := make(map[int64]int64, len(sums))
+	for _, s := range sums {
+		out[s.ForwardID] += s.TotalBytes
+	}
+	return out
+}
+
+func byEntry(sums []domain.ForwardTrafficSum) map[int64]int64 {
+	out := make(map[int64]int64, len(sums))
+	for _, s := range sums {
+		out[s.EntryPanelID] += s.TotalBytes
+	}
+	return out
+}
+
+// forwardUsage reads the forward counters of the given nodes' managed lines.
+// Today and this month start in the panel's zone, like a listener's.
+func (h *AdminTrafficHandler) forwardUsage(ctx context.Context, nodes []*domain.Node) (forwardUsage, error) {
+	var usage forwardUsage
+	if h.forwards == nil {
+		return usage, nil
+	}
+	var ids []int64
+	for _, n := range nodes {
+		for _, line := range n.Relays {
+			if line.Managed() {
+				ids = append(ids, n.ID)
+				break
+			}
+		}
+	}
+	var err error
+	if len(ids) > 0 {
+		if usage.rows, err = h.forwards.ListByNodes(ctx, ids); err != nil {
+			return usage, err
+		}
+	}
+	// The sums are read even with no managed line left: what an entry relayed
+	// this month for a line since deleted is still what it relayed.
+	now := time.Now().In(paneltz.Location(ctx, h.settings))
+	if usage.today, err = h.forwards.SumForwardTrafficSince(ctx, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())); err != nil {
+		return usage, err
+	}
+	if usage.month, err = h.forwards.SumForwardTrafficSince(ctx, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())); err != nil {
+		return usage, err
+	}
+	return usage, nil
+}
+
+// forwardLinesByLanding turns the counters into each landing's forward lines,
+// busiest this month first. A counter row whose line is gone, or is no longer a
+// managed forward (it became a tunnel line), is not a line; a managed line
+// without a counter row (never synced) is left out rather than shown as zero.
+func forwardLinesByLanding(nodes []*domain.Node, usage forwardUsage, panelNames map[int64]string) map[int64][]forwardTrafficRow {
+	type lineKey struct {
+		node  int64
+		relay string
+	}
+	counters := make(map[lineKey]domain.TransitForward, len(usage.rows))
+	for _, row := range usage.rows {
+		counters[lineKey{row.NodeID, row.RelayID}] = row
+	}
+	today, month := byForward(usage.today), byForward(usage.month)
+	out := map[int64][]forwardTrafficRow{}
+	for _, n := range nodes {
+		if n.IsTunnelChild() {
+			continue
+		}
+		for _, line := range n.Relays {
+			counter, counted := counters[lineKey{n.ID, line.ID}]
+			if !line.Managed() || !counted {
+				continue
+			}
+			out[n.ID] = append(out[n.ID], forwardTrafficRow{
+				LineID: line.ID, LineName: firstNonEmptyText(line.Name, line.Address, line.ID),
+				EntryPanelID: line.EntryPanelID, EntryPanelName: panelNames[line.EntryPanelID],
+				nodeTrafficFigures: nodeTrafficFigures{
+					PermanentTotalBytes: counter.UpBytes + counter.DownBytes,
+					PeriodUsedBytes:     month[counter.ID],
+					TodayUsedBytes:      today[counter.ID],
+				},
+			})
+		}
+		lines := out[n.ID]
+		sort.SliceStable(lines, func(a, b int) bool { return lines[a].PeriodUsedBytes > lines[b].PeriodUsedBytes })
+	}
+	return out
+}
+
 // groupNodeRowsByLanding folds each tunnel line's row under its landing's. The
 // landing's figures become the sum (what users of that node used, however they
 // reached it), Own keeps its own listener's, Lines the tunnel lines' busiest
-// first. A landing with no tunnel line is left as it is, and a line whose
-// landing is not among the rows stays a row of its own rather than vanish.
-func groupNodeRowsByLanding(rows []nodeTrafficRow) []nodeTrafficRow {
+// first. forwards are each landing's measured forward lines: they split Own
+// into themselves and Direct (what is left, never below zero) and add nothing
+// to the sum. A landing with neither kind of line is left as it is, and a
+// tunnel line whose landing is not among the rows stays a row of its own rather
+// than vanish.
+func groupNodeRowsByLanding(rows []nodeTrafficRow, forwards map[int64][]forwardTrafficRow) []nodeTrafficRow {
 	lines := map[int64][]nodeTrafficRow{}
 	landings := map[int64]bool{}
 	for _, r := range rows {
@@ -57,8 +180,8 @@ func groupNodeRowsByLanding(rows []nodeTrafficRow) []nodeTrafficRow {
 		out = append(out, r)
 	}
 	for i := range out {
-		mine := lines[out[i].NodeID]
-		if out[i].TunnelLine || len(mine) == 0 {
+		mine, forwarded := lines[out[i].NodeID], forwards[out[i].NodeID]
+		if out[i].TunnelLine || len(mine)+len(forwarded) == 0 {
 			continue
 		}
 		sort.SliceStable(mine, func(a, b int) bool { return mine[a].PeriodUsedBytes > mine[b].PeriodUsedBytes })
@@ -73,6 +196,18 @@ func groupNodeRowsByLanding(rows []nodeTrafficRow) []nodeTrafficRow {
 			out[i].TodayUsedBytes += l.TodayUsedBytes
 		}
 		out[i].Lines = mine
+		if len(forwarded) > 0 {
+			direct := *out[i].Own
+			for _, f := range forwarded {
+				direct.PermanentTotalBytes -= f.PermanentTotalBytes
+				direct.PeriodUsedBytes -= f.PeriodUsedBytes
+				direct.TodayUsedBytes -= f.TodayUsedBytes
+			}
+			direct.PermanentTotalBytes = max(direct.PermanentTotalBytes, 0)
+			direct.PeriodUsedBytes = max(direct.PeriodUsedBytes, 0)
+			direct.TodayUsedBytes = max(direct.TodayUsedBytes, 0)
+			out[i].Forwards, out[i].Direct = forwarded, &direct
+		}
 	}
 	return out
 }
@@ -82,9 +217,9 @@ func groupNodeRowsByLanding(rows []nodeTrafficRow) []nodeTrafficRow {
 // so a landing ranks by everything its users used and its lines cannot be cut
 // away from it; without, every listener is a row of its own (the endpoint's
 // shape before grouping existed, kept for API callers).
-func rankNodeRows(rows []nodeTrafficRow, grouped bool, n int) []nodeTrafficRow {
+func rankNodeRows(rows []nodeTrafficRow, forwards map[int64][]forwardTrafficRow, grouped bool, n int) []nodeTrafficRow {
 	if grouped {
-		rows = groupNodeRowsByLanding(rows)
+		rows = groupNodeRowsByLanding(rows, forwards)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].PeriodUsedBytes > rows[j].PeriodUsedBytes })
 	if len(rows) > n {
@@ -114,12 +249,25 @@ type serverTrafficRow struct {
 	NodesCount int `json:"nodes_count"`
 	LinesCount int `json:"lines_count"`
 	nodeTrafficFigures
+	// ForwardsCount is the forward lines of other servers' nodes this server is
+	// now the entry of, Forwarded what it relayed for forward lines this month
+	// and today (a line since moved or deleted included). Those bytes are in the
+	// landing servers' figures already, so they are beside this server's own,
+	// never in them. There is no all-time figure: a line's lifetime total is not
+	// kept per entry.
+	ForwardsCount int              `json:"forwards_count"`
+	Forwarded     forwardedFigures `json:"forwarded"`
+}
+
+type forwardedFigures struct {
+	PeriodUsedBytes int64 `json:"period_used_bytes"`
+	TodayUsedBytes  int64 `json:"today_used_bytes"`
 }
 
 // serverTrafficRows sums the node reports per server, busiest this month
 // first. Every server in names gets a row, an idle one with zeros: the page
 // lists servers, and a missing row would read as "not a server".
-func serverTrafficRows(nodes []*domain.Node, reports map[int64]*traffic.NodeReport, names map[int64]string) []serverTrafficRow {
+func serverTrafficRows(nodes []*domain.Node, reports map[int64]*traffic.NodeReport, names map[int64]string, forwards map[int64][]forwardTrafficRow, usage forwardUsage) []serverTrafficRow {
 	byPanel := map[int64]*serverTrafficRow{}
 	row := func(id int64) *serverTrafficRow {
 		r := byPanel[id]
@@ -146,6 +294,25 @@ func serverTrafficRows(nodes []*domain.Node, reports map[int64]*traffic.NodeRepo
 			r.PermanentTotalBytes += rep.PermanentTotalBytes
 			r.PeriodUsedBytes += rep.PeriodUsedBytes
 			r.TodayUsedBytes += rep.TodayUsedBytes
+		}
+	}
+	for _, lines := range forwards {
+		for _, f := range lines {
+			// An entry that is no longer a server gets no row of its own.
+			if _, known := names[f.EntryPanelID]; !known {
+				continue
+			}
+			row(f.EntryPanelID).ForwardsCount++
+		}
+	}
+	for id, bytes := range byEntry(usage.month) {
+		if _, known := names[id]; known {
+			row(id).Forwarded.PeriodUsedBytes = bytes
+		}
+	}
+	for id, bytes := range byEntry(usage.today) {
+		if _, known := names[id]; known {
+			row(id).Forwarded.TodayUsedBytes = bytes
 		}
 	}
 	out := make([]serverTrafficRow, 0, len(byPanel))
@@ -199,8 +366,13 @@ func (h *AdminTrafficHandler) ServersTop(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
+	usage, err := h.forwardUsage(c.Request.Context(), real)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
 	reports := h.traffic.NodeReportForNodes(c.Request.Context(), real)
-	c.JSON(http.StatusOK, gin.H{"items": serverTrafficRows(real, reports, names)})
+	c.JSON(http.StatusOK, gin.H{"items": serverTrafficRows(real, reports, names, forwardLinesByLanding(real, usage, names), usage)})
 }
 
 // ServersHistory is one server's traffic over time: its listeners' hours

@@ -1009,13 +1009,18 @@
     "scope_server": "By server",
     "node_own": "Direct and forwarded lines",
     "node_line": "Tunnel line {{line}}",
-    "node_note": "A node with tunnel lines can be expanded: each tunnel line is counted separately, while direct use and forwarded lines share the node's own listener and cannot be told apart.",
+    "node_direct": "Direct and other lines",
+    "node_forward": "Forward line {{line}}",
+    "node_note": "Expand a node to see its lines. A tunnel line is counted separately and is part of the node's total. A forward line through a Passwall Node entry is measured on that entry (bytes on the wire, so slightly higher) and is a part of the node's own listener, not added to the total. Everything else on that listener is one row: direct use, external entries and CDN lines, which cannot be measured, and lines since removed.",
     "server_note": "A server's traffic is what users sent through the listeners on it: a tunnel line counts on its entry server, a forwarded line on the landing server. A server that only forwards, or is only a tunnel's exit, shows none of the traffic passing through it.",
+    "server_forwarded_note": "What a server relayed for forward lines is under Forwarded, beside its own figures and not part of them.",
     "server_table": {
       "name": "Server",
       "listeners": "Listeners",
       "listeners_nodes": "Nodes: {{nodes}}",
-      "listeners_with_lines": "Nodes: {{nodes}} · tunnel lines: {{lines}}"
+      "listeners_with_lines": "Nodes: {{nodes}} · tunnel lines: {{lines}}",
+      "forwarded": "Forwarded this month",
+      "forwarded_title": "Forward lines now: {{count}} · today {{today}}"
     }
   },
   "templates": {

@@ -1750,6 +1750,7 @@ var schemaModels = []any{
 	&legalDocumentRow{},
 	&legalConsentRow{},
 	&transitForwardRow{},
+	&transitForwardHourlyRow{},
 	&transitLinkRow{},
 	&transitProbeRow{},
 	&transitFrontRow{},

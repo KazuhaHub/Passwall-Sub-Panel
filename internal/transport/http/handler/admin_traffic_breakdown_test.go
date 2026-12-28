@@ -21,7 +21,7 @@ func TestGroupNodeRowsByLandingFoldsTunnelLinesUnderTheirLanding(t *testing.T) {
 		{NodeID: 13, TunnelLine: true, ParentNodeID: 404, LineName: "orphan", PeriodUsedBytes: 3},
 	}
 
-	got := groupNodeRowsByLanding(rows)
+	got := groupNodeRowsByLanding(rows, nil)
 
 	if len(got) != 3 {
 		t.Fatalf("rows = %d, want 3 (two landings and the line whose landing is gone)", len(got))
@@ -70,7 +70,7 @@ func TestServerTrafficRowsSumListenersPerServer(t *testing.T) {
 	}
 	names := map[int64]string{10: "entry", 20: "landing", 30: "idle"}
 
-	got := serverTrafficRows(nodes, reports, names)
+	got := serverTrafficRows(nodes, reports, names, nil, forwardUsage{})
 
 	if len(got) != 3 || got[0].PanelID != 10 || got[1].PanelID != 20 || got[2].PanelID != 30 {
 		t.Fatalf("rows = %+v, want servers 10, 20, 30 by period usage", got)
@@ -131,12 +131,12 @@ func TestRankNodeRowsGroupsBeforeTheCut(t *testing.T) {
 		{NodeID: 3, DisplayName: "middle", PeriodUsedBytes: 50},
 		{NodeID: 11, TunnelLine: true, ParentNodeID: 1, PeriodUsedBytes: 500},
 	}
-	got := rankNodeRows(rows, true, 2)
+	got := rankNodeRows(rows, nil, true, 2)
 	if len(got) != 2 || got[0].NodeID != 1 || got[0].PeriodUsedBytes != 501 || len(got[0].Lines) != 1 || got[1].NodeID != 2 {
 		t.Fatalf("grouped top 2 = %+v, want the landing (501, with its line) then busy", got)
 	}
 	// Ungrouped, every listener is a row and the line ranks by itself.
-	flat := rankNodeRows(rows, false, 2)
+	flat := rankNodeRows(rows, nil, false, 2)
 	if len(flat) != 2 || flat[0].NodeID != 11 || flat[1].NodeID != 2 {
 		t.Fatalf("flat top 2 = %+v, want the line then busy", flat)
 	}
@@ -161,5 +161,116 @@ func TestBreakdownWindowAllowed(t *testing.T) {
 	}
 	if err := breakdownWindowAllowed(traffic.HistoryDay, day("2026-01-01"), day("2026-12-31")); err != nil {
 		t.Fatalf("a year by day refused: %v", err)
+	}
+}
+
+// A managed forward is measured on its entry server, so it can be shown as a
+// line of its landing. Only a line that is still a managed forward of that node
+// and has a counter row is one; a tunnel line (its listener is a row already)
+// and an external entry (nothing measures it) are not.
+func TestForwardLinesByLanding(t *testing.T) {
+	nodes := []*domain.Node{
+		{ID: 1, PanelID: 10, Relays: []domain.RelayLine{
+			{ID: "a", Name: "via 广州", EntryPanelID: 20},
+			{ID: "b", Address: "b.example.com", EntryPanelID: 30},
+			{ID: "t", Name: "tunnel", EntryPanelID: 20, Mode: domain.RelayModeTunnel},
+			{ID: "x", Name: "external"},
+			{ID: "new", Name: "never confirmed", EntryPanelID: 20},
+		}},
+		{ID: 2, PanelID: 10},
+	}
+	usage := forwardUsage{
+		rows: []domain.TransitForward{
+			{ID: 101, NodeID: 1, RelayID: "a", UpBytes: 400, DownBytes: 600},
+			{ID: 102, NodeID: 1, RelayID: "b", UpBytes: 1, DownBytes: 2},
+			{ID: 103, NodeID: 1, RelayID: "deleted-line", UpBytes: 9, DownBytes: 9},
+			{ID: 104, NodeID: 1, RelayID: "t", UpBytes: 9, DownBytes: 9},
+		},
+		// 101 was moved from entry 30 to 20 this month: the line's figure is both.
+		today: []domain.ForwardTrafficSum{{ForwardID: 101, EntryPanelID: 20, TotalBytes: 10}},
+		month: []domain.ForwardTrafficSum{{ForwardID: 101, EntryPanelID: 20, TotalBytes: 60}, {ForwardID: 101, EntryPanelID: 30, TotalBytes: 40}, {ForwardID: 102, EntryPanelID: 30, TotalBytes: 3}},
+	}
+
+	got := forwardLinesByLanding(nodes, usage, map[int64]string{20: "广州入口"})
+
+	lines := got[1]
+	if len(got) != 1 || len(lines) != 2 {
+		t.Fatalf("got %+v, want two forward lines under node 1 only", got)
+	}
+	if lines[0].LineID != "a" || lines[0].LineName != "via 广州" || lines[0].EntryPanelID != 20 || lines[0].EntryPanelName != "广州入口" ||
+		lines[0].PermanentTotalBytes != 1000 || lines[0].PeriodUsedBytes != 100 || lines[0].TodayUsedBytes != 10 {
+		t.Fatalf("first line = %+v", lines[0])
+	}
+	if lines[1].LineID != "b" || lines[1].LineName != "b.example.com" || lines[1].EntryPanelName != "" || lines[1].PeriodUsedBytes != 3 {
+		t.Fatalf("second line = %+v", lines[1])
+	}
+}
+
+// With forward lines known, the landing's own listener splits into them and
+// what is left (direct use, external and CDN lines). The landing's total is
+// still its listener plus its tunnel lines: a forward's bytes ARE the
+// listener's, so adding them would count them twice. What is left never goes
+// below zero: the entry counts the bytes on the wire, the landing the payload.
+func TestGroupNodeRowsByLandingSplitsTheListenerByForwardLine(t *testing.T) {
+	rows := []nodeTrafficRow{
+		{NodeID: 1, PermanentTotalBytes: 1000, PeriodUsedBytes: 100, TodayUsedBytes: 10},
+		{NodeID: 11, TunnelLine: true, ParentNodeID: 1, PermanentTotalBytes: 500, PeriodUsedBytes: 50, TodayUsedBytes: 5},
+		{NodeID: 2, PermanentTotalBytes: 80, PeriodUsedBytes: 8, TodayUsedBytes: 1},
+	}
+	forwards := map[int64][]forwardTrafficRow{
+		1: {{LineID: "a", nodeTrafficFigures: nodeTrafficFigures{PermanentTotalBytes: 300, PeriodUsedBytes: 30, TodayUsedBytes: 12}}},
+		2: {{LineID: "b", nodeTrafficFigures: nodeTrafficFigures{PermanentTotalBytes: 10, PeriodUsedBytes: 1}}},
+	}
+
+	got := groupNodeRowsByLanding(rows, forwards)
+
+	if len(got) != 2 {
+		t.Fatalf("rows = %+v", got)
+	}
+	one, two := got[0], got[1]
+	if one.PeriodUsedBytes != 150 || one.PermanentTotalBytes != 1500 || one.TodayUsedBytes != 15 {
+		t.Fatalf("node 1 totals = %+v, want listener + tunnel line, forwards not added", one)
+	}
+	if one.Own == nil || one.Own.PeriodUsedBytes != 100 || len(one.Forwards) != 1 || len(one.Lines) != 1 {
+		t.Fatalf("node 1 parts = %+v", one)
+	}
+	if one.Direct == nil || one.Direct.PermanentTotalBytes != 700 || one.Direct.PeriodUsedBytes != 70 || one.Direct.TodayUsedBytes != 0 {
+		t.Fatalf("node 1 direct = %+v, want 700/70/0 (today clamped: 10 - 12)", one.Direct)
+	}
+	// A landing with forward lines and no tunnel line is expandable too.
+	if two.Own == nil || two.Direct == nil || two.Direct.PeriodUsedBytes != 7 || len(two.Forwards) != 1 || two.PeriodUsedBytes != 8 {
+		t.Fatalf("node 2 = %+v", two)
+	}
+}
+
+// What an entry server forwards is shown beside its own traffic, never inside
+// it: those bytes are already counted on the landing's server.
+func TestServerTrafficRowsCarryWhatTheServerForwards(t *testing.T) {
+	nodes := []*domain.Node{{ID: 1, PanelID: 10}}
+	reports := map[int64]*traffic.NodeReport{1: {NodeID: 1, PermanentTotalBytes: 1000, PeriodUsedBytes: 100, TodayUsedBytes: 10}}
+	forwards := map[int64][]forwardTrafficRow{1: {
+		{LineID: "a", EntryPanelID: 20},
+		{LineID: "b", EntryPanelID: 20},
+		{LineID: "gone", EntryPanelID: 99},
+	}}
+	// Booked by the entry that relayed them: line 7 has since moved to entry 20,
+	// and what entry 10 relayed for it before stays entry 10's.
+	usage := forwardUsage{
+		month: []domain.ForwardTrafficSum{{ForwardID: 5, EntryPanelID: 20, TotalBytes: 30}, {ForwardID: 7, EntryPanelID: 20, TotalBytes: 10}, {ForwardID: 7, EntryPanelID: 10, TotalBytes: 2}, {ForwardID: 9, EntryPanelID: 99, TotalBytes: 5}},
+		today: []domain.ForwardTrafficSum{{ForwardID: 5, EntryPanelID: 20, TotalBytes: 4}},
+	}
+
+	got := serverTrafficRows(nodes, reports, map[int64]string{10: "landing", 20: "entry"}, forwards, usage)
+
+	if len(got) != 2 {
+		t.Fatalf("rows = %+v, want the two known servers (a forward's deleted entry is no row)", got)
+	}
+	landing, entry := got[0], got[1]
+	if landing.PanelID != 10 || landing.PeriodUsedBytes != 100 || landing.ForwardsCount != 0 || landing.Forwarded.PeriodUsedBytes != 2 {
+		t.Fatalf("landing = %+v, want its own 100 and the 2 it relayed before the line moved", landing)
+	}
+	if entry.PanelID != 20 || entry.PeriodUsedBytes != 0 || entry.ForwardsCount != 2 ||
+		entry.Forwarded.PeriodUsedBytes != 40 || entry.Forwarded.TodayUsedBytes != 4 {
+		t.Fatalf("entry = %+v, want 2 forwards carrying 40/4 outside its own zeros", entry)
 	}
 }
