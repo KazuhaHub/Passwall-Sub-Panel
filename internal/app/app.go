@@ -162,6 +162,9 @@ type App struct {
 	// poll-cycle concern), so app.go reaches into the repos directly.
 	trafficRepo ports.TrafficRepo
 	nodeTraffic ports.NodeTrafficRepo
+	// transitRepo is kept for the same cron: the forwards' hourly traffic ages
+	// out with the listeners'.
+	transitRepo ports.TransitRepo
 	rollup      *rollup.Service
 	// nodeMetrics owns node host telemetry's ingest and its hourly maintenance.
 	// It is kept here so the same instance serves the sync path and the
@@ -1066,6 +1069,7 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	a.syncTasks = repos.SyncTask
 	a.trafficRepo = repos.Traffic
 	a.nodeTraffic = repos.NodeTraffic
+	a.transitRepo = repos.Transit
 	a.nodeMetrics = nodeMetrics
 	a.connHistory = connHistory
 	a.flagRecords = flagRecords
@@ -2092,6 +2096,14 @@ func (a *App) pruneTrafficSnapshots(ctx context.Context) {
 				log.Warn("node traffic hourly cleanup", "err", err)
 			} else if nodeHourlyDeleted > 0 {
 				log.Info("node traffic hourly cleanup", "deleted", nodeHourlyDeleted, "retention_days", settings.TrafficHistoryDays)
+			}
+		}
+		if a.transitRepo != nil {
+			forwardHourlyDeleted, err := a.transitRepo.PruneForwardHourlyBefore(ctx, hourlyCutoff)
+			if err != nil {
+				log.Warn("forward traffic hourly cleanup", "err", err)
+			} else if forwardHourlyDeleted > 0 {
+				log.Info("forward traffic hourly cleanup", "deleted", forwardHourlyDeleted, "retention_days", settings.TrafficHistoryDays)
 			}
 		}
 	}

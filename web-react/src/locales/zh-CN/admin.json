@@ -1004,13 +1004,18 @@
     "scope_server": "按服务器",
     "node_own": "直连与转发线路",
     "node_line": "隧道线路 {{line}}",
-    "node_note": "有隧道线路的节点可以展开：隧道线路单独计量，直连和转发线路共用节点自己的监听，无法分开。",
+    "node_direct": "直连与其他线路",
+    "node_forward": "转发线路 {{line}}",
+    "node_note": "展开节点可查看各条线路。隧道线路单独计量，计入节点合计。经 Passwall Node 入口的转发线路在入口上计量（按线路上的字节，略高于节点侧），属于节点自己监听的一部分，不计入合计。这个监听上其余的流量合为一行：直连、无法计量的外部入口和 CDN 线路，以及已删除的线路。",
     "server_note": "服务器的流量是用户接入它上面各个监听的用量：隧道线路计在入口服务器上，转发线路计在落地服务器上。只做转发或隧道出口的服务器不显示经过它的流量。",
+    "server_forwarded_note": "服务器为转发线路中转的流量显示在“本月转发”一列，和它自己的数字并列，不计入其中。",
     "server_table": {
       "name": "服务器",
       "listeners": "监听",
       "listeners_nodes": "{{nodes}} 个节点",
-      "listeners_with_lines": "{{nodes}} 个节点，{{lines}} 条隧道线路"
+      "listeners_with_lines": "{{nodes}} 个节点，{{lines}} 条隧道线路",
+      "forwarded": "本月转发",
+      "forwarded_title": "当前转发线路 {{count}} 条 · 今日 {{today}}"
     }
   },
   "templates": {

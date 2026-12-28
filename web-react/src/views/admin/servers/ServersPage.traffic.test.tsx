@@ -42,7 +42,8 @@ describe('traffic on the servers page', () => {
     await new Promise(r => setTimeout(r, 0))
     expect(within(row).queryByRole('img', { name: 'admin:servers.traffic.spark_label' })).toBeNull()
     expect(within(row).queryByText('0')).toBeNull()
-    expect(within(row).getAllByText('—').length).toBeGreaterThan(0)
+    // The traffic cell itself: other cells of the row (an unknown version) show a dash of their own.
+    expect(within(row).getByTestId('server-traffic').textContent).toBe('—')
   })
 
   it('shows the server\'s figures and trend on its overview', async () => {

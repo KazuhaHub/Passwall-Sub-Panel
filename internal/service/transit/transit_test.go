@@ -44,7 +44,7 @@ func (f *fakeRepo) ClearApplied(_ context.Context, id int64) (bool, error) {
 	return had, nil
 }
 
-func (f *fakeRepo) RecordCounters(_ context.Context, id int64, up, down int64, epoch uint64) error {
+func (f *fakeRepo) RecordCounters(_ context.Context, id, _ int64, up, down int64, epoch uint64) error {
 	f.counters[id] = [3]int64{up, down, int64(epoch)}
 	return nil
 }
@@ -112,7 +112,7 @@ func TestConfirmAndCountersStayWithinWhatWasSent(t *testing.T) {
 		t.Fatal("a rejected forward kept its confirmation")
 	}
 
-	err = service.RecordCounters(context.Background(), sent, []nodeprotocol.ForwardCounters{
+	err = service.RecordCounters(context.Background(), 10, sent, []nodeprotocol.ForwardCounters{
 		{Key: nodeprotocol.NewForwardKey(1), Present: true, UpBytes: 5, DownBytes: 6, CounterEpoch: 3},
 		{Key: nodeprotocol.NewForwardKey(77), Present: true, UpBytes: 999}, // not sent to this entry
 		{Key: nodeprotocol.NewForwardKey(2), Present: false, UpBytes: 999}, // not running
@@ -155,7 +155,7 @@ func TestRecordCountersBooksDeltaWithinAnEpochAndWholeAcrossOne(t *testing.T) {
 		{20, 30, 2, true}, // new epoch: whole
 	} {
 		counters := []nodeprotocol.ForwardCounters{{Key: key, Present: sample.present, UpBytes: sample.up, DownBytes: sample.down, CounterEpoch: sample.epoch}}
-		if err := service.RecordCounters(ctx, sent, counters); err != nil {
+		if err := service.RecordCounters(ctx, 10, sent, counters); err != nil {
 			t.Fatal(err)
 		}
 	}

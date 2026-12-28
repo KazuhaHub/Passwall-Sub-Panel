@@ -67,9 +67,9 @@ export function CountsCell({ counts }: { counts: { nodes: number; lines: number 
  */
 export function TrafficCell({ traffic }: { traffic: { values: number[]; total: number } | undefined }) {
   const { t } = useTranslation('admin')
-  if (!traffic) return <span className="text-muted-foreground">—</span>
+  if (!traffic) return <span data-testid="server-traffic" className="text-muted-foreground">—</span>
   return (
-    <span className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+    <span data-testid="server-traffic" className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
       <Sparkline width={56} values={traffic.values} label={t('admin:servers.traffic.spark_label', { total: bytesToHuman(traffic.total) })} />
       <span className="tabular-nums">{bytesToHuman(traffic.total)}</span>
     </span>

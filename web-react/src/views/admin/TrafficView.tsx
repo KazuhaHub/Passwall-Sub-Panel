@@ -102,7 +102,8 @@ export default function TrafficView() {
   const refreshRank = useCallback(() => activeRank.refetch(), [activeRank])
   // Both, when both are on screen: the figures above the chart come from the history, the bands from the split.
   // The server rank too, when it failed: it is where the server picker's names come from, and it is read quietly.
-  const serversFailed = scope === 'server' && serverRankQuery.isError
+  // Only while there are no names at all: a refetch that fails over names already shown must not blank a good chart.
+  const serversFailed = scope === 'server' && serverRankQuery.isError && !serverRankQuery.data
   const refreshHistory = useCallback(() => Promise.all([
     historyQuery.refetch(),
     ...(splitOn ? [breakdownQuery.refetch()] : []),

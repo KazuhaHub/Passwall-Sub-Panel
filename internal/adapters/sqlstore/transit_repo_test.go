@@ -104,7 +104,7 @@ func TestTransitRepoCountersCarryAcrossResets(t *testing.T) {
 		{20, 30, 2},    // core restarted: whole sample
 		{10, 10, 2},    // went backwards within an epoch: a reset, whole sample
 	} {
-		if err := transit.RecordCounters(ctx, row.ID, sample.up, sample.down, sample.epoch); err != nil {
+		if err := transit.RecordCounters(ctx, row.ID, 9, sample.up, sample.down, sample.epoch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +115,75 @@ func TestTransitRepoCountersCarryAcrossResets(t *testing.T) {
 	if rows[0].UpBytes != 100+50+20+10 || rows[0].DownBytes != 1000+500+30+10 {
 		t.Fatalf("totals = %d / %d", rows[0].UpBytes, rows[0].DownBytes)
 	}
-	if err := transit.RecordCounters(ctx, row.ID, -1, 0, 2); err == nil {
+	if err := transit.RecordCounters(ctx, row.ID, 9, -1, 0, 2); err == nil {
 		t.Fatal("negative counters accepted")
+	}
+}
+
+// Every booked delta also lands in the hour it was reported in, so a forward's
+// today and this-month figures can be read like a listener's. The lifetime
+// totals and the hours must agree: they are the same deltas.
+func TestTransitRepoBooksForwardTrafficByTheHour(t *testing.T) {
+	nodes, ctx := newNodeTestRepo(t)
+	transit := &transitRepo{db: nodes.db}
+	landing := managedLanding(t, nodes)
+	row, err := transit.Ensure(ctx, landing.ID, "managed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := transit.Ensure(ctx, landing.ID, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []struct{ up, down int64 }{{100, 1000}, {150, 1500}, {150, 1500}} {
+		if err := transit.RecordCounters(ctx, row.ID, 9, sample.up, sample.down, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := transit.RecordCounters(ctx, other.ID, 9, 7, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The line moves to another entry: what the first entry relayed stays its,
+	// and the new entry's first report is its own though nothing confirmed it yet.
+	if err := transit.RecordCounters(ctx, other.ID, 12, 10, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	sums, err := transit.SumForwardTrafficSince(ctx, time.Now().Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[[2]int64]int64{}
+	for _, s := range sums {
+		got[[2]int64{s.ForwardID, s.EntryPanelID}] += s.TotalBytes
+	}
+	if got[[2]int64{row.ID, 9}] != 150+1500 || got[[2]int64{other.ID, 9}] != 7 || got[[2]int64{other.ID, 12}] != 3 || len(got) != 3 {
+		t.Fatalf("sums = %v, want 1650 for %d, and 7 then 3 by entry for %d", got, row.ID, other.ID)
+	}
+	// One row per forward and hour, however many samples: a replay that adds
+	// nothing must not add a row either.
+	var buckets int64
+	// (Two only if the samples straddled the top of an hour.)
+	if err := nodes.db.Model(&transitForwardHourlyRow{}).Where("forward_id = ?", row.ID).Count(&buckets).Error; err != nil || buckets > 2 {
+		t.Fatalf("buckets = %d, %v; want one per hour", buckets, err)
+	}
+	later, err := transit.SumForwardTrafficSince(ctx, time.Now().Add(2*time.Hour))
+	if err != nil || len(later) != 0 {
+		t.Fatalf("a window that starts in the future = %v, %v", later, err)
+	}
+
+	deleted, err := transit.PruneForwardHourlyBefore(ctx, time.Now().Add(2*time.Hour))
+	if err != nil || deleted == 0 {
+		t.Fatalf("prune = %d, %v", deleted, err)
+	}
+	if sums, _ := transit.SumForwardTrafficSince(ctx, time.Now().Add(-2*time.Hour)); len(sums) != 0 {
+		t.Fatalf("after pruning = %v", sums)
+	}
+	// Pruning hours never touches the lifetime totals.
+	rows, _ := transit.ListByNodes(ctx, []int64{landing.ID})
+	for _, r := range rows {
+		if r.ID == row.ID && r.UpBytes+r.DownBytes != 1650 {
+			t.Fatalf("lifetime after prune = %d", r.UpBytes+r.DownBytes)
+		}
 	}
 }

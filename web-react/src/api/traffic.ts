@@ -120,9 +120,26 @@ export interface NodeTrafficRow {
   parent_node_id?: number
   parent_name?: string
   line_name?: string
-  /** Grouped reads only, on a landing with tunnel lines: the row's own figures are then the sum of `own` and `lines`. */
+  /**
+   * Grouped reads only, on a landing with tunnel lines or measured forward lines: the row's own figures are then the
+   * sum of `own` (its own listener) and `lines` (its tunnel lines).
+   */
   own?: TrafficFigures
   lines?: NodeTrafficRow[]
+  /**
+   * The landing's forward lines that are measured (a Passwall Node server is the entry and reports what it relayed),
+   * and `direct`, what is left of `own` without them. Both are parts OF `own`, never added to it.
+   */
+  forwards?: ForwardTrafficRow[]
+  direct?: TrafficFigures
+}
+
+/** One measured forward line of a landing: the bytes its entry server relayed. */
+export interface ForwardTrafficRow extends TrafficFigures {
+  line_id: string
+  line_name: string
+  entry_panel_id: number
+  entry_panel_name: string
 }
 
 /** The three figures every traffic row carries. */
@@ -150,6 +167,13 @@ export interface ServerTrafficRow extends TrafficFigures {
   name: string
   nodes_count: number
   lines_count: number
+  /**
+   * The forward lines of other servers' nodes this server is now the entry of, and what it relayed for forward lines
+   * this month and today. Those bytes are in the landing servers' figures, so they stand beside this server's own and
+   * are never part of them.
+   */
+  forwards_count?: number
+  forwarded?: { period_used_bytes: number; today_used_bytes: number }
 }
 
 /** Every server, busiest this month first. */
