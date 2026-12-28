@@ -994,10 +994,29 @@
       "range": "Range",
       "granularity": "Granularity",
       "no_match": "No match",
-      "timezone_unknown": "Unknown time zone. Use a name such as Asia/Shanghai."
+      "timezone_unknown": "Unknown time zone. Use a name such as Asia/Shanghai.",
+      "all_servers": "All servers",
+      "search_server": "Search servers…",
+      "view": "View",
+      "view_total": "Total",
+      "view_split": "Split by node",
+      "view_split_server": "Split by server",
+      "split_line": "{{name}} (tunnel line)",
+      "split_other": "Other"
     },
     "scope_label": "View by",
-    "rank_limit": "Show"
+    "rank_limit": "Show",
+    "scope_server": "By server",
+    "node_own": "Direct and forwarded lines",
+    "node_line": "Tunnel line {{line}}",
+    "node_note": "A node with tunnel lines can be expanded: each tunnel line is counted separately, while direct use and forwarded lines share the node's own listener and cannot be told apart.",
+    "server_note": "A server's traffic is what users sent through the listeners on it: a tunnel line counts on its entry server, a forwarded line on the landing server. A server that only forwards, or is only a tunnel's exit, shows none of the traffic passing through it.",
+    "server_table": {
+      "name": "Server",
+      "listeners": "Listeners",
+      "listeners_nodes": "Nodes: {{nodes}}",
+      "listeners_with_lines": "Nodes: {{nodes}} · tunnel lines: {{lines}}"
+    }
   },
   "templates": {
     "title": "Templates",
@@ -4968,7 +4987,8 @@
       "actions": "Actions",
       "type": "Type",
       "counts": "Nodes / lines",
-      "remark": "Remark"
+      "remark": "Remark",
+      "traffic": "Last 7 days"
     },
     "status": {
       "checking": "Checking",
@@ -5443,6 +5463,14 @@
       "open": "Open",
       "metrics": "CPU, memory, network and disk of the host, over time.",
       "diagnostics": "Run checks on the node from the panel and read the result."
+    },
+    "traffic": {
+      "title": "Traffic",
+      "today": "Today",
+      "month": "This month",
+      "lifetime": "All time",
+      "open": "Open in Traffic",
+      "spark_label": "Traffic over the last 7 days, {{total}} in total"
     }
   },
   "diagnostics": {

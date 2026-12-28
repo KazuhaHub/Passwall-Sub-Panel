@@ -50,8 +50,14 @@ export const trafficKeys = {
   top: (s: QueryScope, limit: number) => [...trafficKeys.all(s), 'top', limit] as const,
   /** A panel-wide traffic trend window. Range + timezone are part of the key. */
   history: (s: QueryScope, params: TrafficHistoryParams) => [...trafficKeys.all(s), 'history', params] as const,
-  /** The node-scoped rank leaderboard. */
-  topNodes: (s: QueryScope, limit: number) => [...trafficKeys.all(s), 'top-nodes', limit] as const,
+  /** The node leaderboard with tunnel lines folded under their landing: a different list, so a different entry. */
+  topNodesGrouped: (s: QueryScope, limit: number) => [...trafficKeys.all(s), 'top-nodes-grouped', limit] as const,
+  /** Every server's traffic figures. */
+  topServers: (s: QueryScope) => [...trafficKeys.all(s), 'top-servers'] as const,
+  /** The node trend split by node or by server. Range + timezone + how many series are part of the key. */
+  breakdown: (s: QueryScope, by: 'node' | 'server', limit: number, params: TrafficHistoryParams) => [...trafficKeys.all(s), 'breakdown', by, limit, params] as const,
+  /** Every server's last days, one series each: the sparklines of the servers list. Keyed by the days and the zone. */
+  serverSparks: (s: QueryScope, params: TrafficHistoryParams) => [...trafficKeys.all(s), 'server-sparks', params] as const,
   /** One user's per-node usage breakdown (Traffic page, Trend tab). */
   userNodes: (s: QueryScope, userId: number) => [...trafficKeys.all(s), 'user', userId, 'nodes'] as const,
   /** One user's per-server usage breakdown. */

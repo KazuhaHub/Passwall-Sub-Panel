@@ -878,6 +878,14 @@ type NodeTrafficRepo interface {
 	// [since, until), one row per bucket_start. Backs the all-scope node traffic
 	// chart in a single GROUP BY query instead of a per-node ListHourlyByNode N+1.
 	SumHourlyAllNodes(ctx context.Context, since, until time.Time) ([]domain.HourlyTraffic, error)
+	// SumHourlyForNodes is SumHourlyAllNodes narrowed to a set of nodes: one
+	// server's listeners, or one series of the split chart. An empty set is no
+	// rows, never every node's.
+	SumHourlyForNodes(ctx context.Context, nodeIDs []int64, since, until time.Time) ([]domain.HourlyTraffic, error)
+	// SumTotalsByNode returns each node's total bytes over [since, until), keyed
+	// by node id (a node with no rows is absent). The split chart ranks its
+	// series from this before it reads any of them.
+	SumTotalsByNode(ctx context.Context, since, until time.Time) (map[int64]int64, error)
 	// InsertBatch consolidates per-poll node snapshot writes; mirrors the
 	// TrafficRepo equivalent.
 	InsertBatch(ctx context.Context, snaps []*domain.NodeTrafficSnapshot) error

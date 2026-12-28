@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import { Sparkline } from '@/components/common/Sparkline'
+import { bytesToHuman } from '@/utils/trafficBytes'
 import type { DestNodeStatus } from '@/api/accessControl'
 import type { NodeRelease } from '@/api/nodeReleases'
 import type { Server } from '@/api/servers'
@@ -57,6 +59,21 @@ export function CountsCell({ counts }: { counts: { nodes: number; lines: number 
   const { t } = useTranslation('admin')
   if (!counts) return <span className="text-muted-foreground">—</span>
   return <span className="whitespace-nowrap tabular-nums" title={t('admin:servers.counts.title', { nodes: counts.nodes, lines: counts.lines })}>{counts.nodes} / {counts.lines}</span>
+}
+
+/**
+ * The server's recent traffic: the shape of the last days and their sum. A dash when it is not known (never a zero: a
+ * failed read is not an idle server).
+ */
+export function TrafficCell({ traffic }: { traffic: { values: number[]; total: number } | undefined }) {
+  const { t } = useTranslation('admin')
+  if (!traffic) return <span className="text-muted-foreground">—</span>
+  return (
+    <span className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+      <Sparkline width={56} values={traffic.values} label={t('admin:servers.traffic.spark_label', { total: bytesToHuman(traffic.total) })} />
+      <span className="tabular-nums">{bytesToHuman(traffic.total)}</span>
+    </span>
+  )
 }
 
 function ProbeLine({ probe }: { probe: ProbeState }) {

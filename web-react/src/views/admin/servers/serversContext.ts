@@ -16,6 +16,8 @@ export interface ServersCtx {
   probeOf: (s: Server) => ProbeState
   accessOf: (s: Server) => DestNodeStatus | undefined
   countsOf: (s: Server) => { nodes: number; lines: number } | undefined
+  /** The server's last days of traffic, one value a day; undefined while unread or when the read failed. */
+  trafficOf: (s: Server) => { values: number[]; total: number } | undefined
   nodeReleases: NodeRelease[] | null
   nodeReleaseCheckFailed: boolean
   suiReleaseVersion: string | null

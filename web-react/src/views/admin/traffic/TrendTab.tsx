@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, type ReactNode } from 'react'
 import type { Node, User } from '@/api/types'
-import type { TrafficHistoryPeriod, TrafficHistoryResponse } from '@/api/traffic'
+import type { ServerTrafficRow, TrafficBreakdownResponse, TrafficHistoryPeriod, TrafficHistoryResponse } from '@/api/traffic'
 import { AsyncButton } from '@/components/common/AsyncButton'
 import { KpiGrid, KpiTile } from '@/components/common/KpiTile'
 import { ErrorState } from '@/components/feedback/ErrorState'
@@ -16,10 +16,12 @@ import { EntityPicker, type PickerOption } from './EntityPicker'
 import { TzField } from './TzField'
 import { TzNote } from './TzNote'
 import type { TrendWindow } from './range'
+import { uniqueSeriesNames } from './split'
 import { useAdminT } from './useAdminT'
 
 // ECharts loads after the first paint, with the rest of the page already usable.
 const TrafficChart = lazy(() => import('@/components/TrafficChart'))
+const SplitTrafficChart = lazy(() => import('@/components/SplitTrafficChart'))
 
 const CHART_HEIGHT = 360
 
@@ -37,12 +39,20 @@ function Labeled({ label, htmlFor, children }: { label: string; htmlFor: string;
  * four figures and the chart. Everything that selects data is URL state owned by the page; this component
  * only draws it and reports changes.
  */
-export function TrendTab({ scope, users, nodes, userId, nodeId, window: win, tz, panelTz, onUser, onNode, onRange, onPeriod, onTz, history, loading, failed, fetching, onRefresh }: {
-  scope: 'user' | 'node'
+export function TrendTab({ scope, users, nodes, servers, userId, nodeId, serverId, view, onView, breakdown, window: win, tz, panelTz, onUser, onNode, onServer, onRange, onPeriod, onTz, history, loading, failed, fetching, onRefresh }: {
+  scope: 'user' | 'node' | 'server'
   users: readonly User[]
   nodes: readonly Node[]
+  servers: readonly ServerTrafficRow[]
   userId: number
   nodeId: number
+  serverId: number
+  /** Total draws one up/down/total series; split draws the busiest nodes or servers as stacked bands. */
+  view: 'total' | 'split'
+  onView: (v: 'total' | 'split') => void
+  /** The split read, when the page is making it (see `canSplit` there). */
+  breakdown: TrafficBreakdownResponse | undefined
+  onServer: (id: number) => void
   window: TrendWindow
   /** The zone the chart is bucketed in (the URL's choice, or the panel/browser default). */
   tz: string
@@ -69,7 +79,21 @@ export function TrendTab({ scope, users, nodes, userId, nodeId, window: win, tz,
 
   const userOptions = useMemo<PickerOption[]>(() => users.map(u => ({ id: u.id, label: u.display_name ? `${u.display_name} (${u.upn})` : u.upn })), [users])
   const nodeOptions = useMemo<PickerOption[]>(() => nodes.map(n => ({ id: n.id, label: `${n.display_name} · ${n.region}` })), [nodes])
+  const serverOptions = useMemo<PickerOption[]>(() => servers.map(v => ({ id: v.panel_id, label: v.name })), [servers])
   const fallbackLabel = useCallback((id: number) => `#${id}`, [])
+
+  // One node or one server is one series: there is nothing to split. Users have no split (a user's traffic by
+  // server is the table under the chart).
+  const canSplit = scope !== 'user' && (scope === 'node' ? nodeId : serverId) === 0
+  const split = canSplit && view === 'split'
+  // "Other" is drawn only when it holds something: the groups past the limit, and nodes that no longer exist.
+  const splitSeries = useMemo(() => {
+    if (!breakdown) return []
+    const other = t('traffic.trend.split_other')
+    const names = uniqueSeriesNames(breakdown.series.map(v => ({ ...v, name: v.tunnel_line ? t('traffic.trend.split_line', { name: v.name }) : v.name })), other)
+    const named = breakdown.series.map((v, i) => ({ name: names[i], items: v.items }))
+    return breakdown.other.total_bytes > 0 ? [...named, { name: other, items: breakdown.other.items }] : named
+  }, [breakdown, t])
 
   const { rangeDays, period, rangeOptions } = win
   const placeholder = <Skeleton className="w-full" style={{ height: CHART_HEIGHT }} />
@@ -85,7 +109,14 @@ export function TrendTab({ scope, users, nodes, userId, nodeId, window: win, tz,
                   placeholder={t('traffic.trend.search_user')} emptyLabel={t('traffic.trend.no_match')} fallbackLabel={fallbackLabel} />
               </Labeled>
             )
-            : (
+            : scope === 'server'
+              ? (
+                <Labeled label={t('traffic.scope_server')} htmlFor="traffic-server">
+                  <EntityPicker id="traffic-server" allLabel={t('traffic.trend.all_servers')} options={serverOptions} value={serverId} onChange={onServer}
+                    placeholder={t('traffic.trend.search_server')} emptyLabel={t('traffic.trend.no_match')} fallbackLabel={fallbackLabel} />
+                </Labeled>
+              )
+              : (
               <Labeled label={t('traffic.scope_node')} htmlFor="traffic-node">
                 <EntityPicker id="traffic-node" allLabel={t('traffic.trend.all_nodes')} options={nodeOptions} value={nodeId} onChange={onNode}
                   placeholder={t('traffic.trend.search_node')} emptyLabel={t('traffic.trend.no_match')} fallbackLabel={fallbackLabel} />
@@ -113,6 +144,20 @@ export function TrendTab({ scope, users, nodes, userId, nodeId, window: win, tz,
             ]}
           />
         </div>
+        {canSplit && (
+          <div className="min-w-0">
+            <span id="traffic-view-label" className="mb-1.5 flex text-sm leading-none font-medium">{t('traffic.trend.view')}</span>
+            <SegmentedControl
+              aria-labelledby="traffic-view-label"
+              value={view}
+              onChange={onView}
+              options={[
+                { value: 'total' as const, label: t('traffic.trend.view_total') },
+                { value: 'split' as const, label: t(scope === 'server' ? 'traffic.trend.view_split_server' : 'traffic.trend.view_split') },
+              ]}
+            />
+          </div>
+        )}
         <TzField value={tz} panelTz={panelTz} onCommit={onTz} />
         {/* The Refresh button's own wait comes from the query's fetching state; `loading` (isPending) is
             only true for the first load, so a refetch on a slow link would look like a dead button. */}
@@ -131,8 +176,14 @@ export function TrendTab({ scope, users, nodes, userId, nodeId, window: win, tz,
           <TzNote className="mb-2" />
           {failed ? <ErrorState compact title={t('traffic.load_failed')} retry={onRefresh} />
             : loading ? placeholder
-              : <Suspense fallback={placeholder}><TrafficChart items={items} height={CHART_HEIGHT} /></Suspense>}
+              : (
+                <Suspense fallback={placeholder}>
+                  {split ? <SplitTrafficChart series={splitSeries} height={CHART_HEIGHT} /> : <TrafficChart items={items} height={CHART_HEIGHT} />}
+                </Suspense>
+              )}
           <p className="mt-3 text-xs text-muted-foreground">{t('traffic.trend.chart_note')}</p>
+          {/* What a server's (and a line's) figure is and is not, next to the figure: see the handler's note. */}
+          {scope === 'server' && <p className="mt-1 text-xs text-muted-foreground">{t('traffic.server_note')}</p>}
         </CardContent>
       </Card>
 

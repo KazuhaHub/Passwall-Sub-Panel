@@ -394,3 +394,70 @@ func TestSumHourlyAllUsersAndNodes(t *testing.T) {
 		t.Fatalf("node summed = %+v, want 1 bucket total 103 (node7+node8)", ngot)
 	}
 }
+
+// The per-server and split traffic charts read node hourly rows two ways: the
+// per-bucket sum of a chosen SET of nodes (one server's listeners, or one
+// series of the split chart), and each node's total over the window (to rank
+// the series before any of them is read).
+func TestNodeHourlySumForNodesAndTotalsByNode(t *testing.T) {
+	db, err := openTestDB(t)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := ensureTestSchema(db); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+
+	ctx := context.Background()
+	h := func(s string) time.Time {
+		ts, perr := time.Parse(time.RFC3339, s)
+		if perr != nil {
+			t.Fatalf("parse %q: %v", s, perr)
+		}
+		return ts.UTC()
+	}
+	for _, r := range []struct {
+		nid             int64
+		at              string
+		up, down, total int64
+	}{
+		{7, "2026-05-10T08:00:00Z", 40, 60, 100},
+		{8, "2026-05-10T08:00:00Z", 1, 2, 3},
+		{8, "2026-05-10T09:00:00Z", 2, 2, 4},
+		{9, "2026-05-10T08:00:00Z", 500, 500, 1000},
+		{7, "2026-05-12T08:00:00Z", 9, 9, 18}, // outside the window
+	} {
+		if err := db.Table("node_traffic_snapshots_hourly").Create(map[string]any{
+			"node_id": r.nid, "bucket_start": h(r.at), "up_bytes": r.up, "down_bytes": r.down, "total_bytes": r.total,
+		}).Error; err != nil {
+			t.Fatalf("seed node hourly: %v", err)
+		}
+	}
+	repo := NewRepos(db).NodeTraffic
+	since, until := h("2026-05-10T00:00:00Z"), h("2026-05-11T00:00:00Z")
+
+	got, err := repo.SumHourlyForNodes(ctx, []int64{7, 8}, since, until)
+	if err != nil {
+		t.Fatalf("SumHourlyForNodes: %v", err)
+	}
+	if len(got) != 2 || !got[0].BucketStart.Equal(h("2026-05-10T08:00:00Z")) || !got[1].BucketStart.Equal(h("2026-05-10T09:00:00Z")) {
+		t.Fatalf("buckets = %+v, want 08:00 then 09:00", got)
+	}
+	if got[0].UpBytes != 41 || got[0].DownBytes != 62 || got[0].TotalBytes != 103 || got[1].TotalBytes != 4 {
+		t.Fatalf("sums = %+v, want 41/62/103 (node 7 + node 8, never node 9) then 4", got)
+	}
+	// No nodes is no traffic, not every node's: an empty IN list must not widen.
+	if none, err := repo.SumHourlyForNodes(ctx, nil, since, until); err != nil || len(none) != 0 {
+		t.Fatalf("empty set = %+v, %v; want nothing", none, err)
+	}
+
+	totals, err := repo.SumTotalsByNode(ctx, since, until)
+	if err != nil {
+		t.Fatalf("SumTotalsByNode: %v", err)
+	}
+	if len(totals) != 3 || totals[7] != 100 || totals[8] != 7 || totals[9] != 1000 {
+		t.Fatalf("totals = %v, want 7:100 8:7 9:1000", totals)
+	}
+}

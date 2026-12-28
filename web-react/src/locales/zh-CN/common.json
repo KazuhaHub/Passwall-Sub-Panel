@@ -296,7 +296,8 @@
     "col_date": "日期",
     "up": "上行",
     "down": "下行",
-    "total": "范围总计"
+    "total": "范围总计",
+    "split_aria": "{{from}} 至 {{to}} 的流量，按 {{count}} 个系列拆分，合计 {{total}}"
   },
   "ruleset": {
     "types": {

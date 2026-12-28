@@ -989,10 +989,29 @@
       "range": "时间范围",
       "granularity": "粒度",
       "no_match": "无匹配项",
-      "timezone_unknown": "未知时区，请使用 Asia/Shanghai 这样的名称。"
+      "timezone_unknown": "未知时区，请使用 Asia/Shanghai 这样的名称。",
+      "all_servers": "全部服务器",
+      "search_server": "搜索服务器…",
+      "view": "视图",
+      "view_total": "合计",
+      "view_split": "按节点拆分",
+      "view_split_server": "按服务器拆分",
+      "split_line": "{{name}}（隧道线路）",
+      "split_other": "其他"
     },
     "scope_label": "查看维度",
-    "rank_limit": "显示数量"
+    "rank_limit": "显示数量",
+    "scope_server": "按服务器",
+    "node_own": "直连与转发线路",
+    "node_line": "隧道线路 {{line}}",
+    "node_note": "有隧道线路的节点可以展开：隧道线路单独计量，直连和转发线路共用节点自己的监听，无法分开。",
+    "server_note": "服务器的流量是用户接入它上面各个监听的用量：隧道线路计在入口服务器上，转发线路计在落地服务器上。只做转发或隧道出口的服务器不显示经过它的流量。",
+    "server_table": {
+      "name": "服务器",
+      "listeners": "监听",
+      "listeners_nodes": "{{nodes}} 个节点",
+      "listeners_with_lines": "{{nodes}} 个节点，{{lines}} 条隧道线路"
+    }
   },
   "templates": {
     "title": "配置方案",
@@ -4942,7 +4961,8 @@
       "actions": "操作",
       "type": "类型",
       "counts": "节点 / 线路",
-      "remark": "备注"
+      "remark": "备注",
+      "traffic": "近 7 天流量"
     },
     "status": {
       "checking": "检测中",
@@ -5412,6 +5432,14 @@
       "open": "打开",
       "metrics": "主机的 CPU、内存、网络和磁盘随时间的变化。",
       "diagnostics": "从面板对节点做检查并查看结果。"
+    },
+    "traffic": {
+      "title": "流量",
+      "today": "今日",
+      "month": "本月",
+      "lifetime": "累计",
+      "open": "在流量看板查看",
+      "spark_label": "近 7 天流量，合计 {{total}}"
     }
   },
   "diagnostics": {

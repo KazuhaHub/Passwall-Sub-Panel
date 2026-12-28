@@ -886,6 +886,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 		staffGroup.PUT("/traffic/user/:id", trafficH.SetUserUsage)
 		staffGroup.GET("/traffic/nodes/top", trafficH.NodesTop)
 		staffGroup.GET("/traffic/nodes/history", trafficH.NodesHistory)
+		staffGroup.GET("/traffic/servers/top", trafficH.ServersTop)
+		staffGroup.GET("/traffic/servers/history", trafficH.ServersHistory)
+		staffGroup.GET("/traffic/breakdown", trafficH.Breakdown)
 
 		var invalidateRender func()
 		if d.Render != nil {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -2486,6 +2487,163 @@ func (s *Service) NodesHistoryForAll(ctx context.Context, period HistoryPeriod, 
 		Until:  until.Format("2006-01-02"),
 		Items:  bucketizeHourly(hourly, period, since, untilExclusive),
 	}, nil
+}
+
+// historyWindow normalizes a history request: the period, whole-day bounds, and
+// the exclusive end the hourly readers take.
+func historyWindow(period HistoryPeriod, since, until time.Time) (HistoryPeriod, time.Time, time.Time, time.Time, error) {
+	period, err := normalizeHistoryPeriod(period)
+	if err != nil {
+		return "", time.Time{}, time.Time{}, time.Time{}, err
+	}
+	since = startOfDay(since)
+	until = startOfDay(until)
+	if until.Before(since) {
+		return "", time.Time{}, time.Time{}, time.Time{}, fmt.Errorf("%w: until must be on or after since", domain.ErrValidation)
+	}
+	return period, since, until, until.AddDate(0, 0, 1), nil
+}
+
+// NodesHistoryForSet is NodeHistoryFor for a set of nodes summed together: one
+// server's chart is the set of its listeners. The traffic is what users sent
+// through those listeners, which is how node traffic is counted everywhere: a
+// tunnel line's is its hidden listener's on the entry server, and a line that
+// is forwarded to a landing is the landing's.
+func (s *Service) NodesHistoryForSet(ctx context.Context, nodeIDs []int64, period HistoryPeriod, since, until time.Time) (*NodeHistoryReport, error) {
+	period, since, until, untilExclusive, err := historyWindow(period, since, until)
+	if err != nil {
+		return nil, err
+	}
+	var hourly []domain.HourlyTraffic
+	if s.nodeTraffic != nil {
+		if hourly, err = s.nodeTraffic.SumHourlyForNodes(ctx, nodeIDs, since, untilExclusive); err != nil {
+			return nil, err
+		}
+	}
+	return &NodeHistoryReport{
+		Period: period,
+		Since:  since.Format("2006-01-02"),
+		Until:  until.Format("2006-01-02"),
+		Items:  bucketizeHourly(hourly, period, since, untilExclusive),
+	}, nil
+}
+
+// HistoryGroup is one candidate series of the split chart: the nodes whose
+// traffic is drawn together under Key (a node id, or a server's panel id — the
+// caller's to interpret).
+type HistoryGroup struct {
+	Key     int64
+	NodeIDs []int64
+}
+
+// GroupHistory is one drawn series of the split chart.
+type GroupHistory struct {
+	Key        int64
+	TotalBytes int64
+	Items      []HistoryItem
+}
+
+// BreakdownReport is the split chart: the busiest groups, busiest first, and
+// one series for everything else.
+type BreakdownReport struct {
+	Period HistoryPeriod
+	Since  string
+	Until  string
+	Series []GroupHistory
+	// Other is the all-nodes total minus the drawn series, bucket by bucket: the
+	// groups past the limit and the hours of nodes in no group at all (a deleted
+	// node keeps its hourly rows until retention prunes them). Computed by
+	// subtraction rather than from a node list precisely so those hours are not
+	// lost and the series always add up to the all-nodes chart.
+	Other           []HistoryItem
+	OtherTotalBytes int64
+}
+
+// NodesBreakdownHistory splits the all-nodes history into its limit busiest
+// groups plus the rest. It costs limit+2 queries however many nodes exist: one
+// GROUP BY node for the ranking, one summed read per drawn group, one for the
+// whole. Reading every node's hours in one query instead would be nodes x hours
+// rows (hundreds of thousands over a year) to draw nine lines.
+func (s *Service) NodesBreakdownHistory(ctx context.Context, groups []HistoryGroup, limit int, period HistoryPeriod, since, until time.Time) (*BreakdownReport, error) {
+	period, since, until, untilExclusive, err := historyWindow(period, since, until)
+	if err != nil {
+		return nil, err
+	}
+	report := &BreakdownReport{
+		Period: period,
+		Since:  since.Format("2006-01-02"),
+		Until:  until.Format("2006-01-02"),
+		Series: []GroupHistory{},
+	}
+	if s.nodeTraffic == nil {
+		report.Other = bucketizeHourly(nil, period, since, untilExclusive)
+		return report, nil
+	}
+	totals, err := s.nodeTraffic.SumTotalsByNode(ctx, since, untilExclusive)
+	if err != nil {
+		return nil, err
+	}
+	type ranked struct {
+		group HistoryGroup
+		total int64
+	}
+	busy := make([]ranked, 0, len(groups))
+	for _, g := range groups {
+		var total int64
+		for _, id := range g.NodeIDs {
+			total += totals[id]
+		}
+		// An idle group is not a series: it would be a flat line and a legend entry.
+		if total > 0 {
+			busy = append(busy, ranked{g, total})
+		}
+	}
+	sort.Slice(busy, func(i, j int) bool {
+		if busy[i].total != busy[j].total {
+			return busy[i].total > busy[j].total
+		}
+		return busy[i].group.Key < busy[j].group.Key
+	})
+	if limit > 0 && len(busy) > limit {
+		busy = busy[:limit]
+	}
+
+	rest, err := s.nodeTraffic.SumHourlyAllNodes(ctx, since, untilExclusive)
+	if err != nil {
+		return nil, err
+	}
+	restAt := make(map[time.Time]int, len(rest))
+	for i := range rest {
+		restAt[rest[i].BucketStart.UTC()] = i
+	}
+	for _, r := range busy {
+		hourly, err := s.nodeTraffic.SumHourlyForNodes(ctx, r.group.NodeIDs, since, untilExclusive)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hourly {
+			if i, ok := restAt[h.BucketStart.UTC()]; ok {
+				rest[i].UpBytes -= h.UpBytes
+				rest[i].DownBytes -= h.DownBytes
+				rest[i].TotalBytes -= h.TotalBytes
+			}
+		}
+		report.Series = append(report.Series, GroupHistory{
+			Key:        r.group.Key,
+			TotalBytes: r.total,
+			Items:      bucketizeHourly(hourly, period, since, untilExclusive),
+		})
+	}
+	for i := range rest {
+		// A node listed in two groups, or a rollup landing between the reads,
+		// could take a bucket below zero; a negative band is not a thing to draw.
+		rest[i].UpBytes = max(rest[i].UpBytes, 0)
+		rest[i].DownBytes = max(rest[i].DownBytes, 0)
+		rest[i].TotalBytes = max(rest[i].TotalBytes, 0)
+		report.OtherTotalBytes += rest[i].TotalBytes
+	}
+	report.Other = bucketizeHourly(rest, period, since, untilExclusive)
+	return report, nil
 }
 
 // periodUsage returns bytes used since the user's current period start.

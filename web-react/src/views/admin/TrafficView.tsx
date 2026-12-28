@@ -8,15 +8,17 @@ import { SegmentedControl } from '@/components/form/SegmentedControl'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { urlCodecs, useUrlStates } from '@/hooks/useUrlState'
 import { useNodesList } from '@/query/nodes'
-import { type HistoryTarget, useHistoryTarget, useTopNodes, useTopTraffic } from '@/query/traffic'
+import { type HistoryTarget, useHistoryTarget, useTopNodesGrouped, useTopServers, useTopTraffic, useTrafficBreakdown } from '@/query/traffic'
 import { useUsersList } from '@/query/users'
 import { useQueryScope } from '@/query/useQueryScope'
 import { useSiteStore } from '@/stores/site'
 import { RANK_LIMITS, RankTab } from './traffic/RankTab'
 import { TrendTab } from './traffic/TrendTab'
+import { SPLIT_SERIES } from './traffic/split'
 import { resolveTrendWindow } from './traffic/range'
 import { browserTz } from './traffic/tz'
 import { useAdminT } from './traffic/useAdminT'
+import { panelDayStr } from '@/utils/datetime'
 
 // Everything that selects data is in the URL, so a refresh, Back and a shared link all land on the same
 // view. `tab`, `scope` and `user` are the parameters the page has always read ("view usage" on a user opens
@@ -24,33 +26,21 @@ import { useAdminT } from './traffic/useAdminT'
 const PERIODS = ['hour', 'day', 'week', 'month'] as const
 const SCHEMA = {
   tab: urlCodecs.oneOf(['trend', 'rank'] as const, 'trend'),
-  scope: urlCodecs.oneOf(['user', 'node'] as const, 'user'),
+  scope: urlCodecs.oneOf(['user', 'node', 'server'] as const, 'user'),
   user: urlCodecs.int(0, { min: 0 }),
   node: urlCodecs.int(0, { min: 0 }),
+  server: urlCodecs.int(0, { min: 0 }),
+  view: urlCodecs.oneOf(['total', 'split'] as const, 'total'),
   range: urlCodecs.int(30, { min: 1 }),
   period: urlCodecs.oneOf(PERIODS, 'day'),
   limit: urlCodecs.int(20, { min: 1 }),
   tz: urlCodecs.string(''),
 }
 
-function dateString(d: Date) {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-function daysAgo(n: number) {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  d.setDate(d.getDate() - n)
-  return d
-}
-
 export default function TrafficView() {
   const t = useAdminT()
   const [url, setUrl] = useUrlStates(SCHEMA)
-  const { tab, scope, node: nodeId } = url
+  const { tab, scope, node: nodeId, server: serverId } = url
   const scopeQ = useQueryScope()
   const panelTz = useSiteStore(s => s.timezone)
 
@@ -74,8 +64,10 @@ export default function TrafficView() {
 
   // Leaderboards: one cache entry per (scope, limit). Both are read whichever tab is open, as before.
   const userRankQuery = useTopTraffic(scopeQ, limit)
-  const nodeRankQuery = useTopNodes(scopeQ, limit)
-  const activeRank = scope === 'node' ? nodeRankQuery : userRankQuery
+  const nodeRankQuery = useTopNodesGrouped(scopeQ, limit)
+  // Also the server picker's names: the server list itself is admin-only, this read is open to staff.
+  const serverRankQuery = useTopServers(scopeQ, { enabled: scope === 'server' })
+  const activeRank = scope === 'node' ? nodeRankQuery : scope === 'server' ? serverRankQuery : userRankQuery
 
   // Pickers are slow-moving dictionaries: loaded once and invalidated on write, not re-read per filter change.
   const usersQuery = useUsersList(scopeQ, { page: 1, page_size: 200 })
@@ -86,19 +78,36 @@ export default function TrafficView() {
   const historyTarget = useMemo<HistoryTarget>(
     () => (scope === 'node'
       ? { kind: 'node', nodeId }
-      : (url.user > 0 ? { kind: 'user', userId: url.user } : { kind: 'panel' })),
-    [scope, nodeId, url.user],
+      : scope === 'server'
+        ? { kind: 'server', panelId: serverId }
+        : (url.user > 0 ? { kind: 'user', userId: url.user } : { kind: 'panel' })),
+    [scope, nodeId, serverId, url.user],
   )
   const historyParams = useMemo<TrafficHistoryParams>(() => ({
     period: win.period,
-    since: dateString(daysAgo(win.rangeDays - 1)),
-    until: dateString(new Date()),
+    // Days of the zone the chart is drawn in, which is the zone the backend parses them in: the browser's own
+    // calendar day would drop or invent a day whenever the two are on different dates.
+    since: panelDayStr(tz, -(win.rangeDays - 1)),
+    until: panelDayStr(tz, 0),
     tz: tz || undefined,
   }), [win.period, win.rangeDays, tz])
   const historyQuery = useHistoryTarget(scopeQ, historyTarget, historyParams)
 
+  // The split view: every node or every server, cut into its busiest series. One node or one server is one
+  // series already, so the read is made only for "all" (and the toggle is offered only then).
+  const splitOn = tab === 'trend' && url.view === 'split' && (scope === 'node' ? nodeId === 0 : scope === 'server' && serverId === 0)
+  const breakdownQuery = useTrafficBreakdown(scopeQ, scope === 'server' ? 'server' : 'node', SPLIT_SERIES, historyParams, { enabled: splitOn })
+  const trendQuery = splitOn ? breakdownQuery : historyQuery
+
   const refreshRank = useCallback(() => activeRank.refetch(), [activeRank])
-  const refreshHistory = useCallback(() => historyQuery.refetch(), [historyQuery])
+  // Both, when both are on screen: the figures above the chart come from the history, the bands from the split.
+  // The server rank too, when it failed: it is where the server picker's names come from, and it is read quietly.
+  const serversFailed = scope === 'server' && serverRankQuery.isError
+  const refreshHistory = useCallback(() => Promise.all([
+    historyQuery.refetch(),
+    ...(splitOn ? [breakdownQuery.refetch()] : []),
+    ...(serversFailed ? [serverRankQuery.refetch()] : []),
+  ]), [historyQuery, breakdownQuery, splitOn, serverRankQuery, serversFailed])
 
   async function pollNow() {
     await pollTrafficNow()
@@ -132,6 +141,7 @@ export default function TrafficView() {
           options={[
             { value: 'user', label: t('traffic.scope_user') },
             { value: 'node', label: t('traffic.scope_node') },
+            { value: 'server', label: t('traffic.scope_server') },
           ]}
         />
       </div>
@@ -142,6 +152,7 @@ export default function TrafficView() {
             scope={scope}
             userRows={scope === 'user' ? (userRankQuery.data ?? []) : []}
             nodeRows={scope === 'node' ? (nodeRankQuery.data ?? []) : []}
+            serverRows={scope === 'server' ? (serverRankQuery.data ?? []) : []}
             limit={limit}
             onLimit={n => setUrl({ limit: n })}
             loading={activeRank.isPending}
@@ -155,6 +166,12 @@ export default function TrafficView() {
             scope={scope}
             users={usersQuery.data?.items ?? []}
             nodes={nodesQuery.data?.items ?? []}
+            servers={serverRankQuery.data ?? []}
+            serverId={serverId}
+            onServer={id => setUrl({ server: id })}
+            view={url.view}
+            onView={v => setUrl({ view: v })}
+            breakdown={splitOn ? breakdownQuery.data : undefined}
             userId={url.user}
             nodeId={nodeId}
             window={win}
@@ -166,9 +183,9 @@ export default function TrafficView() {
             onPeriod={setPeriod}
             onTz={next => setUrl({ tz: next === defaultTz ? '' : next })}
             history={historyQuery.data}
-            loading={historyQuery.isPending}
-            failed={historyQuery.isError}
-            fetching={historyQuery.isFetching}
+            loading={historyQuery.isPending || trendQuery.isPending}
+            failed={historyQuery.isError || trendQuery.isError || serversFailed}
+            fetching={historyQuery.isFetching || trendQuery.isFetching}
             onRefresh={refreshHistory}
           />
         )}

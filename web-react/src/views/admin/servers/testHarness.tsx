@@ -50,6 +50,10 @@ const defaults: Record<string, unknown> = {
   '/admin/servers': list([server]),
   '/admin/nodes': list([]),
   '/admin/settings/ui': {},
+  // The traffic the list and a server's overview draw beside their own data: empty unless a test is about it.
+  '/admin/traffic/breakdown': { by: 'server', period: 'day', since: '', until: '', series: [], other: { total_bytes: 0, items: [] } },
+  '/admin/traffic/servers/top': { items: [] },
+  '/admin/traffic/servers/history': { scope: 'server', period: 'day', since: '', until: '', items: [] },
   '/admin/transit/probe-settings': { settings: {}, defaults: {}, effective: {} },
 }
 
