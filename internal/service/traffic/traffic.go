@@ -2359,13 +2359,39 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 	if split := todayStart.AddDate(0, 0, -nodeMonthRawDays); monthStart.Before(split) {
 		if hours, err := s.nodeTraffic.SumTotalsByNode(ctx, monthStart, split); err == nil {
 			rawFrom, monthHours = split, hours
+			if monthHours == nil {
+				monthHours = map[int64]int64{}
+			}
+		} else {
+			log.Warn("node report: month falls back to raw samples only", "err", err)
 		}
 	}
 	monthBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, rawFrom)
+	// A node with no raw sample before the split (or none at all) was not polled
+	// for longer than the raw retention: a server that was unreachable and came
+	// back, say. Its delta has nothing to start from, so its month is the kept
+	// hours of the whole month. A node that is simply younger than the split has
+	// no such hours yet and keeps "everything it ever counted", which is exact.
+	// Read once, and only when some node needs it.
+	var wholeMonth map[int64]int64
+	wholeMonthHours := func(id int64) (int64, bool) {
+		if monthHours == nil {
+			return 0, false
+		}
+		if wholeMonth == nil {
+			wholeMonth, _ = s.nodeTraffic.SumTotalsByNode(ctx, monthStart, now.Add(time.Hour))
+			if wholeMonth == nil {
+				wholeMonth = map[int64]int64{}
+			}
+		}
+		bytes, kept := wholeMonth[id]
+		return bytes, kept
+	}
 	for _, n := range nodes {
 		report := &NodeReport{NodeID: n.ID, PermanentTotalBytes: n.LifetimeTotalBytes}
 		l := latest[n.ID]
 		if l == nil {
+			report.PeriodUsedBytes, _ = wholeMonthHours(n.ID)
 			out[n.ID] = report
 			continue
 		}
@@ -2378,11 +2404,12 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 			report.TodayUsedBytes = l.TotalBytes
 		}
 		if base := monthBase[n.ID]; base != nil {
-			report.PeriodUsedBytes = monotonicDelta(l.TotalBytes, base.TotalBytes)
+			report.PeriodUsedBytes = monotonicDelta(l.TotalBytes, base.TotalBytes) + monthHours[n.ID]
+		} else if bytes, kept := wholeMonthHours(n.ID); kept {
+			report.PeriodUsedBytes = bytes
 		} else {
 			report.PeriodUsedBytes = l.TotalBytes
 		}
-		report.PeriodUsedBytes += monthHours[n.ID]
 		out[n.ID] = report
 	}
 	return out

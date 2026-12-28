@@ -100,15 +100,29 @@ func TestNodeReportForNodesMonthSurvivesTheRawPrune(t *testing.T) {
 		snapshots: []*domain.NodeTrafficSnapshot{
 			{NodeID: 1, TotalBytes: 1000, CapturedAt: now.Add(-72 * time.Hour)},
 			{NodeID: 1, TotalBytes: 1100, CapturedAt: now},
+			// Node 2's server was unreachable for two weeks and is back since an
+			// hour ago: no raw sample before the split to start a delta from.
+			{NodeID: 2, TotalBytes: 5000, CapturedAt: now.Add(-time.Hour)},
+			{NodeID: 2, TotalBytes: 5005, CapturedAt: now},
 		},
 		hourlyByNode: map[int64][]domain.HourlyTraffic{1: {
 			{BucketStart: monthStart.Add(24 * time.Hour), TotalBytes: 40},
 			{BucketStart: monthStart.Add(-48 * time.Hour), TotalBytes: 7000}, // last month
+		}, 2: {
+			{BucketStart: monthStart.Add(24 * time.Hour), TotalBytes: 100},
+			{BucketStart: now.Truncate(time.Hour).Add(-time.Hour), TotalBytes: 5},
+		}, 3: {
+			// No raw sample left at all, and its hours of the month are kept.
+			{BucketStart: monthStart.Add(24 * time.Hour), TotalBytes: 60},
 		}},
 	}
 	svc := New(nil, nil, nil, nil, repo, nil, nil)
 
-	got := svc.NodeReportForNodes(context.Background(), []*domain.Node{{ID: 1, LifetimeTotalBytes: 9000}})[1]
+	all := svc.NodeReportForNodes(context.Background(), []*domain.Node{{ID: 1, LifetimeTotalBytes: 9000}, {ID: 2, LifetimeTotalBytes: 5005}, {ID: 3, LifetimeTotalBytes: 800}, {ID: 4}})
+	got := all[1]
+	if all[2].PeriodUsedBytes != 105 || all[3].PeriodUsedBytes != 60 || all[4].PeriodUsedBytes != 0 {
+		t.Fatalf("months = %d / %d / %d, want 105 (kept hours, not its 5005 lifetime), 60 and 0", all[2].PeriodUsedBytes, all[3].PeriodUsedBytes, all[4].PeriodUsedBytes)
+	}
 
 	if got.PeriodUsedBytes != 140 {
 		t.Fatalf("month = %d, want 140 (40 from the kept hours + 100 since the last raw sample before them)", got.PeriodUsedBytes)

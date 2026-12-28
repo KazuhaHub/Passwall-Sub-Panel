@@ -104,7 +104,7 @@ func TestTransitRepoCountersCarryAcrossResets(t *testing.T) {
 		{20, 30, 2},    // core restarted: whole sample
 		{10, 10, 2},    // went backwards within an epoch: a reset, whole sample
 	} {
-		if err := transit.RecordCounters(ctx, row.ID, sample.up, sample.down, sample.epoch); err != nil {
+		if err := transit.RecordCounters(ctx, row.ID, 9, sample.up, sample.down, sample.epoch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +115,7 @@ func TestTransitRepoCountersCarryAcrossResets(t *testing.T) {
 	if rows[0].UpBytes != 100+50+20+10 || rows[0].DownBytes != 1000+500+30+10 {
 		t.Fatalf("totals = %d / %d", rows[0].UpBytes, rows[0].DownBytes)
 	}
-	if err := transit.RecordCounters(ctx, row.ID, -1, 0, 2); err == nil {
+	if err := transit.RecordCounters(ctx, row.ID, 9, -1, 0, 2); err == nil {
 		t.Fatal("negative counters accepted")
 	}
 }
@@ -136,18 +136,16 @@ func TestTransitRepoBooksForwardTrafficByTheHour(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sample := range []struct{ up, down int64 }{{100, 1000}, {150, 1500}, {150, 1500}} {
-		if err := transit.RecordCounters(ctx, row.ID, sample.up, sample.down, 1); err != nil {
+		if err := transit.RecordCounters(ctx, row.ID, 9, sample.up, sample.down, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := transit.RecordCounters(ctx, other.ID, 7, 0, 1); err != nil {
+	if err := transit.RecordCounters(ctx, other.ID, 9, 7, 0, 1); err != nil {
 		t.Fatal(err)
 	}
-	// The line moves to another entry: what the first entry relayed stays its.
-	if _, err := transit.SetApplied(ctx, other.ID, domain.ManagedForward{EntryPanelID: 9, Port: 1, Target: "t", TargetPort: 2}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := transit.RecordCounters(ctx, other.ID, 10, 0, 1); err != nil {
+	// The line moves to another entry: what the first entry relayed stays its,
+	// and the new entry's first report is its own though nothing confirmed it yet.
+	if err := transit.RecordCounters(ctx, other.ID, 12, 10, 0, 1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -159,7 +157,7 @@ func TestTransitRepoBooksForwardTrafficByTheHour(t *testing.T) {
 	for _, s := range sums {
 		got[[2]int64{s.ForwardID, s.EntryPanelID}] += s.TotalBytes
 	}
-	if got[[2]int64{row.ID, 0}] != 150+1500 || got[[2]int64{other.ID, 0}] != 7 || got[[2]int64{other.ID, 9}] != 3 || len(got) != 3 {
+	if got[[2]int64{row.ID, 9}] != 150+1500 || got[[2]int64{other.ID, 9}] != 7 || got[[2]int64{other.ID, 12}] != 3 || len(got) != 3 {
 		t.Fatalf("sums = %v, want 1650 for %d, and 7 then 3 by entry for %d", got, row.ID, other.ID)
 	}
 	// One row per forward and hour, however many samples: a replay that adds

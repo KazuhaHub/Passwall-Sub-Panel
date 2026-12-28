@@ -65,9 +65,11 @@ func (r transitForwardRow) toDomain() domain.TransitForward {
 // it arrived (entries report every sync, so that is the hour it was relayed in
 // unless the entry was unreachable).
 //
-// EntryPanelID is the entry that had the forward applied when the bytes were
-// booked. The forward's own row is keyed by line, not by entry, so without it a
-// line moved to another entry would carry its past traffic over to the new one.
+// EntryPanelID is the entry server that reported the bytes (not the one last
+// confirmed: counters are booked before the confirmation in a sync, so a moved
+// line's first report would go to its old entry). The forward's own row is
+// keyed by line, not by entry, so without it a line moved to another entry
+// would carry its past traffic over to the new one.
 type transitForwardHourlyRow struct {
 	ID           int64     `gorm:"primaryKey;autoIncrement"`
 	ForwardID    int64     `gorm:"not null;uniqueIndex:uk_forward_bucket_h,priority:1"`
@@ -166,7 +168,7 @@ func (r *transitRepo) ClearApplied(ctx context.Context, id int64) (bool, error) 
 // counter epoch is a reset (the entry's core restarted): the whole sample is
 // new traffic. Within an epoch a sample below the last one is also read as a
 // reset rather than as negative traffic.
-func (r *transitRepo) RecordCounters(ctx context.Context, id int64, up, down int64, epoch uint64) error {
+func (r *transitRepo) RecordCounters(ctx context.Context, id, entryPanelID int64, up, down int64, epoch uint64) error {
 	if up < 0 || down < 0 {
 		return errors.New("transit counters cannot be negative")
 	}
@@ -204,7 +206,7 @@ func (r *transitRepo) RecordCounters(ctx context.Context, id int64, up, down int
 		// to the stored value is spelled three ways.
 		bucket := time.Now().UTC().Truncate(time.Hour)
 		res := tx.Model(&transitForwardHourlyRow{}).
-			Where("forward_id = ? AND bucket_start = ? AND entry_panel_id = ?", id, bucket, row.AppliedEntryPanelID).
+			Where("forward_id = ? AND bucket_start = ? AND entry_panel_id = ?", id, bucket, entryPanelID).
 			Updates(map[string]any{
 				"up_bytes":   gorm.Expr("up_bytes + ?", deltaUp),
 				"down_bytes": gorm.Expr("down_bytes + ?", deltaDown),
@@ -215,7 +217,7 @@ func (r *transitRepo) RecordCounters(ctx context.Context, id int64, up, down int
 		if res.RowsAffected > 0 {
 			return nil
 		}
-		return tx.Create(&transitForwardHourlyRow{ForwardID: id, BucketStart: bucket, EntryPanelID: row.AppliedEntryPanelID, UpBytes: deltaUp, DownBytes: deltaDown}).Error
+		return tx.Create(&transitForwardHourlyRow{ForwardID: id, BucketStart: bucket, EntryPanelID: entryPanelID, UpBytes: deltaUp, DownBytes: deltaDown}).Error
 	})
 }
 
