@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-29T02:40:00Z",
+  "scope": "current V4 PSP source adapter (origin/main ecee2b41 = v4.4.0-beta.3, includes the last-client re-enable from #521) against the official S-UI v1.7.2 Linux release archive",
+  "psp_commit_note": "origin/main ecee2b41 (= v4.4.0-beta.3); the S-UI adapter is unchanged since cf7d6ee7 (#521).",
+  "upstream": {
+    "version": "1.7.2",
+    "commit": "1db53c34db1d69b2be90c8dc1bb8c98220aeeb3e",
+    "release_url": "https://github.com/alireza0/s-ui/releases/tag/v1.7.2",
+    "build": "official release archive s-ui-linux-amd64.tar.gz, sha256 409a84d6c8faabf8b8a0cf0c650b3b6abe0a91a49856f7943a06cd5410b4faac, equal to the release's SHA256SUMS",
+    "sing_box_version": "1.14.12",
+    "core_state": "running"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux container (ghcr.io image blobs not reachable)",
+    "runtime": "release binary run natively with SUI_DB_FOLDER in a fresh directory; token row inserted the way deploy/compat/backends/third-party.sh does, then the panel restarted",
+    "database": "fresh isolated SQLite",
+    "authentication": "Token header"
+  },
+  "ci_image": "ghcr.io/alireza0/s-ui:v1.7.2@sha256:f3a4991275c662da7c8964cc421c375e236dd12da4d64e210fcc4c2f67e99356",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The official ghcr.io/alireza0/s-ui:v1.7.2 multi-arch index (sha256:f3a49912…) was resolved from the registry on 2026-12-29 but its layers could not be pulled from the review host, so the image itself was not executed locally; the weekly third-party job runs it. ghcr.io/alireza0/s-ui:v1.7.1 now exists too (index sha256:a613f26c10b6e5a521cacb71b5c663cd404fbbf0f3d97da9e9fca5f738642e07).",
+  "command": "go test -json -count=1 -timeout=10m ./internal/adapters/sui -run '^TestLive_SUI'",
+  "log_sha256": "ea95ea0dfd3dbdb3fc355618b71dac26cc2177d3ef4a874422abe15289c5edcb",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-sui-live",
+  "result": {
+    "profile": "third-party-sui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_SUIReenablesEmptiedInbound",
+      "TestLive_SUISurface"
+    ],
+    "passed": [
+      "TestLive_SUIReenablesEmptiedInbound",
+      "TestLive_SUISurface"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_SUIReenablesEmptiedInbound/2022-blake3-aes-128-gcm",
+      "TestLive_SUIReenablesEmptiedInbound/2022-blake3-aes-256-gcm"
+    ],
+    "notApplicable": []
+  },
+  "behaviour_finding": {
+    "summary": "v1.7.1..v1.7.2 is five commits: a database restore now also strips a Hysteria2 file masquerade (database/import_hostopts.go, restore only), Clash subscription output skips an empty server_ports list, the Hysteria2 realm outbound drops hop_interval_max, and sing-box 1.14.12 plus dependency bumps. /apiv2, the Token middleware, the Client/Inbound models and service/inbounds.go (the 1.6.12 last-client disable rule) are untouched.",
+    "psp_impact": "None for the adapter: PSP never restores a database and renders its own subscriptions. The last-client disable still applies, so the #521 re-enable is still required; PSP builds without it (v4.3.0 and earlier, v4.4.0-beta.1/2) leave an emptied SS-2022 inbound off.",
+    "live_check": "TestLive_SUISurface and TestLive_SUIReenablesEmptiedInbound (both SS-2022 methods) passed through third-party-sui-live. An end-to-end run with a real PSP (main) and a sing-box client also passed connect, last-client disable, no re-enable while empty, re-enable and connect after the next user, and an admin-disabled inbound with a user staying off; PSP's node page still shows its own stored enable, not the panel's.",
+    "negative_check": "The same end-to-end run with the c28a7bda adapter (identical to v4.3.0's) left the inbound disabled after the next user was added, and that user could not connect."
+  },
+  "not_covered": [
+    "mixed, socks, http and snell inbounds are covered by the type rule and unit tests only: PSP neither creates these types nor lists them as importable, so a PSP client write cannot reach them.",
+    "An admin who switched off an inbound of one of these types while it had no clients at all, and then lets PSP put a user on it, gets it turned back on: the stored row is identical to a panel-disabled one."
+  ],
+  "limits": [
+    "Adapter-surface evidence only.",
+    "The official container image was not executed locally.",
+    "No historical PSP binary verification.",
+    "No existing database upgrade verification, including 1.7.0's routing-table migration.",
+    "No full proxy dataplane or quota enforcement verification.",
+    "Only linux/amd64 was run."
+  ]
+}

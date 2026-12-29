@@ -244,7 +244,7 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if err := fetchAndApplyAll(context.Background(), sources); err != nil {
 		t.Fatal(err)
 	}
-	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.13.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.7.0" {
+	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.13.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.7.2" {
 		t.Fatal("runtime did not apply the V4 XUI/SUI bounds")
 	}
 	if a, ok := LookupXUIAdvisory("v3.7.0"); !ok || a.AffectsXray || a.Text == "" {
@@ -297,21 +297,20 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 			t.Fatalf("runtime lost the SUI %s advisory", v)
 		}
 	}
-	// 1.6.12 and 1.7.0 carry the last-client disable that needs the
-	// re-enable fix, so they are warnings; 1.7.1 is above the ceiling (no
-	// official image yet) and its advisory says so.
-	for _, tc := range []struct{ v, severity string }{{"1.6.12", "warning"}, {"1.7.0", "warning"}, {"1.7.1", "info"}} {
+	// From 1.6.12 every release carries the last-client disable that needs
+	// the re-enable fix, so they are warnings.
+	for _, tc := range []struct{ v, severity string }{{"1.6.12", "warning"}, {"1.7.0", "warning"}, {"1.7.1", "warning"}, {"1.7.2", "warning"}} {
 		if a, ok := LookupSUIAdvisory("v" + tc.v); !ok || !a.AffectsXray || a.Severity != tc.severity || a.Text == "" {
 			t.Fatalf("runtime lost the SUI %s advisory", tc.v)
 		}
 	}
-	for _, v := range []string{"1.6.7", "1.6.10", "1.6.11", "1.6.12", "1.7.0"} {
+	for _, v := range []string{"1.6.7", "1.6.10", "1.6.11", "1.6.12", "1.7.0", "1.7.1", "1.7.2"} {
 		if got := CheckSUI(v); got != CompatSupported {
 			t.Fatalf("reviewed SUI %s status=%v, want supported", v, got)
 		}
 	}
-	if got := CheckSUI("1.7.1"); got != CompatUntested {
-		t.Fatalf("SUI 1.7.1 (verified, but above the 1.7.0 ceiling) status=%v, want untested", got)
+	if got := CheckSUI("1.7.3"); got != CompatUntested {
+		t.Fatalf("SUI 1.7.3 (above the 1.7.2 ceiling) status=%v, want untested", got)
 	}
 
 	// The snapshot stores the VALIDATED DOCUMENTS and their digests, not bare

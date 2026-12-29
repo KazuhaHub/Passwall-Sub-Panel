@@ -40,7 +40,7 @@ jobs:
     # digest that actually ran, so an override is never anonymous.
     env:
       PSP_LIVE_3XUI_IMAGE: ${{ vars.PSP_LIVE_3XUI_IMAGE || 'ghcr.io/mhsanaei/3x-ui:v3.13.0@sha256:d67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2' }}
-      PSP_LIVE_SUI_IMAGE: ${{ vars.PSP_LIVE_SUI_IMAGE || 'ghcr.io/alireza0/s-ui:v1.7.0@sha256:4823fa3fc5b01aca3a23a91061a6a61c8f8835a8c3546d495e71526350104162' }}
+      PSP_LIVE_SUI_IMAGE: ${{ vars.PSP_LIVE_SUI_IMAGE || 'ghcr.io/alireza0/s-ui:v1.7.2@sha256:f3a4991275c662da7c8964cc421c375e236dd12da4d64e210fcc4c2f67e99356' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
