@@ -15,11 +15,12 @@ deploy/compat/backends/third-party.sh down   # removes only this case's containe
 Measured on `ghcr.io/mhsanaei/3x-ui:3.8.5` (Xray 26.9.9) and
 `ghcr.io/alireza0/s-ui:v1.6.6`, from an empty host:
 
-The current S-UI review is **1.7.0**, with **1.7.1** run the same way. Both used the
-official linux/amd64 release archives run natively (the review host could not pull the
-image layers); the official `ghcr.io/alireza0/s-ui:v1.7.0` image pinned in CI carries
-the same tag and is exercised by `third-party-isolated`. No official v1.7.1 image exists
-yet, so the ceiling and the pin stay at 1.7.0. See
+The current S-UI review is **1.7.2** (2026-12-29), after **1.7.0** and **1.7.1**
+(2026-12-26). All three used the official linux/amd64 release archives run natively
+(the review host could not pull the image layers); the official
+`ghcr.io/alireza0/s-ui:v1.7.2` image pinned in CI carries the same tag and is exercised
+by `third-party-isolated`. See
+[S-UI 1.7.2 evidence](../../../docs/compat/evidence/s-ui-1.7.2.json),
 [S-UI 1.7.0 evidence](../../../docs/compat/evidence/s-ui-1.7.0.json) and
 [S-UI 1.7.1 evidence](../../../docs/compat/evidence/s-ui-1.7.1.json). The previous
 review, 1.6.11, used an upstream source build

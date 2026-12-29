@@ -26,7 +26,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 S-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.7.0** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.7.0（2026-12-26 UTC，官方发布包，linux/amd64；1.7.1 同样实测通过，但官方镜像未发布，上限暂停在 1.7.0）分别实机验证。**1.6.12 起需要含入站重新启用修复的 PSP 构建**（见 2026-12-26 记录）。未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
+| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.7.2** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.7.2（2026-12-29 UTC，官方发布包，linux/amd64；1.7.0、1.7.1 于 2026-12-26 同样实测通过）分别实机验证。**1.6.12 起需要含入站重新启用修复的 PSP 构建**（见 2026-12-26 记录）。未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
 
 > S-UI 侧没有 `min_sui`：上限验过了，但「支持到多旧」从来没有人确立过，而 `CheckSUI` 只对**显式发布过的** floor 报 too_old。
 
@@ -41,6 +41,28 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 - 抬高 `max_tested_xui` / `max_tested_sui` 时，**同一个改动**里把 `.github/workflows/third-party.yml` 中 `third-party` 的 `PSP_LIVE_3XUI_IMAGE` / `PSP_LIVE_SUI_IMAGE` 默认镜像改成新上限的 `tag@sha256:digest`；CI 跑的就是评审过的上限，`deploy/test_workflow_test.mjs` 会拒绝两者不一致
 
 ## 历史兼容性事件
+
+### 2026-12-29 UTC / S-UI 1.7.2 → V4 已测上限 1.7.2
+
+[S-UI v1.7.2](https://github.com/alireza0/s-ui/releases/tag/v1.7.2)（tag 提交
+`1db53c34`，sing-box 1.14.12）相对 1.7.1 只有 5 个提交：恢复（导入）数据库时额外去掉
+Hysteria2 的文件型伪装，Clash 订阅跳过空的 `server_ports`，Hysteria2 realm 出站去掉
+`hop_interval_max`，以及 sing-box 和依赖升级。`/apiv2`、Token 中间件、Client/Inbound 模型和
+`service/inbounds.go`（1.6.12 起的最后一个用户离开即停用规则）都没有改动；PSP 不导入数据库、
+自行渲染订阅，所以这几处都碰不到 PSP。入站自动停用仍在，仍需要 2026-12-26 记录里的重新启用修复。
+
+用 origin/main `ecee2b41`（= v4.4.0-beta.3，S-UI 适配器自 #521 起未变）在官方 linux/amd64
+发布包（`sha256 409a84d6…`，与 SHA256SUMS 一致）的全新临时面板上，`third-party-sui-live`
+（`TestLive_SUISurface`、`TestLive_SUIReenablesEmptiedInbound`）通过。另用真实 PSP 和 sing-box
+客户端走了完整流程：连通、删光用户后面板停用、空入站不被重新打开、加入下一个用户后恢复并连通、
+管理员停用且仍有用户的入站不被打开都通过；用 v4.3.0 同款适配器（`c28a7bda`）跑同样流程，
+下一个用户连不上。PSP 节点页仍显示 PSP 自己存的启用状态，而不是面板侧的停用。
+
+官方 `ghcr.io/alireza0/s-ui:v1.7.1` 和 `v1.7.2` 镜像现已发布，所以上限从 1.7.0 直接提到 1.7.2，
+CI 固定到 `ghcr.io/alireza0/s-ui:v1.7.2`（`sha256:f3a49912…`）；镜像的层在评审主机上拉不下来，
+未在本地运行，由每周的 third-party 任务实跑。证据见
+[s-ui-1.7.2.json](compat/evidence/s-ui-1.7.2.json)。未验证历史发布二进制、已有数据库升级、
+完整代理流量或配额执法。
 
 ### 2026-12-26 UTC / S-UI 1.6.12–1.7.1 → V4 已测上限 1.7.0（需要适配器修复）
 

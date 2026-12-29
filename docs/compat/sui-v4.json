@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "product": "sui",
-  "revision": 9,
-  "issued_at": "2026-12-26T15:15:00Z",
-  "expires_at": "2027-12-26T15:15:00Z",
+  "revision": 10,
+  "issued_at": "2026-12-29T02:40:00Z",
+  "expires_at": "2027-12-29T02:40:00Z",
   "applies_to_psp": {
     "min": "4.0.0",
     "max": "4.99.99"
@@ -13,8 +13,8 @@
     {
       "psp_min": "4.0.0",
       "psp_max": "4.99.99",
-      "max_tested_sui": "1.7.0",
-      "notes": "S-UI 1.7.0 LIVE-PANEL VERIFIED (2026-12-26 UTC), and 1.7.1 run the same way, using PSP source branch fix/sui-reenable-emptied-inbounds: 403a6ee0 (S-UI last-client re-enable) and aae67e8f (3X-UI 3.13.0 permanent-error markers) on c28a7bda (origin/main, = v4.4.0-beta.2), plus the profile change in the commit that adds this file (TestLive_SUIReenablesEmptiedInbound required). Panels: the official linux/amd64 release archives of v1.7.0 (tag commit 0ff57e83, sing-box 1.14.10) and v1.7.1 (tag commit 41263f71, sing-box 1.14.11), each checked against the release's SHA256SUMS and run natively with SUI_DB_FOLDER in a fresh directory, token row inserted and the panel restarted as deploy/compat/backends/third-party.sh does. third-party-sui-live, now requiring TestLive_SUISurface and TestLive_SUIReenablesEmptiedInbound, passed on both. THE CEILING IS 1.7.0, NOT 1.7.1, because no official ghcr.io/alireza0/s-ui:v1.7.1 image exists yet and the CI pin must match the ceiling; raise it to 1.7.1 once that image is published. ADAPTER CHANGE (from 1.6.12, upstream a4480f5): S-UI disables an unmanaged SS-2022, mixed, socks, http or snell inbound once its last assigned client is deleted or detached, and an edit that omits enable keeps it off (b4cc6e0). PSP reported every S-UI inbound as enabled and never turned one back on, so the next user PSP put on an emptied SS-2022 node was accepted by the panel and could not connect. The adapter now reports the stored enable flag and, after a client add, attach, bulk create or update, turns back on an inbound of those types that is stored as disabled and whose only assigned clients are the ones PSP just wrote; an inbound that still has another client is left alone. TestLive_SUIReenablesEmptiedInbound fails on origin/main against 1.7.1 and passes with the change on 1.7.0, 1.7.1 and (where the panel never disables) 1.6.11. 1.7.0 also moves route rules, DNS servers and DNS rules into their own tables and refuses a config save that carries them; PSP never saves the config object. The CI image is pinned to the official ghcr.io/alireza0/s-ui:v1.7.0 multi-arch index digest, which could not be executed locally. Evidence: docs/compat/evidence/s-ui-1.7.0.json and s-ui-1.7.1.json. Historical binaries, existing database upgrades (including 1.7.0's routing-table migration), full proxy traffic and quota enforcement were not tested."
+      "max_tested_sui": "1.7.2",
+      "notes": "S-UI 1.7.2 LIVE-PANEL VERIFIED (2026-12-29 UTC) using PSP origin/main ecee2b41 (= v4.4.0-beta.3; S-UI adapter unchanged since #521) against the official linux/amd64 release archive of v1.7.2 (tag commit 1db53c34, sing-box 1.14.12), checked against the release's SHA256SUMS and run natively with SUI_DB_FOLDER in a fresh directory, token row inserted and the panel restarted as deploy/compat/backends/third-party.sh does. third-party-sui-live (TestLive_SUISurface, TestLive_SUIReenablesEmptiedInbound) passed. Source review of v1.7.1..v1.7.2 (5 commits) found /apiv2, Token handling, the Client/Inbound models and the 1.6.12 last-client disable rule unchanged; the database-restore Hysteria2 file-masquerade strip, the Clash server_ports fix and the realm hop_interval_max drop do not reach PSP. The official ghcr.io/alireza0/s-ui:v1.7.1 and v1.7.2 images are now published, so the ceiling moves from 1.7.0 to 1.7.2 and CI is pinned to the v1.7.2 multi-arch index digest, which could not be executed locally. PREVIOUS REVIEW (2026-12-26 UTC): 1.7.0 and 1.7.1 verified the same way with the last-client re-enable (#521); from 1.6.12 (upstream a4480f5) S-UI disables an unmanaged SS-2022, mixed, socks, http or snell inbound once its last assigned client is deleted or detached, and an edit that omits enable keeps it off (b4cc6e0); the adapter reports the stored enable flag and turns such an inbound back on once the only clients on it are the ones PSP just wrote. 1.7.0 moved route rules, DNS servers and DNS rules into their own tables; PSP never saves the config object. Evidence: docs/compat/evidence/s-ui-1.7.2.json (and s-ui-1.7.0.json, s-ui-1.7.1.json). Historical binaries, existing database upgrades (including 1.7.0's routing-table migration), full proxy traffic and quota enforcement were not tested."
     }
   ],
   "sui_advisories": {
@@ -89,9 +89,14 @@
       "text": "S-UI 1.7.0 把路由规则、DNS 服务器和 DNS 规则从基础配置移到单独的表里，升级时会迁移，保存带这些字段的全局 config 会被拒绝，路由改动会预检查并热重载。PSP 从不保存 config 对象，不受影响。1.6.12 起的入站自动停用仍然存在，需要含重新启用修复的 PSP 构建（见 1.6.12 说明）。当前 v4 适配器已在官方 1.7.0 发布包的真实临时面板上通过全部必需测试；本次未运行官方容器，也未验证已有数据库升级（包括这次的路由表迁移）、历史发布二进制、完整代理流量或配额执法。"
     },
     "1.7.1": {
-      "severity": "info",
+      "severity": "warning",
       "affects_xray": true,
-      "text": "S-UI 1.7.1 将 sing-box 升到 1.14.11，新增路由规则和 DNS 规则的单独启用开关，并更新依赖与前端，升级会重启 sing-box。PSP 使用的 /apiv2 路由、Token 认证及 Client/Inbound 模型与 1.7.0 相同，当前 v4 适配器已在官方 1.7.1 发布包的真实临时面板上通过全部必需测试。由于官方 1.7.1 容器镜像尚未发布，PSP 的已测上限暂时停在 1.7.0，面板会把 1.7.1 显示为未验证版本，但照常管理。"
+      "text": "S-UI 1.7.1 将 sing-box 升到 1.14.11，新增路由规则和 DNS 规则的单独启用开关，并更新依赖与前端，升级会重启 sing-box。PSP 使用的 /apiv2 路由、Token 认证及 Client/Inbound 模型与 1.7.0 相同，当前 v4 适配器已在官方 1.7.1 发布包的真实临时面板上通过全部必需测试。1.6.12 起的入站自动停用仍然存在，需要含重新启用修复的 PSP 构建（见 1.6.12 说明）。"
+    },
+    "1.7.2": {
+      "severity": "warning",
+      "affects_xray": true,
+      "text": "S-UI 1.7.2 将 sing-box 升到 1.14.12 并更新依赖，升级会重启 sing-box。恢复（导入）数据库时会去掉 Hysteria2 的文件型伪装（该伪装会把主机目录公开给能连到端口的人），需要的话在恢复后手动加回；另修复 Clash 订阅的空端口列表和 Hysteria2 realm 的跳跃间隔输出。PSP 不导入数据库、自行渲染订阅，不受影响。1.6.12 起的入站自动停用仍然存在，需要含重新启用修复的 PSP 构建（见 1.6.12 说明）。当前 v4 适配器已在官方 1.7.2 发布包的真实临时面板上通过全部必需测试，并用真实客户端验证了连通、停用与恢复；本次未运行官方容器，也未验证已有数据库升级、历史发布二进制、完整代理流量或配额执法。"
     }
   }
 }
