@@ -82,6 +82,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
+    --color-primary-hover: var(--primary-hover);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -97,25 +98,33 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/*
+ * The base palette. Every neutral carries a little of the same cool hue and body text stops at
+ * dark slate instead of black: pure greys with black text and black controls were tiring over a
+ * long session. --primary is the accent colour, so the primary button, switches and checkboxes
+ * follow the brand preset. palette.test.ts holds the contrast from both sides (AA, but not 21:1).
+ */
 :root {
-    --background: oklch(0.972 0 0);
-    --foreground: oklch(0.145 0 0);
+    --background: oklch(0.975 0.006 255);
+    --foreground: oklch(0.29 0.03 260);
     --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
+    --card-foreground: oklch(0.29 0.03 260);
     --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.955 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.955 0 0);
-    --muted-foreground: oklch(0.5 0 0);
-    --accent: oklch(0.955 0 0);
-    --accent-foreground: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.29 0.03 260);
+    --primary: var(--brand);
+    --primary-foreground: var(--brand-foreground);
+    /* Opaque on purpose: bg-primary/80 let the page through and took white labels below 4.5:1. */
+    --primary-hover: color-mix(in oklch, var(--primary), black 10%);
+    --secondary: oklch(0.95 0.01 255);
+    --secondary-foreground: oklch(0.33 0.03 260);
+    --muted: oklch(0.955 0.009 255);
+    --muted-foreground: oklch(0.51 0.028 258);
+    --accent: oklch(0.95 0.012 255);
+    --accent-foreground: oklch(0.33 0.03 260);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.88 0 0);
-    --input: oklch(0.66 0 0);
-    --ring: oklch(0.6 0 0);
+    --border: oklch(0.91 0.011 255);
+    --input: oklch(0.64 0.025 257);
+    --ring: oklch(0.6 0.04 257);
     /* The chart colours are the categorical series in data-tokens.css (light and dark values live there). */
     --chart-1: var(--series-1);
     --chart-2: var(--series-2);
@@ -123,7 +132,7 @@
     --chart-4: var(--series-4);
     --chart-5: var(--series-5);
     /* Tabs and segmented switches share one look: a tinted track and a clearly raised active item (own surface, border, shadow). Light border 0.6: 3.1:1 against the track, 3.9:1 against white (0.72 gave 1.9:1). */
-    --segment-track: oklch(0.915 0.004 264);
+    --segment-track: oklch(0.925 0.011 255);
     --segment-active: oklch(1 0 0);
     --segment-border: oklch(0.6 0.01 264);
     --radius: 0.625rem;
@@ -135,38 +144,38 @@
     /* --warning is a fill; as an icon or dot on a light surface it reads at 2.7:1, so the light theme has a darker ink for it (see StatusBadge.contrast.test.ts). */
     --warning-ink: oklch(0.55 0.12 70);
     --info: oklch(0.5 0.18 250);
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar: oklch(0.988 0.004 255);
+    --sidebar-foreground: oklch(0.29 0.03 260);
     --sidebar-primary: oklch(0.5 0.2 264);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.945 0.004 264);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-accent: oklch(0.945 0.011 255);
+    --sidebar-accent-foreground: oklch(0.33 0.03 260);
+    --sidebar-border: oklch(0.925 0.009 255);
+    --sidebar-ring: oklch(0.7 0.03 257);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.235 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.235 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.29 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.29 0 0);
-    --muted-foreground: oklch(0.76 0 0);
-    --accent: oklch(0.29 0 0);
-    --accent-foreground: oklch(0.985 0 0);
+    --background: oklch(0.19 0.014 262);
+    --foreground: oklch(0.92 0.008 255);
+    --card: oklch(0.235 0.016 262);
+    --card-foreground: oklch(0.92 0.008 255);
+    --popover: oklch(0.255 0.017 262);
+    --popover-foreground: oklch(0.92 0.008 255);
+    --primary: var(--brand);
+    --primary-foreground: var(--brand-foreground);
+    --secondary: oklch(0.3 0.019 260);
+    --secondary-foreground: oklch(0.92 0.008 255);
+    --muted: oklch(0.29 0.018 260);
+    --muted-foreground: oklch(0.75 0.018 257);
+    --accent: oklch(0.3 0.02 260);
+    --accent-foreground: oklch(0.92 0.008 255);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 15%);
-    --input: oklch(0.55 0 0);
-    --ring: oklch(0.66 0 0);
-    --segment-track: oklch(0.3 0 0);
-    --segment-active: oklch(0.44 0 0);
-    --segment-border: oklch(0.62 0 0);
+    --border: oklch(0.9 0.02 257 / 14%);
+    --input: oklch(0.56 0.024 258);
+    --ring: oklch(0.66 0.04 257);
+    --segment-track: oklch(0.3 0.018 260);
+    --segment-active: oklch(0.42 0.022 260);
+    --segment-border: oklch(0.62 0.024 258);
     --brand: oklch(0.72 0.14 264);
     --brand-foreground: oklch(0.145 0 0);
     --success: oklch(0.72 0.17 150);
@@ -174,14 +183,14 @@
     --warning: oklch(0.8 0.15 80);
     --warning-ink: oklch(0.8 0.15 80);
     --info: oklch(0.75 0.12 240);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar: oklch(0.212 0.015 262);
+    --sidebar-foreground: oklch(0.92 0.008 255);
     --sidebar-primary: oklch(0.72 0.14 264);
     --sidebar-primary-foreground: oklch(0.145 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar-accent: oklch(0.28 0.019 260);
+    --sidebar-accent-foreground: oklch(0.92 0.008 255);
+    --sidebar-border: oklch(0.9 0.02 257 / 10%);
+    --sidebar-ring: oklch(0.56 0.03 257);
 }
 
 /*
@@ -210,16 +219,16 @@
 /*
  * Density. --control-h is the height of buttons, inputs and selects, --row-h the
  * height of a table row; the copied components read them (default size follows
- * --control-h, `sm` / `lg` are --control-h -/+ 0.25rem, `xs` stays fixed). Compact
- * is the default, both before the sync effect runs and for a user with no saved
- * choice; compact is 2rem, the reference project's own button height.
+ * --control-h, `sm` / `lg` are --control-h -/+ 0.25rem, `xs` stays fixed).
+ * Comfortable is the default, both before the sync effect runs and for a user with
+ * no saved choice; compact (2rem controls) is for fitting more rows on a screen.
  */
 :root { --shell-bar-h: 3.5rem; }
 /* One curve and one duration for every sidebar motion: the width, the offset of the content column and the labels. */
 :root { --sidebar-ease: cubic-bezier(0.2, 0, 0, 1); --sidebar-duration: 240ms; }
 @media (prefers-reduced-motion: reduce) { :root { --sidebar-duration: 0ms; } }
-:root, :root[data-density="compact"] { --control-h: 2rem; --row-h: 2.25rem; }
-:root[data-density="comfortable"] { --control-h: 2.5rem; --row-h: 3rem; }
+:root, :root[data-density="comfortable"] { --control-h: 2.25rem; --row-h: 2.75rem; }
+:root[data-density="compact"] { --control-h: 2rem; --row-h: 2.25rem; }
 
 @layer base {
   * {

@@ -8,9 +8,9 @@ import { anyBudgetOver, budgetLevel, visibleBudget, type BudgetLevel } from '@/u
 
 const Q = 'admin:access_control.policies.quota.'
 
-/** Amber from 80%, the danger colour over 100%; the figure is also bold then, so colour is not the only cue. */
+/** Amber from 80%, the danger colour over 100%; the figure is also bold then, so colour is not the only cue. The ok bar is neutral: the accent can be orange, next to amber. */
 const levelText = (level: BudgetLevel): string => (level === 'over' ? 'text-destructive' : level === 'near' ? 'text-warning-ink' : '')
-const levelBar = (level: BudgetLevel): string => (level === 'over' ? 'bg-destructive' : level === 'near' ? 'bg-warning-ink' : 'bg-primary')
+const levelBar = (level: BudgetLevel): string => (level === 'over' ? 'bg-destructive' : level === 'near' ? 'bg-warning-ink' : 'bg-muted-foreground')
 
 /**
  * The wire quotas the policies use. Compact: one line above the rail (the

@@ -72,7 +72,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
         // content (a filled badge most visibly) off the border. A cell that
         // owns its whole width — a drag handle, a filler — opts out with
         // `first:pl-0` / `last:pr-0`.
-        "h-(--row-h) px-2 text-left align-middle font-medium whitespace-nowrap text-foreground first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0",
+        "h-(--row-h) px-2 text-left align-middle font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0",
         className
       )}
       {...props}

@@ -152,7 +152,7 @@ function AppSidebar({ nav, role, brand, version, onNavIntent }: Pick<AppShellPro
               <SidebarSeparator className={section.labelKey ? 'hidden group-data-[collapsible=icon]:block' : undefined} />
             )}
             <SidebarGroup className="py-1">
-              {section.labelKey && <SidebarGroupLabel className="text-[11px] font-semibold tracking-wide uppercase">{t(section.labelKey)}</SidebarGroupLabel>}
+              {section.labelKey && <SidebarGroupLabel className="h-8 group-data-[collapsible=icon]:-mt-8 text-[11px] font-semibold tracking-wide uppercase">{t(section.labelKey)}</SidebarGroupLabel>}
               <SidebarGroupContent>
                 <SidebarMenu>
                   {section.items.map(item => {
@@ -162,6 +162,9 @@ function AppSidebar({ nav, role, brand, version, onNavIntent }: Pick<AppShellPro
                     return (
                       <SidebarMenuItem key={item.to}>
                         <SidebarMenuButton
+                          // Fixed, not --control-h: at the comfortable density the last items fell
+                          // below the fold of a 900px-high window. The icon rail keeps its own size.
+                          className="h-8"
                           isActive={active}
                           tooltip={railTooltips ? label : undefined}
                           // Intent precedes the click by a few hundred milliseconds;

@@ -41,10 +41,12 @@ function series(css: string, head: string, n: number): string {
 }
 const brandOf = (head: string) => new RegExp('--brand:\\s*([^;]+);').exec(block(ui, head))![1].trim()
 
+const darkCard = /--card:\s*([^;]+);/.exec(block(ui, '.dark'))![1]
+
 const MODES = [
   { name: 'light', head: ':root', surface: 1 },
   // The dark card is the lighter of the two dark surfaces, so it is the harder one to clear.
-  { name: 'dark', head: '.dark', surface: luminance(oklab('oklch(0.205 0 0)')) },
+  { name: 'dark', head: '.dark', surface: luminance(oklab(darkCard)) },
 ]
 
 describe('chart palette', () => {
@@ -64,7 +66,7 @@ describe('chart palette', () => {
 
   it('series 1 follows the brand, so every brand preset must itself clear 3:1 on the card', () => {
     for (const m of ui.matchAll(/^(:root|\.dark)\[data-brand="(\w+)"\]\s*\{\s*--brand:\s*(#[0-9a-f]{6})/gim)) {
-      const surface = m[1] === ':root' ? 1 : luminance(oklab('oklch(0.205 0 0)'))
+      const surface = m[1] === ':root' ? 1 : luminance(oklab(darkCard))
       expect(ratio(hexLum(m[3]), surface), `${m[1]} ${m[2]}`).toBeGreaterThanOrEqual(3)
     }
   })

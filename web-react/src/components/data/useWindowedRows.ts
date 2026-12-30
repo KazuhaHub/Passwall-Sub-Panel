@@ -26,8 +26,8 @@ interface Options {
   headRef: RefObject<HTMLTableSectionElement | null>
 }
 
-// Before any row has been measured: the compact density's 2.25rem.
-const DEFAULT_ROW_H = 36
+// Before any row has been measured: the default (comfortable) density's 2.75rem.
+const DEFAULT_ROW_H = 44
 // Used until the scroller reports a height (it has none before layout, and none in jsdom).
 const FALLBACK_VIEWPORT = 800
 
