@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/officialrules"
 	"github.com/gin-gonic/gin"
 )
@@ -20,10 +21,53 @@ type officialRulesService interface {
 // set: which release is installed, which is the latest, and taking it.
 type AdminOfficialRulesHandler struct {
 	svc officialRulesService
+	// settings holds ruleset_update_mode. A save writes the WHOLE record, so
+	// it is loaded with the system settings page's defaults and written under
+	// the same lock as every other settings save.
+	settings ports.SettingsRepo
+	defaults func() ports.UISettings
 }
 
-func NewAdminOfficialRulesHandler(svc officialRulesService) *AdminOfficialRulesHandler {
-	return &AdminOfficialRulesHandler{svc: svc}
+func NewAdminOfficialRulesHandler(svc officialRulesService, settings ports.SettingsRepo) *AdminOfficialRulesHandler {
+	return &AdminOfficialRulesHandler{svc: svc, settings: settings, defaults: (&AdminSettingsHandler{}).defaults}
+}
+
+// mode is the stored ruleset_update_mode; anything but "auto" is manual.
+func (h *AdminOfficialRulesHandler) mode(ctx context.Context) string {
+	if h.settings != nil {
+		if s, err := h.settings.Load(ctx, h.defaults()); err == nil && s.RuleSetUpdateMode == officialrules.ModeAuto {
+			return officialrules.ModeAuto
+		}
+	}
+	return officialrules.ModeManual
+}
+
+// SetMode stores whether newer releases are taken without anybody asking.
+func (h *AdminOfficialRulesHandler) SetMode(c *gin.Context) {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Mode != officialrules.ModeManual && req.Mode != officialrules.ModeAuto) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": `mode must be "manual" or "auto"`})
+		return
+	}
+	if err := h.storeMode(c.Request.Context(), req.Mode); err != nil {
+		respondError(c, err)
+		return
+	}
+	// Outside the settings lock: every other settings save shares it.
+	c.JSON(http.StatusOK, h.status(c.Request.Context(), h.svc.Status()))
+}
+
+func (h *AdminOfficialRulesHandler) storeMode(ctx context.Context, mode string) error {
+	uiSettingsWriteMu.Lock()
+	defer uiSettingsWriteMu.Unlock()
+	s, err := h.settings.Load(ctx, h.defaults())
+	if err != nil {
+		return err
+	}
+	s.RuleSetUpdateMode = mode
+	return h.settings.Save(ctx, s)
 }
 
 type officialRulesStatusDTO struct {
@@ -36,6 +80,11 @@ type officialRulesStatusDTO struct {
 	CheckedAt       *time.Time               `json:"checked_at"`
 	UpdateAvailable bool                     `json:"update_available"`
 	LastError       string                   `json:"last_error"`
+	// Mode is "manual" or "auto".
+	Mode string `json:"mode"`
+	// AutoSkipped is the latest release when the automatic update tried it
+	// and could not take it, with the reason.
+	AutoSkipped *officialrules.Skipped `json:"auto_skipped"`
 }
 
 type officialRulesReleaseDTO struct {
@@ -44,8 +93,9 @@ type officialRulesReleaseDTO struct {
 	Rules      int    `json:"rules"`
 }
 
-func officialRulesStatus(s officialrules.Status) officialRulesStatusDTO {
+func (h *AdminOfficialRulesHandler) status(ctx context.Context, s officialrules.Status) officialRulesStatusDTO {
 	var out officialRulesStatusDTO
+	out.Mode, out.AutoSkipped = h.mode(ctx), s.AutoSkipped
 	out.Installed.Official, out.Installed.Serial = s.Installed.Official, s.Installed.Serial
 	out.EmbeddedSerial = s.EmbeddedSerial
 	if s.Latest != nil {
@@ -74,21 +124,21 @@ type officialRulesUpdateDTO struct {
 // the status, since the page is there to show what is installed.
 func (h *AdminOfficialRulesHandler) Status(c *gin.Context) {
 	if c.Query("check") == "" {
-		c.JSON(http.StatusOK, officialRulesStatus(h.svc.Status()))
+		c.JSON(http.StatusOK, h.status(c.Request.Context(), h.svc.Status()))
 		return
 	}
 	status, _ := h.svc.Check(c.Request.Context(), true)
-	c.JSON(http.StatusOK, officialRulesStatus(status))
+	c.JSON(http.StatusOK, h.status(c.Request.Context(), status))
 }
 
 // Check asks the index now.
 func (h *AdminOfficialRulesHandler) Check(c *gin.Context) {
 	status, err := h.svc.Check(c.Request.Context(), false)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "status": officialRulesStatus(status)})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "status": h.status(c.Request.Context(), status)})
 		return
 	}
-	c.JSON(http.StatusOK, officialRulesStatus(status))
+	c.JSON(http.StatusOK, h.status(c.Request.Context(), status))
 }
 
 // Preview reports what taking the latest release would change. It writes
@@ -101,7 +151,7 @@ func (h *AdminOfficialRulesHandler) Update(c *gin.Context) { h.update(c, false) 
 func (h *AdminOfficialRulesHandler) update(c *gin.Context, dryRun bool) {
 	result, err := h.svc.Update(c.Request.Context(), dryRun)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "status": officialRulesStatus(result.Status)})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "status": h.status(c.Request.Context(), result.Status)})
 		return
 	}
 	c.JSON(http.StatusOK, officialRulesUpdateDTO{
@@ -109,7 +159,7 @@ func (h *AdminOfficialRulesHandler) update(c *gin.Context, dryRun bool) {
 		From: result.From, To: result.To,
 		AddedRules: result.AddedRules, RemovedRules: result.RemovedRules,
 		AddedGroups: emptyIfNil(result.AddedGroups), RemovedGroups: emptyIfNil(result.RemovedGroups),
-		Status: officialRulesStatus(result.Status),
+		Status: h.status(c.Request.Context(), result.Status),
 	})
 }
 

@@ -347,6 +347,10 @@ export interface OfficialRulesStatus {
   update_available: boolean
   /** Why the last check or update failed; empty after a success. */
   last_error: string
+  /** `auto`: newer releases are taken in the background. `manual`: they wait for the button. */
+  mode: 'manual' | 'auto'
+  /** The latest release, when the automatic update tried it and left it alone, and why. The button can still try it. */
+  auto_skipped: { serial: number; reason: string } | null
 }
 
 /** What taking the latest release did, or (for a preview) would do. */
@@ -375,6 +379,11 @@ export async function getOfficialRulesStatus(signal?: AbortSignal) {
 
 export async function checkOfficialRules() {
   const { data } = await client.post<OfficialRulesStatus>('/admin/rules/official/check')
+  return data
+}
+
+export async function setOfficialRulesMode(mode: OfficialRulesStatus['mode']) {
+  const { data } = await client.put<OfficialRulesStatus>('/admin/rules/official/mode', { mode })
   return data
 }
 

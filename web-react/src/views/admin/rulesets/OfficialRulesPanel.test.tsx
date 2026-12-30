@@ -13,7 +13,7 @@ const STATUS = '/admin/rules/official/status'
 const status = (over: Record<string, unknown> = {}) => ({
   installed: { official: true, serial: 6 }, embedded_serial: 6,
   latest: { serial: 9, released_at: '2027-01-01T00:00:00Z', rules: 8500 },
-  checked_at: '2027-01-02T03:04:05Z', update_available: true, last_error: '', ...over,
+  checked_at: '2027-01-02T03:04:05Z', update_available: true, last_error: '', mode: 'manual', auto_skipped: null, ...over,
 })
 const preview = (over: Record<string, unknown> = {}) => ({
   outcome: 'update', written: false, detail: '', from: 6, to: 9, added_rules: 12, removed_rules: 3,
@@ -145,6 +145,34 @@ describe('the official rules panel', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await new Promise(r => setTimeout(r, 20))
     expect(api.get.mock.calls.length).toBe(before)
+  })
+
+  it('the switch turns automatic updates on and off', async () => {
+    installReads({ [STATUS]: status() })
+    api.put.mockResolvedValue({ data: status({ mode: 'auto' }) })
+    mount()
+    const sw = await screen.findByRole('switch', { name: 'Update automatically' })
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(sw)
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/admin/rules/official/mode', { mode: 'auto' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Update automatically' }).getAttribute('aria-checked')).toBe('true'))
+    api.put.mockResolvedValue({ data: status({ mode: 'manual' }) })
+    fireEvent.click(screen.getByRole('switch', { name: 'Update automatically' }))
+    await waitFor(() => expect(api.put).toHaveBeenLastCalledWith('/admin/rules/official/mode', { mode: 'manual' }))
+  })
+
+  it('says why the automatic update left a release alone, and still offers it', async () => {
+    installReads({ [STATUS]: status({ mode: 'auto', auto_skipped: { serial: 9, reason: 'it would drop the members of 🗑 Gone' } }) })
+    mount()
+    expect(await screen.findByText(/was not applied automatically: it would drop the members of 🗑 Gone/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Update to release 9' })).toBeTruthy()
+  })
+
+  it('a reader sees the mode but cannot change it', async () => {
+    installReads({ [STATUS]: status({ mode: 'auto' }) })
+    mount({ readOnly: true })
+    expect(await screen.findByText('Newer releases are applied automatically.')).toBeTruthy()
+    expect(screen.queryByRole('switch')).toBeNull()
   })
 
   it('shows nothing when the status cannot be read', async () => {

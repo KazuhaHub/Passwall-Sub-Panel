@@ -2,10 +2,15 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { checkOfficialRules, getOfficialRulesStatus, previewOfficialRulesUpdate, updateOfficialRules, type OfficialRulesStatus, type OfficialRulesUpdate } from '@/api/rules'
+import {
+  checkOfficialRules, getOfficialRulesStatus, previewOfficialRulesUpdate, setOfficialRulesMode, updateOfficialRules,
+  type OfficialRulesStatus, type OfficialRulesUpdate,
+} from '@/api/rules'
 import { confirm } from '@/components/ConfirmHost'
 import { pushToast } from '@/components/feedback/toasts'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { ruleKeys } from '@/query/keys'
 import { useQueryScope } from '@/query/useQueryScope'
 
@@ -58,6 +63,11 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
       // The request layer already surfaced the failure; the reason is now on the status.
       await queryClient.invalidateQueries({ queryKey: key })
     } finally { setBusy(false) }
+  }
+
+  async function setMode(mode: OfficialRulesStatus['mode']) {
+    setBusy(true)
+    try { put(await setOfficialRulesMode(mode)) } catch { /* The request layer already surfaced the failure. */ } finally { setBusy(false) }
   }
 
   /** Says why nothing was, or would be, updated. */
@@ -120,6 +130,21 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
         {status.checked_at ? t('admin:rules.official.checked_at', { time: new Date(status.checked_at).toLocaleString() }) : t('admin:rules.official.never_checked')}
       </p>
       {status.last_error && <p className="text-destructive">{t('admin:rules.official.last_error', { error: status.last_error })}</p>}
+      {status.auto_skipped && (
+        <p className="text-destructive">{t('admin:rules.official.auto_skipped', { serial: status.auto_skipped.serial, reason: status.auto_skipped.reason })}</p>
+      )}
+      {readOnly ? (
+        <p className="text-muted-foreground">{t(status.mode === 'auto' ? 'admin:rules.official.auto_on' : 'admin:rules.official.auto_off')}</p>
+      ) : (
+        <div className="flex flex-col gap-1 pt-1">
+          <div className="flex items-center gap-2">
+            <Switch id="official-rules-auto" aria-describedby="official-rules-auto-hint" checked={status.mode === 'auto'} disabled={busy}
+              onCheckedChange={on => void setMode(on ? 'auto' : 'manual')} />
+            <Label htmlFor="official-rules-auto">{t('admin:rules.official.auto')}</Label>
+          </div>
+          <p id="official-rules-auto-hint" className="text-muted-foreground">{t('admin:rules.official.auto_hint')}</p>
+        </div>
+      )}
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {status.update_available && latest && (

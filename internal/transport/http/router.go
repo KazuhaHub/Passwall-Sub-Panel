@@ -123,13 +123,15 @@ type Deps struct {
 	Node         *node.Service
 	Cert         *cert.Service
 	Render       *render.Service
-	Audit        *audit.Service
-	Sync         *syncsvc.Service
-	Traffic      *traffic.Service
-	Mail         *mailer.Service
-	Reconcile    *reconcile.Service
-	Geo          *geo.Service
-	NodeSync     handler.NodeSyncService
+	// OfficialRules updates the official rule set online.
+	OfficialRules *officialrules.Service
+	Audit         *audit.Service
+	Sync          *syncsvc.Service
+	Traffic       *traffic.Service
+	Mail          *mailer.Service
+	Reconcile     *reconcile.Service
+	Geo           *geo.Service
+	NodeSync      handler.NodeSyncService
 	// Fronts is the SNI front service shared with the node saves and the sync.
 	Fronts *front.Service
 	// Routes is the routing-by-destination service shared with the sync.
@@ -736,14 +738,21 @@ func NewRouter(d Deps) stdhttp.Handler {
 		// The official rule set, updated without a new build. Status and
 		// preview are reads (a GET may ask the rules repository, it never
 		// writes the rule set); check and update are audited writes.
-		officialRulesConfig := officialrules.Config{ConfigDir: d.Cfg.ConfigDir, DataDir: d.Cfg.DataDir}
-		if d.Render != nil {
-			officialRulesConfig.Invalidate = d.Render.InvalidateAll
+		// The service is the application's, shared with its background loop;
+		// a router built without one (a test) gets its own.
+		officialRulesSvc := d.OfficialRules
+		if officialRulesSvc == nil {
+			officialRulesConfig := officialrules.Config{ConfigDir: d.Cfg.ConfigDir, DataDir: d.Cfg.DataDir}
+			if d.Render != nil {
+				officialRulesConfig.Invalidate = d.Render.InvalidateAll
+			}
+			if repo, ok := d.Repos.RuleSet.(interface{ Exclusive(func()) }); ok {
+				officialRulesConfig.Exclusive = repo.Exclusive
+			}
+			officialRulesSvc = officialrules.New(officialRulesConfig)
 		}
-		if repo, ok := d.Repos.RuleSet.(interface{ Exclusive(func()) }); ok {
-			officialRulesConfig.Exclusive = repo.Exclusive
-		}
-		officialRules := handler.NewAdminOfficialRulesHandler(officialrules.New(officialRulesConfig))
+		officialRules := handler.NewAdminOfficialRulesHandler(officialRulesSvc, d.Repos.Settings)
+		adminGroup.PUT("/rules/official/mode", officialRules.SetMode)
 		staffGroup.GET("/rules/official/status", officialRules.Status)
 		adminGroup.GET("/rules/official/preview", officialRules.Preview)
 		adminGroup.POST("/rules/official/check", officialRules.Check)

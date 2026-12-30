@@ -56,6 +56,7 @@ import (
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/nodediagnostics"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/nodemetrics"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/nodesync"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/service/officialrules"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/reconcile"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/render"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/risk"
@@ -201,9 +202,13 @@ type App struct {
 	destRepos *sqlstore.DestRepos
 	// destLists owns the lists (parsing, refresh, geosite data, country
 	// expansion) and destCatalog the built-in rule groups.
-	destLists   *destlist.Service
-	destCatalog *destcatalog.Service
-	destPolicy  *destpolicy.Service
+	destLists *destlist.Service
+	// officialRules updates the official rule set from the rules repository:
+	// on request from the page, and by itself in automatic mode
+	// (runOfficialRulesLoop). One instance, so the two never write at once.
+	officialRules *officialrules.Service
+	destCatalog   *destcatalog.Service
+	destPolicy    *destpolicy.Service
 	// destGroups is the allowlist groups' admin side (TestBuildWiresTheAllowlistGroupAPI).
 	destGroups *destgroup.Service
 	// destAudit is the hit-ingest queue and its worker (the dest-audit-ingest
@@ -964,8 +969,16 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 	legalSvc := legalsvc.New(legalRepo, repos.Settings, legalCollector)
 	a.legalConsents = legalRepo
 	a.legal = legalSvc
+	a.officialRules = officialrules.New(officialrules.Config{
+		ConfigDir: cfg.ConfigDir, DataDir: cfg.DataDir,
+		Invalidate: renderSvc.InvalidateAll,
+		// The editor's saves and this update take the same lock.
+		Exclusive:  ruleSetRepo.Exclusive,
+		AutoUpdate: a.officialRulesAuto,
+	})
 	httpHandler := httptransport.NewRouter(httptransport.Deps{
 		OperationGate: a.operationGate,
+		OfficialRules: a.officialRules,
 		Async:         dispatcher,
 		Cfg:           cfg,
 		Repos:         repos,
@@ -1277,6 +1290,9 @@ func (a *App) Run() error {
 	safego.GoTracked(&a.bgWG, "dest-audit-ingest", func() { a.destAudit.Run(bgCtx) })
 	safego.GoTracked(&a.bgWG, "dest-list-refresh", func() {
 		a.runDestListRefreshLoop(bgCtx, destRefreshFirstDelay, destRefreshMaxWait)
+	})
+	safego.GoTracked(&a.bgWG, "official-rules-update", func() {
+		a.runOfficialRulesLoop(bgCtx, officialRulesFirstDelay, officialRulesEvery, a.officialRules.AutoTick)
 	})
 	return a.server.Serve(ln)
 }
@@ -1634,6 +1650,48 @@ func (a *App) runGeoUpdateLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// The official rules loop's cadence. It wakes often and cheaply: the service
+// itself decides when the rules repository is asked (at most every six hours,
+// and never in manual mode), so the short wake is only how soon a change of
+// the mode setting is noticed.
+const (
+	officialRulesFirstDelay = 90 * time.Second
+	officialRulesEvery      = 30 * time.Minute
+)
+
+// officialRulesAuto reports whether the official rule set is updated without
+// anybody asking: the ruleset_update_mode setting as stored now.
+func (a *App) officialRulesAuto(ctx context.Context) bool {
+	s, err := a.repos.Settings.Load(ctx, ports.UISettings{})
+	return err == nil && s.RuleSetUpdateMode == officialrules.ModeAuto
+}
+
+// runOfficialRulesLoop calls tick (officialrules.Service.AutoTick) now and
+// then. It runs under the operation gate like the other background passes, so
+// a restore or upgrade in progress keeps it from writing.
+func (a *App) runOfficialRulesLoop(ctx context.Context, firstDelay, every time.Duration, tick func(context.Context)) {
+	t := time.NewTimer(firstDelay)
+	defer t.Stop()
+	guard := safego.NewGuard("official-rules-update")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		guard.Run(func() {
+			err := a.operationGate.RunRead(ctx, func(ctx context.Context) error {
+				tick(ctx)
+				return nil
+			})
+			if err != nil && ctx.Err() == nil {
+				log.Warn("official rules update pass", "err", err)
+			}
+		})
+		t.Reset(every)
 	}
 }
 

@@ -1820,6 +1820,11 @@ type UISettings struct {
 	// DestRulesUpdateMode is "manual" (the default: a new geosite release is
 	// only announced) or "auto" (it is downloaded, verified and applied).
 	DestRulesUpdateMode string `json:"dest_rules_update_mode"`
+	// RuleSetUpdateMode is "manual" (the default: a newer release of the
+	// official rule set is shown and waits for an administrator) or "auto"
+	// (it is fetched, verified and applied in the background). Owned by
+	// /api/admin/rules/official/mode, not by the system settings page.
+	RuleSetUpdateMode string `json:"ruleset_update_mode"`
 	// DestHitRetentionDays is how long destination-rule hit records are kept.
 	// Default 30, 1..365. NEVER 0 for "for ever": 0 is the default, because a
 	// browsing record that cannot expire is the thing this key exists to
