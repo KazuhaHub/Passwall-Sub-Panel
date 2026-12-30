@@ -585,3 +585,24 @@ func TestInspectOfficialRules(t *testing.T) {
 		t.Fatalf("stampless = %+v", got)
 	}
 }
+
+// A draft from before an update, saved over it on purpose, puts this build's
+// own rules under a newer stamp. They are still an official release: the
+// build knows its own rules whatever stamp sits beside them.
+func TestThisBuildsRulesAreOfficialUnderAnyStamp(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	mixed := embedded
+	mixed.Official = want.Official
+	dir := writeOfficialRules(t, resaved(t, mixed))
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial {
+		t.Fatalf("inspect = %+v", got)
+	}
+	got, err := ApplyOfficialRules(dir, newer, false)
+	if err != nil || got.Outcome != OfficialRulesUpdate || !got.Written || got.From != embedded.Official.Serial {
+		t.Fatalf("apply = %+v, %v", got, err)
+	}
+	if _, after := readOfficialRules(t, dir); after.Content != want.Content {
+		t.Fatal("rules were not replaced")
+	}
+}

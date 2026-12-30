@@ -2018,7 +2018,7 @@
       "title": "Official rules",
       "installed_official": "Release {{serial}}, as published",
       "installed_early": "An official release from before releases were numbered",
-      "installed_edited": "The rules here were edited, so official updates are not applied to them. Restoring the seeded default brings them back.",
+      "installed_edited": "The rules here were edited, so official updates are not applied to them. Restoring the seeded default brings updates back, and also clears this rule set's group members and options.",
       "latest_available": "Release {{serial}} is available ({{rules}} rules)",
       "up_to_date": "This is the latest release.",
       "latest_known": "Latest official release: {{serial}}",

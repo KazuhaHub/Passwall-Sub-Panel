@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
@@ -28,8 +28,16 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
   const scope = useQueryScope()
   const queryClient = useQueryClient()
   const key = ruleKeys.official(scope)
-  const { data: status } = useQuery({ queryKey: key, queryFn: ({ signal }) => getOfficialRulesStatus(signal), retry: false })
+  // Read once per visit to the page: the server already limits how often a visit makes it ask the rules repository, and
+  // coming back to the window is no reason to ask again.
+  const { data: status } = useQuery({
+    queryKey: key, queryFn: ({ signal }) => getOfficialRulesStatus(signal), retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  })
   const [busy, setBusy] = useState(false)
+  // The update asks the server twice and the person once before it writes. A draft may be started in the meantime, and
+  // the page reloads after an update: the latest value decides, not the one the click saw.
+  const dirtyNow = useRef(dirty)
+  dirtyNow.current = dirty
   if (!status) return null
 
   const put = (next: OfficialRulesStatus) => queryClient.setQueryData(key, next)
@@ -46,7 +54,10 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
           severity: 'info',
         })
       }
-    } catch { /* The request layer already surfaced the failure. */ } finally { setBusy(false) }
+    } catch {
+      // The request layer already surfaced the failure; the reason is now on the status.
+      await queryClient.invalidateQueries({ queryKey: key })
+    } finally { setBusy(false) }
   }
 
   /** Says why nothing was, or would be, updated. */
@@ -72,6 +83,7 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
         confirmText: t('admin:rules.official.confirm_action'),
       })
       if (!ok) return
+      if (dirtyNow.current) { pushToast({ message: t('admin:rules.official.save_first'), severity: 'warning' }); return }
       const done = await updateOfficialRules()
       put(done.status)
       if (!done.written) { explain(done); return }

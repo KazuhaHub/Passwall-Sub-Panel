@@ -155,6 +155,16 @@ func (r *RuleSetRepo) GetBySlug(ctx context.Context, slug string) (*domain.RuleS
 	return r.readFile(p)
 }
 
+// Exclusive runs fn while no save, delete or read of this repository is in
+// progress. It is for the one writer that does not go through Save: the
+// official rules update rewrites a rule set file in place (internal/seed), and
+// must not land between a save's revision check and its write.
+func (r *RuleSetRepo) Exclusive(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn()
+}
+
 func (r *RuleSetRepo) Save(ctx context.Context, rs *domain.RuleSet) error {
 	return r.save(rs, nil)
 }

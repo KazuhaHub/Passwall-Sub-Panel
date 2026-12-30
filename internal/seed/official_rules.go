@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	applog "github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"gopkg.in/yaml.v3"
@@ -194,6 +195,8 @@ func InspectOfficialRules(configDir string) InstalledOfficialRules {
 	switch {
 	case have.Official != nil && have.Official.ContentSHA256 == digest:
 		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial}
+	case digest == embeddedOfficialStamp().ContentSHA256:
+		return InstalledOfficialRules{Official: true, Serial: embeddedOfficialStamp().Serial}
 	case slices.Contains(historicalOfficialContentSHA256s, digest):
 		return InstalledOfficialRules{Official: true}
 	}
@@ -211,13 +214,18 @@ func EmbeddedOfficialRules() []byte {
 
 // EmbeddedOfficialRulesSerial returns the serial of the release this build
 // carries.
-func EmbeddedOfficialRulesSerial() int {
-	stamp, err := OfficialRulesSerial(EmbeddedOfficialRules())
+func EmbeddedOfficialRulesSerial() int { return embeddedOfficialStamp().Serial }
+
+// embeddedOfficialStamp is the stamp of the release this build carries. A
+// test holds the embedded file to a stamp that matches it, so this cannot
+// fail in a build that passed.
+var embeddedOfficialStamp = sync.OnceValue(func() officialRulesStamp {
+	next, err := parseOfficialRelease(EmbeddedOfficialRules())
 	if err != nil {
 		panic("seed: embedded " + officialRulesFile + ": " + err.Error())
 	}
-	return stamp
-}
+	return *next.Official
+})
 
 // OfficialRulesSerial returns the serial a release file carries, after
 // checking that its stamp matches its rules and its order.
@@ -311,6 +319,11 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 	case contentDigest == next.Official.ContentSHA256:
 		// This release, saved by a build that did not keep the stamp.
 		result.From = next.Official.Serial
+	case contentDigest == embeddedOfficialStamp().ContentSHA256:
+		// This build's own release under a stamp that is not its own: a
+		// draft from before an update, saved over it. The build knows its
+		// rules whatever stamp sits beside them.
+		result.From = embeddedOfficialStamp().Serial
 	case slices.Contains(historicalOfficialContentSHA256s, contentDigest):
 		// A release from before stamps.
 	default:

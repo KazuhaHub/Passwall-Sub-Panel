@@ -2008,7 +2008,7 @@
       "title": "官方规则",
       "installed_official": "第 {{serial}} 版，官方原样",
       "installed_early": "编号之前的官方版本",
-      "installed_edited": "这里的规则已被修改，不会随官方更新。恢复内置默认后可重新接收更新。",
+      "installed_edited": "这里的规则已被修改，不会随官方更新。「恢复内置默认」可以重新接收更新，但会同时清掉本规则集的分组成员和选项。",
       "latest_available": "有新版本：第 {{serial}} 版（{{rules}} 条规则）",
       "up_to_date": "已是最新版本。",
       "latest_known": "最新的官方版本：第 {{serial}} 版",

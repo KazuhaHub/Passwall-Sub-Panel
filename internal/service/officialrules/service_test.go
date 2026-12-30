@@ -198,8 +198,10 @@ func TestPassiveCheckIsThrottledAndAFailureDoesNotCount(t *testing.T) {
 	if err == nil || st.LastError == "" || st.CheckedAt != nil {
 		t.Fatalf("failed check = %+v, %v", st, err)
 	}
-	// A failure is not a check: the next passive one asks again at once.
+	// A failure is not a check: the next passive one asks again after the
+	// short back-off, not after the long interval.
 	f.origin.down.Store(false)
+	f.now = f.now.Add(PassiveRetryInterval + time.Second)
 	if st, err = f.Check(context.Background(), true); err != nil || st.Latest == nil || st.LastError != "" {
 		t.Fatalf("check = %+v, %v", st, err)
 	}
@@ -258,17 +260,114 @@ func TestUpdateRefusesAReleaseThatDoesNotHoldTogether(t *testing.T) {
 	}
 }
 
-func TestAnIndexNeverGoesBackwards(t *testing.T) {
+// An index is only somebody's word until its file has been checked, so what an
+// index said never limits what a later index may say: one bad index must not
+// block the releases after it.
+func TestABadIndexDoesNotBlockLaterReleases(t *testing.T) {
 	f := newFixture(t)
-	serial := seed.EmbeddedOfficialRulesSerial() + 5
-	f.origin.publish(serial, release(t, serial, added), nil)
-	if _, err := f.Check(context.Background(), false); err != nil {
-		t.Fatal(err)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(999999, release(t, serial, added), nil)
+	if _, err := f.Update(context.Background(), false); err == nil {
+		t.Fatal("a file that carries another serial than its index was accepted")
 	}
-	f.origin.publish(serial-1, release(t, serial-1, added), nil)
+	f.origin.publish(serial, release(t, serial, added), nil)
+	got, err := f.Update(context.Background(), false)
+	if err != nil || !got.Written || got.To != serial {
+		t.Fatalf("update after the origin was put right = %+v, %v", got, err)
+	}
+}
+
+// The build's own release is the floor: an index naming an older one is a
+// stale copy, and is never shown as the latest.
+func TestAnIndexOlderThanTheBuildIsRefused(t *testing.T) {
+	f := newFixture(t)
+	if seed.EmbeddedOfficialRulesSerial() < 2 {
+		t.Skip("needs an embedded serial above 1")
+	}
+	old := seed.EmbeddedOfficialRulesSerial() - 1
+	f.origin.publish(old, release(t, old, added), nil)
 	st, err := f.Check(context.Background(), false)
-	if err == nil || st.Latest == nil || st.Latest.Serial != serial {
+	if err == nil || st.Latest != nil || st.UpdateAvailable {
 		t.Fatalf("status = %+v, %v", st, err)
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	f := newFixture(t)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, f.origin.server.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(elsewhere.Close)
+	s := New(Config{ConfigDir: f.configDir, DataDir: f.dataDir, IndexURL: elsewhere.URL + "/v1/index.json", Client: elsewhere.Client(), Now: func() time.Time { return f.now }})
+	if _, err := s.Update(context.Background(), false); err == nil {
+		t.Fatal("a redirect was followed")
+	}
+	if strings.Contains(f.installedContent(t), "added.example") {
+		t.Fatal("rules from behind a redirect were written")
+	}
+}
+
+// With the origin unreachable, the checks nobody asked for back off instead
+// of making every page load wait for a timeout.
+func TestFailedPassiveChecksBackOff(t *testing.T) {
+	f := newFixture(t)
+	f.origin.down.Store(true)
+	if _, err := f.Check(context.Background(), true); err == nil {
+		t.Fatal("the origin is down")
+	}
+	before := f.origin.fetches.Load()
+	st, err := f.Check(context.Background(), true)
+	if err != nil || st.LastError == "" || f.origin.fetches.Load() != before {
+		t.Fatalf("second passive check = %+v, %v, %d fetches", st, err, f.origin.fetches.Load()-before)
+	}
+	f.now = f.now.Add(PassiveRetryInterval + time.Second)
+	if _, err = f.Check(context.Background(), true); err == nil || f.origin.fetches.Load() == before {
+		t.Fatal("a passive check after the back-off did not ask")
+	}
+	// Someone asking is never held back.
+	before = f.origin.fetches.Load()
+	if _, err = f.Check(context.Background(), false); err == nil || f.origin.fetches.Load() == before {
+		t.Fatal("an asked-for check was held back")
+	}
+}
+
+// A request that went away is not a failure of the origin.
+func TestACancelledCheckLeavesNoError(t *testing.T) {
+	f := newFixture(t)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.Check(ctx, false); err == nil {
+		t.Fatal("a cancelled check succeeded")
+	}
+	if st := f.Status(); st.LastError != "" {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+// The update runs inside the rule set repository's own lock, so it cannot
+// land between an editor's read and write.
+func TestUpdateWritesUnderTheRepositoryLock(t *testing.T) {
+	f := newFixture(t)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	held := 0
+	s := New(Config{ConfigDir: f.configDir, DataDir: f.dataDir, IndexURL: f.origin.server.URL + "/v1/index.json", Client: f.origin.server.Client(),
+		Exclusive: func(fn func()) {
+			held++
+			if strings.Contains(f.installedContent(t), "added.example") {
+				t.Error("the rules were written before the lock was taken")
+			}
+			fn()
+		}})
+	if got, err := s.Update(context.Background(), true); err != nil || got.Written || held != 0 {
+		t.Fatalf("dry run = %+v, %v, lock taken %d times", got, err, held)
+	}
+	if got, err := s.Update(context.Background(), false); err != nil || !got.Written || held != 1 {
+		t.Fatalf("update = %+v, %v, lock taken %d times", got, err, held)
 	}
 }
 

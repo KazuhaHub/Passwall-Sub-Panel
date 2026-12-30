@@ -44,6 +44,11 @@ const DefaultIndexURL = "https://raw.githubusercontent.com/KazuhaHub/Passwall-Ru
 // publishes at most daily.
 const PassiveCheckInterval = 6 * time.Hour
 
+// PassiveRetryInterval is how long a failed check answers the checks nobody
+// asked for. Without it, an origin that cannot be reached would make every
+// opening of the page wait for a timeout.
+const PassiveRetryInterval = 5 * time.Minute
+
 const (
 	indexFormat     = 1
 	maxIndexBytes   = 1 << 20
@@ -63,7 +68,11 @@ type Config struct {
 	Client *http.Client
 	// Invalidate drops rendered subscriptions after the rules changed.
 	Invalidate func()
-	Now        func() time.Time
+	// Exclusive runs fn under the rule set repository's write lock, so the
+	// update cannot land inside a save from the editor. Runs fn directly
+	// when nil.
+	Exclusive func(fn func())
+	Now       func() time.Time
 }
 
 // Release is a release as its index describes it.
@@ -117,6 +126,14 @@ func New(cfg Config) *Service {
 	}
 	if cfg.Client == nil {
 		cfg.Client = safehttp.NewClient(fetchTimeout)
+	}
+	// The origin serves both files itself. A redirect would take the fetch
+	// somewhere the address does not name, possibly off HTTPS: not followed.
+	client := *cfg.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cfg.Client = &client
+	if cfg.Exclusive == nil {
+		cfg.Exclusive = func(fn func()) { fn() }
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -178,8 +195,14 @@ func (s *Service) Check(ctx context.Context, passive bool) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.load()
-	if passive && st.CheckedAt != nil && s.cfg.Now().Sub(*st.CheckedAt) < PassiveCheckInterval {
-		return s.status(st), nil
+	if passive {
+		now := s.cfg.Now()
+		if st.LastErrorAt != nil && now.Sub(*st.LastErrorAt) < PassiveRetryInterval {
+			return s.status(st), nil // the failure is on the status
+		}
+		if st.LastError == "" && st.CheckedAt != nil && now.Sub(*st.CheckedAt) < PassiveCheckInterval {
+			return s.status(st), nil
+		}
 	}
 	st, err := s.check(ctx, st)
 	return s.status(st), err
@@ -187,13 +210,15 @@ func (s *Service) Check(ctx context.Context, passive bool) (Status, error) {
 
 func (s *Service) check(ctx context.Context, st state) (state, error) {
 	latest, err := s.fetchIndex(ctx)
-	if err == nil && st.Latest != nil && latest.Serial < st.Latest.Serial {
-		// A stale mirror, or an origin put back: never offer older rules as
-		// the latest.
-		err = fmt.Errorf("the index names release %d, older than release %d seen before", latest.Serial, st.Latest.Serial)
+	// The floor is the build's own release, which is known to be real. What an
+	// earlier index said is not: its file may never have been checked, and
+	// holding later indexes to it would let one bad index block every update.
+	// Rules never go back in any case; seed.ApplyOfficialRules sees to that.
+	if embedded := seed.EmbeddedOfficialRulesSerial(); err == nil && latest.Serial < embedded {
+		err = fmt.Errorf("the index names release %d, older than release %d this build carries", latest.Serial, embedded)
 	}
 	if err != nil {
-		return s.failed(st, err), err
+		return s.failed(ctx, st, err), err
 	}
 	now := s.cfg.Now()
 	st.Latest, st.CheckedAt, st.LastError, st.LastErrorAt = latest, &now, "", nil
@@ -201,7 +226,12 @@ func (s *Service) check(ctx context.Context, st state) (state, error) {
 	return st, nil
 }
 
-func (s *Service) failed(st state, err error) state {
+// failed records why a check or an update failed. A request that went away
+// (the page was closed) says nothing about the origin and is not recorded.
+func (s *Service) failed(ctx context.Context, st state, err error) state {
+	if ctx.Err() != nil {
+		return st
+	}
 	now := s.cfg.Now()
 	st.LastError, st.LastErrorAt = err.Error(), &now
 	s.save(st)
@@ -222,12 +252,21 @@ func (s *Service) Update(ctx context.Context, dryRun bool) (UpdateResult, error)
 	}
 	body, err := s.fetchRelease(ctx, st.Latest)
 	if err != nil {
-		st = s.failed(st, err)
+		// The index named a release that is not there, or not what it says:
+		// it is not the latest release of anything.
+		st.Latest = nil
+		st = s.failed(ctx, st, err)
 		return UpdateResult{Status: s.status(st)}, err
 	}
-	result, err := seed.ApplyOfficialRules(s.cfg.ConfigDir, body, dryRun)
+	var result seed.OfficialRulesResult
+	apply := func() { result, err = seed.ApplyOfficialRules(s.cfg.ConfigDir, body, dryRun) }
+	if dryRun {
+		apply()
+	} else {
+		s.cfg.Exclusive(apply)
+	}
 	if err != nil {
-		st = s.failed(st, err)
+		st = s.failed(ctx, st, err)
 		return UpdateResult{Status: s.status(st)}, err
 	}
 	if result.Written && s.cfg.Invalidate != nil {

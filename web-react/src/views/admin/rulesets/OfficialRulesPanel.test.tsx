@@ -86,14 +86,46 @@ describe('the official rules panel', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('checking on request asks the index and shows a failure of the last check', async () => {
-    installReads({ [STATUS]: status({ update_available: false, latest: { serial: 6, released_at: '', rules: 8424 } }) })
-    api.post.mockResolvedValue({ data: status({ last_error: 'fetch: timeout', update_available: false }) })
+  it('a draft started while the update was being confirmed holds it back: nothing is written over it', async () => {
+    installReads({ [STATUS]: status(), '/admin/rules/official/preview': preview() })
+    const onApplied = vi.fn(async () => {})
+    const client = makeTestQueryClient()
+    const tree = (dirty: boolean) => (
+      <QueryClientProvider client={client}><ConfirmHost /><OfficialRulesPanel dirty={dirty} readOnly={false} onApplied={onApplied} /></QueryClientProvider>)
+    const view = render(tree(false))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to release 9' }))
+    await screen.findByText(/12 rules added, 3 removed/)
+    view.rerender(tree(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warning' })))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(onApplied).not.toHaveBeenCalled()
+  })
+
+  it('checking on request asks the index, and a check that fails shows why', async () => {
+    const reads: Record<string, unknown> = { [STATUS]: status({ update_available: false, latest: { serial: 6, released_at: '', rules: 8424 } }) }
+    installReads(reads)
+    // The server answers a failed check with 502; the reason is then on the status.
+    api.post.mockImplementation(async () => {
+      reads[STATUS] = status({ last_error: 'fetch: timeout', update_available: false })
+      throw Object.assign(new Error('Bad gateway'), { response: { status: 502 } })
+    })
     mount()
     expect(await screen.findByText('This is the latest release.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/check'))
     expect(await screen.findByText(/The last check failed: fetch: timeout/)).toBeTruthy()
+  })
+
+  it('coming back to the window does not ask again by itself', async () => {
+    installReads({ [STATUS]: status() })
+    mount()
+    await screen.findByText('Release 6, as published')
+    const before = api.get.mock.calls.length
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await new Promise(r => setTimeout(r, 20))
+    expect(api.get.mock.calls.length).toBe(before)
   })
 
   it('shows nothing when the status cannot be read', async () => {

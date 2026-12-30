@@ -740,6 +740,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 		if d.Render != nil {
 			officialRulesConfig.Invalidate = d.Render.InvalidateAll
 		}
+		if repo, ok := d.Repos.RuleSet.(interface{ Exclusive(func()) }); ok {
+			officialRulesConfig.Exclusive = repo.Exclusive
+		}
 		officialRules := handler.NewAdminOfficialRulesHandler(officialrules.New(officialRulesConfig))
 		staffGroup.GET("/rules/official/status", officialRules.Status)
 		adminGroup.GET("/rules/official/preview", officialRules.Preview)
