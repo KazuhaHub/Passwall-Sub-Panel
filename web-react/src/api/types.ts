@@ -84,11 +84,11 @@ export interface User {
   /** Per-window traffic cap in bytes (0 = unlimited). Comes from system settings. */
   emergency_quota_bytes?: number
   created_at: string
-  /** RFC3339 timestamp of the most recent moment any owned 3X-UI client
-   *  reported activity (max(clientStats.lastOnline) per traffic poll).
-   *  Absent / null = never seen, or every panel is still on 3X-UI < 3.1.0
-   *  (where the lastOnline field doesn't exist). UI renders missing as
-   *  "—" rather than a 1970 date. */
+  /** RFC3339 timestamp of the most recent moment the user was seen using
+   *  the proxy: a panel-reported instant, or, on a panel that reports none
+   *  (Passwall Node), the time of the traffic poll that found the user's
+   *  counters advanced, which is an estimate. Absent / null = never seen.
+   *  UI renders missing as "—" rather than a 1970 date. */
   last_online_at?: string | null
   /** Whether the account has TOTP 2FA enabled. Drives the admin table badge
    *  and the break-glass "reset 2FA" action's visibility. */

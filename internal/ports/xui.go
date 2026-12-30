@@ -580,7 +580,9 @@ type ClientSpec struct {
 // ClientTraffic is the per-client traffic entry returned by 3X-UI.
 //
 // LastOnline is unix-MILLISECONDS (3X-UI 3.1.0+ enrichment; zero on older
-// panels). Kept as int64 so callers don't need to thread a time.Time
+// panels, and always zero from a Passwall Node panel, which reports no
+// per-client instant — the traffic poll relies on that zero to know it must
+// infer one from counter movement). Kept as int64 so callers don't need to thread a time.Time
 // through every aggregation pass — converted at display/storage sites only.
 type ClientTraffic struct {
 	ID         int

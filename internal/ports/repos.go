@@ -252,10 +252,13 @@ type UserRepo interface {
 	BatchUpdateTrafficState(ctx context.Context, users []*domain.User) error
 	// BatchUpdateLastOnline writes per-user last_online_at via a single
 	// transaction (same batching rationale as BatchUpdateTrafficState).
-	// Called by the traffic poll once per cycle with the per-user max of
-	// 3X-UI clientStats.lastOnline. Drives the admin Users list "最近活跃"
-	// column. Map keying mirrors how the poll aggregates the values —
-	// callers don't need a slice rebuild.
+	// Called by the traffic poll once per cycle with each user's latest
+	// last-online instant: the one a panel reported (clientStats.lastOnline)
+	// or, for a client whose panel reports none and whose counter advanced
+	// since its previous reading, the poll's own time. Drives the admin
+	// Users list "最近活跃" column. Map
+	// keying mirrors how the poll aggregates the values — callers don't need
+	// a slice rebuild.
 	BatchUpdateLastOnline(ctx context.Context, lastOnline map[int64]time.Time) error
 	// ClearEmergencyAccess nulls emergency_until and zeroes
 	// emergency_baseline_bytes for one user via a targeted write. The traffic
