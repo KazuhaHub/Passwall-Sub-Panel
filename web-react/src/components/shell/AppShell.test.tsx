@@ -142,6 +142,21 @@ describe('navigation', () => {
   })
 })
 
+describe('side column and top bar', () => {
+  // A trackpad pull past the top of the page moves everything in the document and leaves fixed boxes behind.
+  // Positioned differently, the two parted during the bounce and their one continuous border broke in two.
+  it('are both sticky in the document, so they move together', () => {
+    const { container } = mount()
+    const column = container.querySelector('[data-slot="sidebar-container"]')!
+    for (const el of [column, screen.getByRole('banner')]) {
+      expect(el.classList.contains('sticky')).toBe(true)
+      expect(el.classList.contains('top-0')).toBe(true)
+      expect(el.classList.contains('fixed')).toBe(false)
+    }
+    expect(column.classList.contains('inset-y-0')).toBe(false)
+  })
+})
+
 describe('footer version', () => {
   it('shows the version string, and nothing when there is none', () => {
     const { unmount } = mount({ version: { version: 'v4.3.0-beta.1', channel: 'beta', commit: 'abc1234', build_date: '2026-11-19' } })

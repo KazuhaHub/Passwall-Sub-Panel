@@ -127,6 +127,11 @@ function AppSidebar({ nav, role, brand, version, onNavIntent }: Pick<AppShellPro
 
   return (
     <Sidebar
+      // Sticky like the top bar, not the primitive's fixed: a trackpad pull past the top of the page moves
+      // what is in the document and leaves fixed boxes behind, which broke the band the two share in half.
+      // Its parent is as tall as the page, so it stays in view the same way, and it is as wide as the gap
+      // the primitive reserves, so nothing moves sideways.
+      className="sticky inset-y-auto top-0"
       collapsible="icon"
       mobileTitle={t('common:ui.shell.sidebar_title')}
       mobileDescription={t('common:ui.shell.sidebar_description')}
