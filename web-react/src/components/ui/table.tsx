@@ -67,7 +67,12 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "h-(--row-h) px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0",
+        // The edge cells carry a wider inset than the 8px between columns: a
+        // table usually sits flush inside a bordered card, where they are all that keeps
+        // content (a filled badge most visibly) off the border. A cell that
+        // owns its whole width — a drag handle, a filler — opts out with
+        // `first:pl-0` / `last:pr-0`.
+        "h-(--row-h) px-2 text-left align-middle font-medium whitespace-nowrap text-foreground first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0",
         className
       )}
       {...props}
@@ -80,7 +85,8 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        // Same edge inset as TableHead, so a column's header and cells line up.
+        "p-2 align-middle whitespace-nowrap first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0",
         className
       )}
       {...props}

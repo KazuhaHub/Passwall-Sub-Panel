@@ -120,7 +120,8 @@ function UserRow({ user, open, onToggle, onOpenUser, deviceWindowHours, devicesU
       </TableRow>
       {open && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
-          <TableCell colSpan={COLS}>
+          {/* Holds a nested table that brings its own edge inset. */}
+          <TableCell colSpan={COLS} className="first:pl-2 last:pr-2">
             <ConnectionTable conns={user.connections} deviceWindowHours={deviceWindowHours} devicesUnavailable={devicesUnavailable} />
           </TableCell>
         </TableRow>

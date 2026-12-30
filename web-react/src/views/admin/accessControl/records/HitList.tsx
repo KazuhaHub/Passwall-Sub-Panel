@@ -125,7 +125,7 @@ export function HitList({ data, folded, tz, now, num, userName, ruleName, exitLa
                 <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{h.panel_name ?? '—'}</TableCell>
                 {showExit && <TableCell data-testid="hit-exit" className="whitespace-normal [overflow-wrap:anywhere]">{exitLabel(h)}</TableCell>}
                 <TableCell className="text-right tabular-nums">{num.format(h.count)}</TableCell>
-                <TableCell className="p-0">{menu(h)}</TableCell>
+                <TableCell className="p-0 last:pr-0">{menu(h)}</TableCell>
               </TableRow>
             ))}
           </Fragment>
