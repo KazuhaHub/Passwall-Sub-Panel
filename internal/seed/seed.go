@@ -176,7 +176,38 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedAIGroupOrder(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedDNSTransportDirect(configDir)
+	if err := upgradeUnmodifiedOfficialStamp(configDir); err != nil {
+		return err
+	}
+	if err := upgradeUnmodifiedDNSTransportDirect(configDir); err != nil {
+		return err
+	}
+	// Last, and from here on the only way the rule set is upgraded: by its
+	// rules rather than by its file, so a rule set whose settings were changed
+	// in the panel still follows the official rules. See official_rules.go.
+	return upgradeOfficialRules(configDir)
+}
+
+// upgradeUnmodifiedOfficialStamp adds the `official` stamp to an untouched
+// official ruleset, keeping the file byte-identical to the embedded one. It is
+// the last whole-file step for the rule set: this chain is frozen, and later
+// releases reach an installation through upgradeOfficialRules, which needs no
+// entry per release.
+func upgradeUnmodifiedOfficialStamp(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 💬 Ai平台 moved up, before the stamp.
+			"92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77",
+			"16ed864aa13b4a6aaf7f779a476f459132988cdc7ef3d0d2d67b183478d3b4cc",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedDNSTransportDirect adds the "Resolver transport stays
@@ -482,6 +513,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
 			// 🎬 葫芦视频 Hulu, before 💬 Ai平台 moved up; same reason.
 			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
+			// 💬 Ai平台 moved up, before the official stamp; same reason.
+			"92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77",
 		}},
 	}
 	for i := range updates {

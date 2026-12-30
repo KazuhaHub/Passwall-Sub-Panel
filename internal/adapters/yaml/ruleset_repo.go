@@ -65,15 +65,21 @@ func NewRuleSetRepo(configDir string) (*RuleSetRepo, error) {
 }
 
 type ruleSetFile struct {
-	Slug                     string                               `yaml:"slug"`
-	Name                     string                               `yaml:"name"`
-	Sort                     int                                  `yaml:"sort"`
-	Enabled                  bool                                 `yaml:"enabled"`
-	DirectSubscriptionDomain bool                                 `yaml:"direct_subscription_domain,omitempty"`
-	DirectNodeAddresses      bool                                 `yaml:"direct_node_addresses,omitempty"`
-	ProxyGroupOrder          []string                             `yaml:"proxy_group_order"`
-	ProxyGroupMembers        map[string][]domain.ProxyGroupMember `yaml:"proxy_group_members,omitempty"`
-	ProxyGroupOptions        map[string]domain.ProxyGroupOptions  `yaml:"proxy_group_options,omitempty"`
+	Slug                     string `yaml:"slug"`
+	Name                     string `yaml:"name"`
+	Sort                     int    `yaml:"sort"`
+	Enabled                  bool   `yaml:"enabled"`
+	DirectSubscriptionDomain bool   `yaml:"direct_subscription_domain,omitempty"`
+	DirectNodeAddresses      bool   `yaml:"direct_node_addresses,omitempty"`
+	// Official names the official release the rules are (see internal/seed).
+	// Nothing here interprets it: it is read from the file and written back
+	// unchanged, because a save rebuilds the file from the fields listed in
+	// this struct and would otherwise drop it. Whether it still describes the
+	// rules is decided where it is used, by comparing digests.
+	Official          *yaml.Node                           `yaml:"official,omitempty"`
+	ProxyGroupOrder   []string                             `yaml:"proxy_group_order"`
+	ProxyGroupMembers map[string][]domain.ProxyGroupMember `yaml:"proxy_group_members,omitempty"`
+	ProxyGroupOptions map[string]domain.ProxyGroupOptions  `yaml:"proxy_group_options,omitempty"`
 	// MihomoRules reads the short-lived split main-rule format. New saves omit
 	// it after merging the legacy stream into Content.
 	MihomoRules            string                         `yaml:"mihomo_rules,omitempty"`
@@ -205,6 +211,7 @@ func (r *RuleSetRepo) save(rs *domain.RuleSet, base *string) error {
 		Enabled:                  rs.Enabled,
 		DirectSubscriptionDomain: rs.DirectSubscriptionDomain,
 		DirectNodeAddresses:      rs.DirectNodeAddresses,
+		Official:                 officialStampOf(p),
 		ProxyGroupOrder:          rs.ProxyGroupOrder,
 		ProxyGroupMembers:        rs.ProxyGroupMembers,
 		ProxyGroupOptions:        rs.ProxyGroupOptions,
@@ -327,4 +334,20 @@ func mergeLegacyRuleSetContent(legacy, content string) string {
 		return legacy
 	}
 	return legacy + "\n" + content
+}
+
+// officialStampOf returns the `official` block of the rule set file at path,
+// or nil when the file is missing, unreadable or has none.
+func officialStampOf(path string) *yaml.Node {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Official yaml.Node `yaml:"official"`
+	}
+	if yaml.Unmarshal(b, &doc) != nil || doc.Official.Kind != yaml.MappingNode {
+		return nil
+	}
+	return &doc.Official
 }

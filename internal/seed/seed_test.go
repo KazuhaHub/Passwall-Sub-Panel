@@ -328,7 +328,7 @@ func TestEnsureUpgradesClaudeRulesWithoutOverwritingCustomization(t *testing.T) 
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -514,7 +514,7 @@ func TestEnsureUpgradesRulesToSTUNControl(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -563,7 +563,7 @@ func TestEnsureUpgradesRulesToPrunedRuleSet(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))))))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -625,7 +625,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -702,7 +702,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -835,7 +835,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))))
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -900,7 +900,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -953,7 +953,7 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))
+	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -975,7 +975,7 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -1022,7 +1022,7 @@ func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))
+	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1044,7 +1044,7 @@ func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -1087,7 +1087,7 @@ func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeAIGroupMoved(t, current)
+	previousLF := rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1109,7 +1109,7 @@ func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -1123,5 +1123,56 @@ func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// rulesBeforeOfficialStamp returns the official rules as shipped before they
+// named their own release: the `official` block and the comment above it are
+// removed.
+func rulesBeforeOfficialStamp(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	start := strings.Index(body, "# Which official release these rules are.")
+	end := strings.Index(body, "proxy_group_order:\n")
+	if start < 0 || end < start || !strings.Contains(body[start:end], "\nofficial:\n") {
+		t.Fatalf("official stamp not found: start=%d end=%d", start, end)
+	}
+	return []byte(body[:start] + body[end:])
+}
+
+func TestEnsureUpgradesRulesToOfficialStamp(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeOfficialStamp(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77"},
+		{"CRLF", previousCRLF, "16ed864aa13b4a6aaf7f779a476f459132988cdc7ef3d0d2d67b183478d3b4cc"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		t.Run(source.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Ensure(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), source.body, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				// Byte-identical to the embedded file: comments and layout stay.
+				assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", current)
+			}
+		})
 	}
 }

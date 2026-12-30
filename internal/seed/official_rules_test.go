@@ -1,0 +1,341 @@
+package seed
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const officialRulesRelPath = "rulesets/default-rules.yaml"
+
+type officialRulesDoc struct {
+	Slug                     string              `yaml:"slug"`
+	Name                     string              `yaml:"name"`
+	Sort                     int                 `yaml:"sort"`
+	Enabled                  bool                `yaml:"enabled"`
+	DirectSubscriptionDomain bool                `yaml:"direct_subscription_domain,omitempty"`
+	DirectNodeAddresses      bool                `yaml:"direct_node_addresses,omitempty"`
+	Official                 *officialRulesStamp `yaml:"official,omitempty"`
+	ProxyGroupOrder          []string            `yaml:"proxy_group_order"`
+	ProxyGroupMembers        map[string]any      `yaml:"proxy_group_members,omitempty"`
+	ProxyGroupOptions        map[string]any      `yaml:"proxy_group_options,omitempty"`
+	Content                  string              `yaml:"content"`
+}
+
+func embeddedOfficialRules(t *testing.T) []byte {
+	t.Helper()
+	body, err := defaultsFS.ReadFile("files/" + officialRulesRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func parseOfficialRules(t *testing.T, body []byte) officialRulesDoc {
+	t.Helper()
+	var doc officialRulesDoc
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// resaved writes the document the way a save from the panel does: every field
+// re-serialised, comments gone, so the file's own digest matches nothing.
+func resaved(t *testing.T, doc officialRulesDoc) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(doc); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// newerOfficialRules is a release after the embedded one: one rule and one
+// group more, under the next serial.
+func newerOfficialRules(t *testing.T) ([]byte, officialRulesDoc) {
+	t.Helper()
+	doc := parseOfficialRules(t, embeddedOfficialRules(t))
+	const group = "🧪 新增分组 Added"
+	at := slices.Index(doc.ProxyGroupOrder, "🎥 奈飞视频")
+	if at < 0 {
+		t.Fatal("embedded order has no 🎥 奈飞视频")
+	}
+	doc.ProxyGroupOrder = slices.Insert(slices.Clone(doc.ProxyGroupOrder), at+1, group)
+	doc.Content = "- DOMAIN-SUFFIX,added.example," + group + "\n" + doc.Content
+	doc.Official = &officialRulesStamp{
+		Serial:        doc.Official.Serial + 7,
+		ContentSHA256: officialContentSHA256(doc.Content),
+		OrderSHA256:   officialOrderSHA256(doc.ProxyGroupOrder),
+	}
+	return resaved(t, doc), doc
+}
+
+func writeOfficialRules(t *testing.T, body []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := Ensure(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, officialRulesRelPath), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func readOfficialRules(t *testing.T, dir string) ([]byte, officialRulesDoc) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(dir, officialRulesRelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body, parseOfficialRules(t, body)
+}
+
+// The embedded rule set states which release it is. Everything below compares
+// against that statement, so it has to describe the file it sits in.
+func TestEmbeddedOfficialRulesCarryATrueStamp(t *testing.T) {
+	doc := parseOfficialRules(t, embeddedOfficialRules(t))
+	if doc.Official == nil {
+		t.Fatal("embedded rules carry no official stamp")
+	}
+	if got := officialContentSHA256(doc.Content); doc.Official.ContentSHA256 != got {
+		t.Errorf("content_sha256 = %s, the rules hash to %s", doc.Official.ContentSHA256, got)
+	}
+	if got := officialOrderSHA256(doc.ProxyGroupOrder); doc.Official.OrderSHA256 != got {
+		t.Errorf("order_sha256 = %s, the order hashes to %s", doc.Official.OrderSHA256, got)
+	}
+	if !slices.Contains(historicalOfficialContentSHA256s, doc.Official.ContentSHA256) {
+		t.Errorf("the embedded rules are missing from the historical digests, so an installation "+
+			"that loses its stamp could not be recognised: add %s", doc.Official.ContentSHA256)
+	}
+	if !slices.Contains(historicalOfficialOrderSHA256s, doc.Official.OrderSHA256) {
+		t.Errorf("the embedded order is missing from the historical digests: add %s", doc.Official.OrderSHA256)
+	}
+}
+
+// A line-ending change must not make official rules look edited.
+func TestOfficialContentDigestIgnoresLineEndings(t *testing.T) {
+	if officialContentSHA256("- a\r\n- b\r\n") != officialContentSHA256("- a\n- b\n") {
+		t.Fatal("CRLF and LF rules hash differently")
+	}
+}
+
+// An installation whose administrator changed members, options or a switch in
+// the panel has untouched rules in a re-serialised file. It takes the new rules
+// and keeps everything it set.
+func TestOfficialRulesUpgradeKeepsLocalSettings(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	local.Official = nil // as saved by a version that did not know the stamp
+	local.DirectSubscriptionDomain = true
+	local.ProxyGroupMembers = map[string]any{"💬 Ai平台": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	local.ProxyGroupOptions = map[string]any{"💬 Ai平台": map[string]any{"type": "url-test"}}
+	dir := writeOfficialRules(t, resaved(t, local))
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+			t.Fatal(err)
+		}
+		_, got := readOfficialRules(t, dir)
+		if got.Content != want.Content {
+			t.Fatalf("attempt %d: rules were not replaced", attempt)
+		}
+		if got.Official == nil || *got.Official != *want.Official {
+			t.Fatalf("attempt %d: stamp = %+v, want %+v", attempt, got.Official, want.Official)
+		}
+		if !slices.Equal(got.ProxyGroupOrder, want.ProxyGroupOrder) {
+			t.Fatalf("attempt %d: an untouched official order must become the new one, got %v", attempt, got.ProxyGroupOrder)
+		}
+		if !got.DirectSubscriptionDomain || !got.DirectNodeAddresses || got.Slug != "default_rules" || !got.Enabled {
+			t.Fatalf("attempt %d: local switches lost: %+v", attempt, got)
+		}
+		if len(got.ProxyGroupMembers) != 1 || len(got.ProxyGroupOptions) != 1 {
+			t.Fatalf("attempt %d: members or options lost", attempt)
+		}
+	}
+}
+
+// A reordered list stays as the administrator arranged it; a group the new
+// release adds goes after the group it follows in the official order.
+func TestOfficialRulesUpgradeMergesIntoACustomOrder(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	order := slices.Clone(local.ProxyGroupOrder)
+	slices.Reverse(order)
+	local.ProxyGroupOrder = order
+	dir := writeOfficialRules(t, resaved(t, local))
+
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatal(err)
+	}
+	_, got := readOfficialRules(t, dir)
+	if got.Content != want.Content {
+		t.Fatal("rules were not replaced")
+	}
+	wantOrder := slices.Clone(order)
+	wantOrder = slices.Insert(wantOrder, slices.Index(wantOrder, "🎥 奈飞视频")+1, "🧪 新增分组 Added")
+	if !slices.Equal(got.ProxyGroupOrder, wantOrder) {
+		t.Fatalf("order = %v, want %v", got.ProxyGroupOrder, wantOrder)
+	}
+}
+
+// Rules an administrator edited are theirs: nothing is replaced.
+func TestOfficialRulesUpgradeLeavesEditedRulesAlone(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+	for name, edit := range map[string]func(*officialRulesDoc){
+		"rule added, no stamp": func(d *officialRulesDoc) {
+			d.Official = nil
+			d.Content = "- DOMAIN,mine.example,DIRECT\n" + d.Content
+		},
+		"rule added under a stale stamp": func(d *officialRulesDoc) {
+			d.Content = "- DOMAIN,mine.example,DIRECT\n" + d.Content
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := parseOfficialRules(t, embeddedOfficialRules(t))
+			edit(&local)
+			before := resaved(t, local)
+			dir := writeOfficialRules(t, before)
+			if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+				t.Fatal("a rule set with edited rules was rewritten")
+			}
+		})
+	}
+}
+
+// A later release reached the installation another way (a newer build that was
+// rolled back): the older embedded rules must not replace it.
+func TestOfficialRulesUpgradeNeverGoesBackwards(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+	dir := writeOfficialRules(t, newer)
+	if err := upgradeOfficialRulesTo(dir, embeddedOfficialRules(t)); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, newer) {
+		t.Fatal("newer official rules were replaced by older ones")
+	}
+}
+
+// Rules recognised only by their stamp (a release this build has never heard
+// of, older than the one it carries) are still official and are upgraded.
+func TestOfficialRulesUpgradeTrustsAnOlderStamp(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	local.Content = "- DOMAIN-SUFFIX,only-in-an-unknown-release.example,DIRECT\n" + local.Content
+	local.Official = &officialRulesStamp{
+		Serial:        want.Official.Serial - 1,
+		ContentSHA256: officialContentSHA256(local.Content),
+		OrderSHA256:   officialOrderSHA256(local.ProxyGroupOrder),
+	}
+	dir := writeOfficialRules(t, resaved(t, local))
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := readOfficialRules(t, dir); got.Content != want.Content || got.Official.Serial != want.Official.Serial {
+		t.Fatal("rules under an older, matching stamp were not upgraded")
+	}
+}
+
+// Members or options kept for a group the new release no longer has would be
+// dropped by the next save. That is for the administrator to decide.
+func TestOfficialRulesUpgradeStopsAtSettingsForARemovedGroup(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+	for _, field := range []string{"members", "options"} {
+		t.Run(field, func(t *testing.T) {
+			local := parseOfficialRules(t, embeddedOfficialRules(t))
+			local.Content = strings.Replace(local.Content, "- ", "- DOMAIN,gone.example,🪦 旧分组 Gone\n- ", 1)
+			local.ProxyGroupOrder = append(slices.Clone(local.ProxyGroupOrder), "🪦 旧分组 Gone")
+			local.Official = &officialRulesStamp{
+				Serial:        0,
+				ContentSHA256: officialContentSHA256(local.Content),
+				OrderSHA256:   officialOrderSHA256(local.ProxyGroupOrder),
+			}
+			if field == "members" {
+				local.ProxyGroupMembers = map[string]any{"🪦 旧分组 Gone": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+			} else {
+				local.ProxyGroupOptions = map[string]any{"🪦 旧分组 Gone": map[string]any{"type": "url-test"}}
+			}
+			before := resaved(t, local)
+			dir := writeOfficialRules(t, before)
+			if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+				t.Fatal("the rules were replaced although local settings refer to a removed group")
+			}
+		})
+	}
+}
+
+// Current rules in a file without a stamp (saved by an older build) get the
+// stamp, so the next release recognises them without a table entry.
+func TestOfficialRulesAreClaimedWhenTheStampIsMissing(t *testing.T) {
+	embedded := embeddedOfficialRules(t)
+	want := parseOfficialRules(t, embedded)
+	local := want
+	local.Official = nil
+	local.DirectSubscriptionDomain = true
+	order := slices.Clone(local.ProxyGroupOrder)
+	slices.Reverse(order)
+	local.ProxyGroupOrder = order
+	dir := writeOfficialRules(t, resaved(t, local))
+	if err := Ensure(dir); err != nil {
+		t.Fatal(err)
+	}
+	_, got := readOfficialRules(t, dir)
+	if got.Official == nil || got.Official.Serial != want.Official.Serial || got.Official.ContentSHA256 != want.Official.ContentSHA256 {
+		t.Fatalf("stamp = %+v", got.Official)
+	}
+	if got.Official.OrderSHA256 != want.Official.OrderSHA256 {
+		t.Fatalf("the stamp must name the official order, got %s", got.Official.OrderSHA256)
+	}
+	if got.Content != want.Content || !got.DirectSubscriptionDomain || !slices.Equal(got.ProxyGroupOrder, order) {
+		t.Fatal("claiming changed something other than the stamp")
+	}
+}
+
+// Earlier official releases reach the embedded rules through Ensure even after
+// a save from the panel re-serialised the file. (The step between 🎬 葫芦视频 Hulu
+// and the 💬 Ai平台 move never shipped on its own, so its order is not among the
+// historical ones and it is not listed.)
+func TestEnsureUpgradesResavedHistoricalRules(t *testing.T) {
+	current := embeddedOfficialRules(t)
+	want := parseOfficialRules(t, current)
+	withoutStamp := rulesBeforeOfficialStamp(t, current)
+	for name, body := range map[string][]byte{
+		"before the stamp":         withoutStamp,
+		"before 🎬 葫芦视频 Hulu":       rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, withoutStamp)),
+		"before the Google names":  rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, withoutStamp))),
+		"before the Tencent CIDRs": rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, withoutStamp)))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := parseOfficialRules(t, body)
+			local.DirectSubscriptionDomain = true
+			dir := writeOfficialRules(t, resaved(t, local))
+			if err := Ensure(dir); err != nil {
+				t.Fatal(err)
+			}
+			_, got := readOfficialRules(t, dir)
+			if got.Content != want.Content {
+				t.Fatal("rules were not upgraded")
+			}
+			if !slices.Equal(got.ProxyGroupOrder, want.ProxyGroupOrder) {
+				t.Fatalf("order = %v", got.ProxyGroupOrder)
+			}
+			if got.Official == nil || *got.Official != *want.Official || !got.DirectSubscriptionDomain {
+				t.Fatalf("stamp = %+v, direct_subscription_domain = %v", got.Official, got.DirectSubscriptionDomain)
+			}
+		})
+	}
+}

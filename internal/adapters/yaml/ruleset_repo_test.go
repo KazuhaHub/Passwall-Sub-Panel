@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/seed"
+	"gopkg.in/yaml.v3"
 )
 
 func TestRuleSetRepoSaveListGetDelete(t *testing.T) {
@@ -388,5 +390,138 @@ func TestRuleSetSaveIfRevisionConcurrentWritersExactlyOneWins(t *testing.T) {
 	wg.Wait()
 	if wins.Load() != 1 || stales.Load() != writers-1 {
 		t.Fatalf("wins=%d stales=%d", wins.Load(), stales.Load())
+	}
+}
+
+// The `official` block names the release the rules are. A save from the panel
+// rebuilds the file from the fields it knows, and must carry the block over:
+// without it the rules stop being recognised as official and the installation
+// stops receiving rule updates.
+func TestRuleSetSaveKeepsTheOfficialStamp(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rulesets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "slug: default_rules\nname: Default Rules\nsort: 10\nenabled: true\n" +
+		"official:\n  serial: 12\n  content_sha256: abc\n  order_sha256: def\n" +
+		"proxy_group_order:\n  - Proxy\ncontent: |\n  - MATCH,Proxy\n"
+	path := filepath.Join(dir, "rulesets", "default-rules.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := NewRuleSetRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rs, err := repo.GetBySlug(ctx, "default_rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, save := range []func(*domain.RuleSet) error{
+		func(rs *domain.RuleSet) error { return repo.Save(ctx, rs) },
+		func(rs *domain.RuleSet) error { return repo.SaveIfRevision(ctx, rs, rs.Revision) },
+	} {
+		edited := *rs
+		edited.Name = edited.Name + " edited"
+		edited.DirectSubscriptionDomain = true
+		if err := save(&edited); err != nil {
+			t.Fatal(err)
+		}
+		written, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Name     string `yaml:"name"`
+			Official struct {
+				Serial        int    `yaml:"serial"`
+				ContentSHA256 string `yaml:"content_sha256"`
+				OrderSHA256   string `yaml:"order_sha256"`
+			} `yaml:"official"`
+		}
+		if err := yaml.Unmarshal(written, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Name != edited.Name {
+			t.Fatalf("name = %q", doc.Name)
+		}
+		if doc.Official.Serial != 12 || doc.Official.ContentSHA256 != "abc" || doc.Official.OrderSHA256 != "def" {
+			t.Fatalf("official stamp after a save = %+v", doc.Official)
+		}
+		if rs, err = repo.GetBySlug(ctx, "default_rules"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A rule set that never had a stamp does not grow one.
+	other := &domain.RuleSet{Slug: "mine", Name: "Mine", Enabled: true, ProxyGroupOrder: []string{"Proxy"}, Content: "- MATCH,Proxy\n"}
+	if err := repo.Save(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(filepath.Join(dir, "rulesets", "mine.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), "official") {
+		t.Fatalf("a new rule set was given an official stamp:\n%s", written)
+	}
+}
+
+// The seeded default rule set keeps naming its release after the panel saves
+// it, so the next start still treats its rules as official.
+func TestSeededRuleSetKeepsItsStampThroughASave(t *testing.T) {
+	dir := t.TempDir()
+	if err := seed.Ensure(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rulesets", "default-rules.yaml")
+	stampOf := func() string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Official map[string]any `yaml:"official"`
+		}
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Official) != 3 {
+			t.Fatalf("official stamp = %v", doc.Official)
+		}
+		return fmt.Sprint(doc.Official)
+	}
+	seeded := stampOf()
+	repo, err := NewRuleSetRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rs, err := repo.GetBySlug(ctx, "default_rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs.DirectSubscriptionDomain = true
+	if err := repo.Save(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+	if got := stampOf(); got != seeded {
+		t.Fatalf("stamp after a save = %s, seeded %s", got, seeded)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing to upgrade: the next start leaves the saved file as it is.
+	if err := seed.Ensure(dir); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(saved) {
+		t.Fatal("a start rewrote a rule set that is already the embedded release")
 	}
 }
