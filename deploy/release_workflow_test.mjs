@@ -1182,3 +1182,18 @@ test('the tag is cut only after govulncheck and the real third-party panels pass
   assert(/^    needs: third-party$/m.test(tag), 'the tag job must wait for the real third-party panels')
   assert(job('third-party').includes('uses: ./.github/workflows/third-party.yml'), 'the panels run through the shared third-party workflow, so release and watch use one set of pins')
 })
+
+// PROMOTION ASKS GIT WHETHER THE TAG IS ON MAIN, SO IT NEEDS MAIN'S HISTORY.
+//
+// The identity step runs `git merge-base --is-ancestor <tag commit> origin/main`.
+// A depth-1 checkout only answers that when main has not moved past the tag: the
+// v4.4.0 promotion, dispatched from a main three commits ahead, failed there with
+// no message. Keep the checkout full.
+test('the promotion checkout keeps the history the ancestry check needs', () => {
+  const promote = readFileSync(new URL('../.github/workflows/promote.yml', import.meta.url), 'utf8')
+  const checkout = promote.indexOf('uses: actions/checkout@')
+  assert(checkout >= 0, 'the promotion workflow must check out the repository')
+  const step = promote.slice(checkout, promote.indexOf('- uses:', checkout + 1))
+  assert.match(step, /^\s+fetch-depth: 0\s*$/m, 'the promotion checkout must fetch full history')
+  assert.match(promote, /git merge-base --is-ancestor "\$sha" origin\/main/, 'the ancestry check this guards is still there')
+})
