@@ -102,6 +102,25 @@ describe('the official rules panel', () => {
     expect(onApplied).not.toHaveBeenCalled()
   })
 
+  it('a draft started while the server was updating is kept: the page is not reloaded under it', async () => {
+    installReads({ [STATUS]: status(), '/admin/rules/official/preview': preview() })
+    const onApplied = vi.fn(async () => {})
+    const client = makeTestQueryClient()
+    const tree = (dirty: boolean) => (
+      <QueryClientProvider client={client}><ConfirmHost /><OfficialRulesPanel dirty={dirty} readOnly={false} onApplied={onApplied} /></QueryClientProvider>)
+    const view = render(tree(false))
+    api.post.mockImplementation(async () => {
+      view.rerender(tree(true))
+      return { data: preview({ written: true }) }
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to release 9' }))
+    await screen.findByText(/12 rules added, 3 removed/)
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warning' })))
+    expect(String(toast.mock.calls[0][0].message)).toContain('unsaved changes')
+    expect(onApplied).not.toHaveBeenCalled()
+  })
+
   it('checking on request asks the index, and a check that fails shows why', async () => {
     const reads: Record<string, unknown> = { [STATUS]: status({ update_available: false, latest: { serial: 6, released_at: '', rules: 8424 } }) }
     installReads(reads)

@@ -87,9 +87,18 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
       const done = await updateOfficialRules()
       put(done.status)
       if (!done.written) { explain(done); return }
+      // The page stayed editable while the server worked. A draft started then is kept: the page is not reloaded
+      // under it, and its save will meet the changed rule set and ask, as for any other change made elsewhere.
+      if (dirtyNow.current) {
+        pushToast({ message: t('admin:rules.official.toast.updated_under_draft', { serial: done.to }), severity: 'warning' })
+        return
+      }
       pushToast({ message: t('admin:rules.official.toast.updated', { serial: done.to }), severity: 'success' })
       await onApplied()
-    } catch { /* The request layer already surfaced the failure. */ } finally { setBusy(false) }
+    } catch {
+      // The request layer already surfaced the failure; the reason, and whether a release is still on offer, are on the status.
+      await queryClient.invalidateQueries({ queryKey: key })
+    } finally { setBusy(false) }
   }
 
   return (

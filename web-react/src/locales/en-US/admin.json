@@ -2036,6 +2036,7 @@
       "confirm_action": "Update",
       "toast": {
         "updated": "Official rules updated to release {{serial}}",
+        "updated_under_draft": "Official rules updated to release {{serial}}. Your unsaved changes are based on the rules from before: saving will say the rule set changed.",
         "current": "The rules are already the latest release",
         "edited": "The rules were edited and were not updated",
         "not_applied": "Not updated: {{detail}}",

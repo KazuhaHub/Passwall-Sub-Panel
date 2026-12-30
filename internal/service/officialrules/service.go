@@ -189,8 +189,8 @@ func (s *Service) status(st state) Status {
 
 // Check asks the index which release is the latest. A passive check (nobody
 // asked for it) is answered from the last successful one while that is
-// younger than PassiveCheckInterval. A failed check is recorded and is not a
-// check: it does not delay the next one.
+// younger than PassiveCheckInterval, and from the last failure while that is
+// younger than PassiveRetryInterval. A check somebody asked for always asks.
 func (s *Service) Check(ctx context.Context, passive bool) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

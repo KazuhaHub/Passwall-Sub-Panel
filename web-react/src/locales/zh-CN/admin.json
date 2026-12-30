@@ -2026,6 +2026,7 @@
       "confirm_action": "更新",
       "toast": {
         "updated": "官方规则已更新到第 {{serial}} 版",
+        "updated_under_draft": "官方规则已更新到第 {{serial}} 版。你有未保存的修改，是基于更新前的规则：保存时会提示内容已变化。",
         "current": "规则已经是最新版本",
         "edited": "规则已被修改，未更新",
         "not_applied": "未能更新：{{detail}}",
