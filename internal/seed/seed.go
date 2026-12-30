@@ -173,6 +173,9 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedHuluGroup(configDir); err != nil {
 		return err
 	}
+	if err := upgradeUnmodifiedAIGroupOrder(configDir); err != nil {
+		return err
+	}
 	return upgradeUnmodifiedDNSTransportDirect(configDir)
 }
 
@@ -197,6 +200,28 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedAIGroupOrder moves 💬 Ai平台 up to sit right under
+// 🚀 节点选择 in the proxy_group_order of an untouched official ruleset. Of the
+// service groups it is the one most often pinned to an exit of its own, so it
+// is listed where a subscriber finds it first. Only the display order changes:
+// no rule, member or default moves.
+func upgradeUnmodifiedAIGroupOrder(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 🎬 葫芦视频 Hulu, before 💬 Ai平台 moved up.
+			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
+			"55c9a4e262a583537579b3deb05f971615339493aa814b2e7bd4c78f430d6f5e",
 		},
 		newBody: body,
 	}})
@@ -453,6 +478,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
 			// Google names proxied, before the 🎬 葫芦视频 Hulu group; same reason.
 			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
+			// 🎬 葫芦视频 Hulu, before 💬 Ai平台 moved up; same reason.
+			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
 		}},
 	}
 	for i := range updates {

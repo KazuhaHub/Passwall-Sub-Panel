@@ -20,12 +20,12 @@ var builtInRuleTargets = map[string]bool{
 // here are prepended in their first-occurrence order from the main rules.
 var defaultProxyGroupOrder = []string{
 	"🚀 节点选择",
+	"💬 Ai平台",
 	"🎮 UDP控制",
 	"⚡ QUIC控制",
 	"📡 STUN控制",
 	"🇨🇳 中国大陆",
 	"🐧 腾讯",
-	"💬 Ai平台",
 	"📹 油管视频",
 	"🎥 奈飞视频",
 	"🎬 葫芦视频 Hulu",

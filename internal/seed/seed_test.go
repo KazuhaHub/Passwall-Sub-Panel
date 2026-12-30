@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current)))))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current)))
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -953,7 +953,7 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))
+	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1022,7 +1022,7 @@ func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeHuluGroup(t, current)
+	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1031,6 +1031,71 @@ func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
 	}{
 		{"LF", previousLF, "a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c"},
 		{"CRLF", previousCRLF, "f3d2655ab401fcb7dd91587febef272eb8b7d6504efadce8b4736ae92a18a2d6"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// aiGroupMovedLines is how the shipped proxy_group_order lists 💬 Ai平台 since it
+// moved up to sit right under 🚀 节点选择.
+const aiGroupMovedLines = "  - '🚀 节点选择'\n" +
+	"  # Right under the main selector: of the service groups it is the one\n" +
+	"  # most often pinned to an exit of its own.\n" +
+	"  - '💬 Ai平台'\n"
+
+// rulesBeforeAIGroupMoved returns the official rules as shipped while
+// 💬 Ai平台 was still listed first among the groups that default to 🚀 节点选择,
+// after the UDP, QUIC and STUN controls.
+func rulesBeforeAIGroupMoved(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	const defaultsHeading = "  # Default: 🚀 节点选择\n"
+	if strings.Count(body, aiGroupMovedLines) != 1 || strings.Count(body, defaultsHeading) != 1 {
+		t.Fatalf("shipped rules do not list 💬 Ai平台 right after 🚀 节点选择")
+	}
+	body = strings.Replace(body, aiGroupMovedLines, "  - '🚀 节点选择'\n", 1)
+	return []byte(strings.Replace(body, defaultsHeading, defaultsHeading+"  - '💬 Ai平台'\n", 1))
+}
+
+func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeAIGroupMoved(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d"},
+		{"CRLF", previousCRLF, "55c9a4e262a583537579b3deb05f971615339493aa814b2e7bd4c78f430d6f5e"},
 	} {
 		if got := testSHA256(source.body); got != source.hash {
 			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)

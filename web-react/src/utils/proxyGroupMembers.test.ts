@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProxyGroupInspectGroup, ProxyGroupMember, RuleSet } from '@/api/rules'
-import { appendUniqueProxyGroupMember, applyProxyGroupOrder, defaultProxyGroupOptions, pruneRuleSetProxyGroupMetadata, proxyGroupMemberIdentity, proxyGroupMemberListsEqual, proxyGroupOptionsEqual, proxyGroupOrderEqual, reorderProxyGroupMembers, reorderProxyGroupNames } from './proxyGroupMembers'
+import { DEFAULT_PROXY_GROUP_ORDER, appendUniqueProxyGroupMember, applyProxyGroupOrder, defaultProxyGroupOptions, pruneRuleSetProxyGroupMetadata, proxyGroupMemberIdentity, proxyGroupMemberListsEqual, proxyGroupOptionsEqual, proxyGroupOrderEqual, reorderProxyGroupMembers, reorderProxyGroupNames } from './proxyGroupMembers'
 
 describe('proxy group member editor helpers', () => {
+  it('lists the AI group right after the main selector when a rule set declares no order', () => {
+    expect(DEFAULT_PROXY_GROUP_ORDER.slice(0, 3)).toEqual(['🚀 节点选择', '💬 Ai平台', '🎮 UDP控制'])
+    expect(DEFAULT_PROXY_GROUP_ORDER.filter(n => n === '💬 Ai平台')).toHaveLength(1)
+  })
+
   const node: ProxyGroupMember = { kind: 'node', node_id: 42 }
   const direct: ProxyGroupMember = { kind: 'builtin', value: 'DIRECT' }
   const remaining: ProxyGroupMember = { kind: 'node_set', value: 'remaining' }
