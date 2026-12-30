@@ -28,6 +28,7 @@ var defaultProxyGroupOrder = []string{
 	"💬 Ai平台",
 	"📹 油管视频",
 	"🎥 奈飞视频",
+	"🎬 葫芦视频 Hulu",
 	"📺 巴哈姆特",
 	"🌍 国外媒体",
 	"🎮 游戏平台",
@@ -417,6 +418,7 @@ func proxyGroupChoices(name string) []string {
 		return []string{"DIRECT", "🚀 节点选择", "@all"}
 	case strings.Contains(name, "国外媒体") ||
 		strings.Contains(name, "奈飞视频") ||
+		strings.Contains(name, "葫芦视频") ||
 		strings.Contains(name, "油管视频") ||
 		strings.Contains(name, "巴哈姆特") ||
 		strings.Contains(name, "游戏平台") ||

@@ -170,6 +170,9 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedGoogleProxy(configDir); err != nil {
 		return err
 	}
+	if err := upgradeUnmodifiedHuluGroup(configDir); err != nil {
+		return err
+	}
 	return upgradeUnmodifiedDNSTransportDirect(configDir)
 }
 
@@ -194,6 +197,29 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedHuluGroup adds the 🎬 葫芦视频 Hulu selector (default
+// 🚀 节点选择) and moves the Hulu (United States) domains to it from 🌍 国外媒体 in
+// an untouched official ruleset. Hulu checks the region on every playback
+// request, so an administrator needs to pin it to a US exit apart from other
+// foreign media; with the default, nothing changes for anyone who does not.
+// hulu.jp is a separate service and stays where it was.
+func upgradeUnmodifiedHuluGroup(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with the Google names proxied, before 🎬 葫芦视频 Hulu.
+			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
+			"f3d2655ab401fcb7dd91587febef272eb8b7d6504efadce8b4736ae92a18a2d6",
 		},
 		newBody: body,
 	}})
@@ -425,6 +451,8 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8",
 			// Tencent CIDRs, before the Google names left DIRECT; same reason.
 			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
+			// Google names proxied, before the 🎬 葫芦视频 Hulu group; same reason.
+			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
 		}},
 	}
 	for i := range updates {

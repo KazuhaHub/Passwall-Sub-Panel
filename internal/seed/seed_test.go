@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, current))))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current)))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, current)))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, current)))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, current))
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -953,7 +953,7 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeGoogleProxy(t, current)
+	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, current))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -962,6 +962,75 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 	}{
 		{"LF", previousLF, "a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2"},
 		{"CRLF", previousCRLF, "ac6ba59b0de418a977565fd872a2f21721a469e8bdd2b5909f81ce301fb181b8"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("# customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// huluGroupOrderLine is the proxy_group_order entry the 🎬 葫芦视频 Hulu change added.
+const huluGroupOrderLine = "  - '🎬 葫芦视频 Hulu'\n"
+
+// rulesBeforeHuluGroup returns the official rules as shipped before the
+// 🎬 葫芦视频 Hulu group: the order entry and the comment above the Hulu rules
+// are removed, and those rules go back to 🌍 国外媒体.
+func rulesBeforeHuluGroup(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	if strings.Count(body, huluGroupOrderLine) != 1 {
+		t.Fatalf("shipped rules carry %d %q lines", strings.Count(body, huluGroupOrderLine), huluGroupOrderLine)
+	}
+	body = strings.Replace(body, huluGroupOrderLine, "", 1)
+	start := strings.Index(body, "  # Hulu goes to 🎬 葫芦视频 Hulu")
+	end := strings.Index(body, "  - DOMAIN-SUFFIX,cws-hulu.conviva.com,")
+	if start < 0 || end < start {
+		t.Fatalf("Hulu comment not found: start=%d end=%d", start, end)
+	}
+	body = body[:start] + body[end:]
+	if got := strings.Count(body, ",🎬 葫芦视频 Hulu\n"); got != 7 {
+		t.Fatalf("shipped rules send %d rules to 🎬 葫芦视频 Hulu, want 7", got)
+	}
+	return []byte(strings.ReplaceAll(body, ",🎬 葫芦视频 Hulu\n", ",🌍 国外媒体\n"))
+}
+
+func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeHuluGroup(t, current)
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c"},
+		{"CRLF", previousCRLF, "f3d2655ab401fcb7dd91587febef272eb8b7d6504efadce8b4736ae92a18a2d6"},
 	} {
 		if got := testSHA256(source.body); got != source.hash {
 			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)

@@ -15,6 +15,7 @@ export const DEFAULT_PROXY_GROUP_ORDER = [
   '💬 Ai平台',
   '📹 油管视频',
   '🎥 奈飞视频',
+  '🎬 葫芦视频 Hulu',
   '📺 巴哈姆特',
   '🌍 国外媒体',
   '🎮 游戏平台',
