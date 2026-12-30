@@ -3,6 +3,13 @@ name: Default Rules
 sort: 10
 enabled: true
 direct_node_addresses: true
+# Which official release these rules are. Written by the release process and
+# checked by the seed tests; the panel reads it to tell official rules from
+# edited ones, so do not change it by hand.
+official:
+  serial: 0
+  content_sha256: 52372fb0af14e8f4763e9970c8ff79a9340c3ea0bcecabff51e530a6b83533f7
+  order_sha256: 324d5a15d89e661c6a0184689c629a8e736dc1b3a796327ffe436a1cf6362b07
 proxy_group_order:
   - '🚀 节点选择'
   # Right under the main selector: of the service groups it is the one
