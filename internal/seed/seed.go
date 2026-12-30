@@ -515,6 +515,11 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
 			// 💬 Ai平台 moved up, before the official stamp; same reason.
 			"92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77",
+			// The official stamp, serial 0: the last rules maintained in this
+			// repository, before they came from the rules repository; same reason.
+			// Closed here: later rules are recognised by their content, and the
+			// template beside them catches up one start later at worst.
+			"91f2337bdefc77d800e42473f71d3afc6f9b085ab9f220f4d95b2c41381e18d4",
 		}},
 	}
 	for i := range updates {

@@ -2,3 +2,8 @@
 # shebang (`#!/bin/sh\r`) makes the kernel fail to find the interpreter.
 *.sh text eol=lf
 docker-entrypoint.sh text eol=lf
+
+# The embedded rules are a published release, held to its SHA-256
+# (internal/seed/rules.lock.json): a CRLF checkout would not be that file.
+internal/seed/files/rulesets/default-rules.yaml text eol=lf
+internal/seed/testdata/default-rules-serial-0.yaml text eol=lf

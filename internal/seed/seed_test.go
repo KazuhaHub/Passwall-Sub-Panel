@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))))))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))))
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -953,7 +953,7 @@ func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))))
+	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1022,7 +1022,7 @@ func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current)))
+	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1087,7 +1087,7 @@ func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, current))
+	previousLF := rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1145,7 +1145,7 @@ func TestEnsureUpgradesRulesToOfficialStamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeOfficialStamp(t, current)
+	previousLF := rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -1175,4 +1175,17 @@ func TestEnsureUpgradesRulesToOfficialStamp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lastRulesMaintainedHere returns the last official rules that were maintained
+// in this repository, serial 0. The rules have come from the rules repository
+// since, so the releases the whole-file upgrade chain knows are rebuilt from
+// this copy rather than from the embedded file.
+func lastRulesMaintainedHere(t *testing.T) []byte {
+	t.Helper()
+	body, err := os.ReadFile("testdata/default-rules-serial-0.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
