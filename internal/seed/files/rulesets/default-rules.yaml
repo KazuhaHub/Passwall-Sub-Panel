@@ -7,8 +7,8 @@ direct_node_addresses: true
 # published; the panel reads it to tell official rules from edited ones,
 # so do not change it by hand.
 official:
-  serial: 6
-  content_sha256: 517e1a98192ddddf9e97de5b2ce4ea8e9e77421af44ca1eb11da6c8789b4b8f7
+  serial: 7
+  content_sha256: 4d1df0244ff462a9969d2dbd9ebce884d3461616f3f21dc5a830d758d015ae66
   order_sha256: 324d5a15d89e661c6a0184689c629a8e736dc1b3a796327ffe436a1cf6362b07
 proxy_group_order:
   - '🚀 节点选择'
@@ -134,6 +134,9 @@ content: |
   - DOMAIN-SUFFIX,muse.ai,💬 Ai平台
   - DOMAIN-SUFFIX,metaaiusercontent.com,💬 Ai平台
   - DOMAIN-SUFFIX,metaaivm.com,💬 Ai平台
+  # chat.com is OpenAI's: it redirects to chatgpt.com. The proxy list names it
+  # too, which would send it to the main selector instead.
+  - DOMAIN-SUFFIX,chat.com,💬 Ai平台
   - DOMAIN,instant.arubanetworks.com,🎯 全球直连
   - DOMAIN,setmeup.arubanetworks.com,🎯 全球直连
   - DOMAIN,router.asus.com,🎯 全球直连
@@ -8233,7 +8236,6 @@ content: |
   - DOMAIN-SUFFIX,canva.com,🚀 节点选择
   - DOMAIN-SUFFIX,cchostvps.xyz,🚀 节点选择
   - DOMAIN-SUFFIX,cerebras.ai,🚀 节点选择
-  - DOMAIN-SUFFIX,chat.com,🚀 节点选择
   - DOMAIN-SUFFIX,chatgpt.site,🚀 节点选择
   - DOMAIN-SUFFIX,chatpdf.com,🚀 节点选择
   - DOMAIN-SUFFIX,chii.in,🚀 节点选择

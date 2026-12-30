@@ -211,6 +211,7 @@ DOMAIN-SUFFIX,cfhks.org.hk,🚀 节点选择
 DOMAIN-SUFFIX,challenges.cloudflare.com,🌍 国外媒体
 DOMAIN-SUFFIX,channel8news.sg,🚀 节点选择
 DOMAIN-SUFFIX,character.ai,🚀 节点选择
+DOMAIN-SUFFIX,chat.com,🚀 节点选择
 DOMAIN-SUFFIX,chat.openai.com,🚀 节点选择
 DOMAIN-SUFFIX,chatgpt.com,🌍 国外媒体
 DOMAIN-SUFFIX,chatgpt.com,🚀 节点选择
