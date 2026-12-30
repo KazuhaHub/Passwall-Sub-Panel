@@ -606,3 +606,86 @@ func TestThisBuildsRulesAreOfficialUnderAnyStamp(t *testing.T) {
 		t.Fatal("rules were not replaced")
 	}
 }
+
+// Edited rules can be put back to the official ones on request: the rules and
+// the stamp are replaced, everything else of the rule set stays, and the
+// result says which lines of the administrator's own go.
+func TestReplaceEditedRulesKeepsEverythingButTheRules(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited := embedded
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine\n" + embedded.Content
+	edited.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
+	edited.ProxyGroupMembers = map[string]any{"🚀 节点选择": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	edited.DirectSubscriptionDomain = true
+	dir := writeOfficialRules(t, resaved(t, edited))
+	before, _ := readOfficialRules(t, dir)
+
+	dry, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), true)
+	if err != nil || dry.Outcome != OfficialRulesUpdate || dry.Written || !dry.ReplacesEdited {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+	if dry.AddedRules != 0 || dry.RemovedRules != 2 || !slices.Equal(dry.RemovedGroups, []string{"🧩 自建 Mine"}) {
+		t.Fatalf("dry run counts = %+v", dry)
+	}
+	if !slices.Equal(dry.RemovedRuleLines, []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine"}) {
+		t.Fatalf("removed lines = %q", dry.RemovedRuleLines)
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+		t.Fatal("a dry run wrote")
+	}
+
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written {
+		t.Fatalf("replace = %+v, %v", got, err)
+	}
+	_, after := readOfficialRules(t, dir)
+	if after.Content != embedded.Content || after.Official == nil || *after.Official != *embedded.Official {
+		t.Fatal("the rules or the stamp are not the release's")
+	}
+	if !slices.Equal(after.ProxyGroupOrder, embedded.ProxyGroupOrder) {
+		t.Fatalf("order = %q", after.ProxyGroupOrder)
+	}
+	if !after.DirectSubscriptionDomain || len(after.ProxyGroupMembers) != 1 {
+		t.Fatalf("local settings were lost: %+v", after)
+	}
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial {
+		t.Fatalf("inspect = %+v", got)
+	}
+}
+
+func TestReplaceEditedRulesRefusesWhatItWouldBreak(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+
+	// Members kept for a group that only the edited rules had would be lost.
+	orphan := embedded
+	orphan.Content = "- DOMAIN,mine.example,🧩 自建 Mine\n" + embedded.Content
+	orphan.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
+	orphan.ProxyGroupMembers = map[string]any{"🧩 自建 Mine": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	dir := writeOfficialRules(t, resaved(t, orphan))
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "🧩 自建 Mine") {
+		t.Fatalf("orphan members = %+v, %v", got, err)
+	}
+
+	// Rules that are official are not this function's business: nothing to
+	// replace, and no detour around the serial order.
+	dir = writeOfficialRules(t, embeddedOfficialRules(t))
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesCurrent || got.Written {
+		t.Fatalf("official rules = %+v, %v", got, err)
+	}
+	newer, _ := newerOfficialRules(t)
+	dir = writeOfficialRules(t, newer)
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesNewer || got.Written {
+		t.Fatalf("newer official rules = %+v, %v", got, err)
+	}
+}
+
+// The update that nobody asked for never replaces edited rules.
+func TestApplyOfficialRulesStillLeavesEditedRulesAlone(t *testing.T) {
+	edited := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + edited.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	newer, _ := newerOfficialRules(t)
+	if got, err := ApplyOfficialRules(dir, newer, false); err != nil || got.Outcome != OfficialRulesEdited || got.Written || got.ReplacesEdited {
+		t.Fatalf("apply = %+v, %v", got, err)
+	}
+}

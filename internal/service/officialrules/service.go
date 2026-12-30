@@ -325,6 +325,30 @@ func (s *Service) Update(ctx context.Context, dryRun bool) (UpdateResult, error)
 	return UpdateResult{OfficialRulesResult: result, Status: s.status(st)}, err
 }
 
+// Replace puts edited rules back to the official ones, on an administrator's
+// request: the rule body becomes the release this build carries, and
+// everything else of the rule set stays (seed.ReplaceWithOfficialRules). It
+// asks nobody, so it works with the rules repository out of reach; the
+// ordinary update then takes the rule set on from there.
+func (s *Service) Replace(_ context.Context, dryRun bool) (UpdateResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result seed.OfficialRulesResult
+	var err error
+	apply := func() {
+		result, err = seed.ReplaceWithOfficialRules(s.cfg.ConfigDir, seed.EmbeddedOfficialRules(), dryRun)
+	}
+	if dryRun {
+		apply()
+	} else {
+		s.cfg.Exclusive(apply)
+	}
+	if err == nil && result.Written && s.cfg.Invalidate != nil {
+		s.cfg.Invalidate()
+	}
+	return UpdateResult{OfficialRulesResult: result, Status: s.status(s.load())}, err
+}
+
 // take fetches the latest release and hands it to seed.ApplyOfficialRules.
 func (s *Service) take(ctx context.Context, st state, dryRun bool) (seed.OfficialRulesResult, state, error) {
 	body, err := s.fetchRelease(ctx, st.Latest)

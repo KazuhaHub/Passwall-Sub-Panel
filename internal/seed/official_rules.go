@@ -170,7 +170,17 @@ type OfficialRulesResult struct {
 	// only the installed file has, and the same for groups of the order.
 	AddedRules, RemovedRules   int
 	AddedGroups, RemovedGroups []string
+	// ReplacesEdited is true when the installed rules were edited and the
+	// caller asked for them to be replaced all the same
+	// (ReplaceWithOfficialRules): the removed lines are then the
+	// administrator's own, and RemovedRuleLines lists the first of them.
+	ReplacesEdited   bool
+	RemovedRuleLines []string
 }
+
+// maxRemovedRuleLines bounds RemovedRuleLines: enough to recognise what goes,
+// not a second copy of the rule set.
+const maxRemovedRuleLines = 200
 
 // InstalledOfficialRules describes the installed default rule set.
 type InstalledOfficialRules struct {
@@ -271,6 +281,23 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 // own stamp) or about reading the installed file at all. Everything that is a
 // state of the installation is an outcome.
 func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
+	return applyOfficialRules(configDir, release, dryRun, false)
+}
+
+// ReplaceWithOfficialRules is ApplyOfficialRules for an administrator who
+// asked for edited rules to be put back to the official ones: an edited rule
+// body is replaced too, and the result lists the lines that go with it.
+// Everything else of the rule set is kept, as in an update, and the same
+// refusals apply (members kept for a group that would no longer exist).
+//
+// A rule set with Mihomo sub-rules or rematch outbounds is refused: those
+// belong with rules of its own, and replacing the rules under them would
+// leave them pointing at nothing.
+func ReplaceWithOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
+	return applyOfficialRules(configDir, release, dryRun, true)
+}
+
+func applyOfficialRules(configDir string, release []byte, dryRun, replaceEdited bool) (OfficialRulesResult, error) {
 	next, err := parseOfficialRelease(release)
 	if err != nil {
 		return OfficialRulesResult{}, err
@@ -326,9 +353,15 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 		result.From = embeddedOfficialStamp().Serial
 	case slices.Contains(historicalOfficialContentSHA256s, contentDigest):
 		// A release from before stamps.
-	default:
+	case !replaceEdited:
 		result.Outcome = OfficialRulesEdited // edited rules belong to the administrator
 		return result, nil
+	case have.ownsGroups():
+		result.Outcome = OfficialRulesBlocked
+		result.Detail = "it has Mihomo sub-rules or rematch outbounds, which belong with rules of its own"
+		return result, nil
+	default:
+		result.ReplacesEdited = true
 	}
 
 	// Members and options kept for a group the release no longer has would be
@@ -351,6 +384,9 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 
 	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
 	result.AddedRules, result.RemovedRules = diffRuleLines(have.Content, next.Content)
+	if result.ReplacesEdited {
+		result.RemovedRuleLines = removedRuleLines(have.Content, next.Content, maxRemovedRuleLines)
+	}
 	for _, group := range order {
 		if !slices.Contains(have.ProxyGroupOrder, group) {
 			result.AddedGroups = append(result.AddedGroups, group)
@@ -410,6 +446,29 @@ func diffRuleLines(old, new string) (added, removed int) {
 		}
 	}
 	return added, removed
+}
+
+// removedRuleLines lists, in their order, up to limit rule lines of old that
+// new does not have.
+func removedRuleLines(old, new string, limit int) []string {
+	left := map[string]int{}
+	rules := func(body string, each func(line string)) {
+		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "- ") {
+				each(line)
+			}
+		}
+	}
+	rules(new, func(line string) { left[line]++ })
+	var out []string
+	rules(old, func(line string) {
+		if left[line] > 0 {
+			left[line]--
+		} else if len(out) < limit {
+			out = append(out, line)
+		}
+	})
+	return out
 }
 
 func skipOfficialRules(format string, args ...any) {
