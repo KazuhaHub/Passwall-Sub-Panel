@@ -21,6 +21,7 @@ package officialrules
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -58,6 +59,11 @@ const PassiveCheckInterval = 6 * time.Hour
 // asked for. Without it, an origin that cannot be reached would make every
 // opening of the page wait for a timeout.
 const PassiveRetryInterval = 5 * time.Minute
+
+// SkipRetryInterval is how long the automatic update leaves a release alone
+// after it could not take it. Long enough not to repeat a refusal that will
+// not change by itself, short enough that one failed write is not for ever.
+const SkipRetryInterval = 24 * time.Hour
 
 const (
 	indexFormat     = 1
@@ -118,10 +124,15 @@ type Status struct {
 	AutoSkipped *Skipped
 }
 
-// Skipped is a release the automatic update does not try again.
+// Skipped is a release the automatic update does not try again for now.
 type Skipped struct {
 	Serial int    `json:"serial"`
 	Reason string `json:"reason"`
+	// RulesSHA256 is the rule set file the release was refused for. A rule
+	// set that changed since is a new question.
+	RulesSHA256 string `json:"rules_sha256,omitempty"`
+	// Until is when the release is tried again whatever happened.
+	Until time.Time `json:"until"`
 }
 
 // UpdateResult is what an update did, or would do.
@@ -192,10 +203,33 @@ func (s *Service) save(st state) {
 }
 
 // Status reads what is installed and what was last seen. It asks nobody.
+//
+// It does not take the service's lock, which a check or an update holds
+// while it fetches: the state file is replaced by rename, so a read sees one
+// whole state or the other.
 func (s *Service) Status() Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.status(s.load())
+}
+
+// skipped returns the skip that still stands for serial: the same release,
+// the same rule set file, and not yet due for another try.
+func (s *Service) skipped(st state, serial int) *Skipped {
+	k := st.AutoSkipped
+	if k == nil || k.Serial != serial || !s.cfg.Now().Before(k.Until) || k.RulesSHA256 != s.rulesSHA256() {
+		return nil
+	}
+	return k
+}
+
+// rulesSHA256 is the digest of the installed rule set file, "" when it
+// cannot be read.
+func (s *Service) rulesSHA256() string {
+	raw, err := os.ReadFile(filepath.Join(s.cfg.ConfigDir, "rulesets", "default-rules.yaml"))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Service) status(st state) Status {
@@ -208,8 +242,8 @@ func (s *Service) status(st state) Status {
 		LastErrorAt:    st.LastErrorAt,
 	}
 	out.UpdateAvailable = out.Installed.Official && st.Latest != nil && st.Latest.Serial > out.Installed.Serial
-	if out.UpdateAvailable && st.AutoSkipped != nil && st.AutoSkipped.Serial == st.Latest.Serial {
-		out.AutoSkipped = st.AutoSkipped
+	if out.UpdateAvailable {
+		out.AutoSkipped = s.skipped(st, st.Latest.Serial)
 	}
 	return out
 }
@@ -219,7 +253,12 @@ func (s *Service) status(st state) Status {
 // younger than PassiveCheckInterval, and from the last failure while that is
 // younger than PassiveRetryInterval. A check somebody asked for always asks.
 func (s *Service) Check(ctx context.Context, passive bool) (Status, error) {
-	s.mu.Lock()
+	if !passive {
+		s.mu.Lock()
+	} else if !s.mu.TryLock() {
+		// A check or an update is in progress: what is known is the answer.
+		return s.Status(), nil
+	}
 	defer s.mu.Unlock()
 	st := s.load()
 	if passive && s.answered(st) {
@@ -321,18 +360,24 @@ func (s *Service) take(ctx context.Context, st state, dryRun bool) (seed.Officia
 // for a newer release as often as a passive check would, and takes it when
 // the installed rules are still official.
 //
-// A release that could not be taken (it would lose group settings, the file
-// cannot be written) is not tried again: the refusal is about that release
-// and this installation, and repeating it every tick would only repeat the
-// log line. The reason stays on the status until a later release comes; a
-// person can still try. Edited rules are never replaced, so for them nobody
-// is asked at all.
+// A release that could not be taken (it would lose group settings, its file
+// is not what the index says, the rule set cannot be written) is left alone
+// for SkipRetryInterval, or until the rule set file changes or a later
+// release comes: repeating the attempt every tick would only repeat the
+// download and the log line. The reason is on the status meanwhile; a person
+// can still try. Edited rules are never replaced, so for them nobody is
+// asked at all.
 func (s *Service) AutoTick(ctx context.Context) {
-	if s.cfg.AutoUpdate == nil || !s.cfg.AutoUpdate(ctx) {
+	if s.cfg.AutoUpdate == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Read under the lock: a tick that waited for a check in progress acts
+	// on the mode as it is now.
+	if !s.cfg.AutoUpdate(ctx) {
+		return
+	}
 	installed := seed.InspectOfficialRules(s.cfg.ConfigDir)
 	if !installed.Official {
 		return
@@ -347,25 +392,36 @@ func (s *Service) AutoTick(ctx context.Context) {
 	if st.Latest == nil || st.Latest.Serial <= installed.Serial {
 		return
 	}
-	if st.AutoSkipped != nil && st.AutoSkipped.Serial == st.Latest.Serial {
+	serial := st.Latest.Serial
+	if s.skipped(st, serial) != nil {
 		return
 	}
-	serial := st.Latest.Serial
+	// The file the attempt is about, read before it: a refusal names it.
+	rules := s.rulesSHA256()
 	result, st, err := s.take(ctx, st, false)
-	switch {
-	case err != nil:
-		applog.Warn("official rules: automatic update failed", "serial", serial, "err", err)
-	case result.Written:
+	if result.Written {
 		applog.Info("official rules: updated automatically", "from", result.From, "to", result.To)
-	default:
-		reason := result.Detail
-		if reason == "" {
-			reason = string(result.Outcome)
-		}
-		st.AutoSkipped = &Skipped{Serial: serial, Reason: reason}
-		s.save(st)
-		applog.Warn("official rules: automatic update not applied", "serial", serial, "reason", reason)
+		return
 	}
+	reason := result.Detail
+	if err != nil {
+		reason = err.Error()
+	} else if reason == "" {
+		reason = string(result.Outcome)
+	}
+	if ctx.Err() != nil {
+		return // shutting down says nothing about the release
+	}
+	// A refusal stands for the long interval; a failure (the file could not
+	// be fetched or was not what the index says) may be the network's, and
+	// is tried again as soon as a check would be.
+	wait := SkipRetryInterval
+	if err != nil {
+		wait = PassiveCheckInterval
+	}
+	st.AutoSkipped = &Skipped{Serial: serial, Reason: reason, RulesSHA256: rules, Until: s.cfg.Now().Add(wait)}
+	s.save(st)
+	applog.Warn("official rules: automatic update not applied", "serial", serial, "reason", reason)
 }
 
 func (s *Service) fetchIndex(ctx context.Context) (*Release, error) {

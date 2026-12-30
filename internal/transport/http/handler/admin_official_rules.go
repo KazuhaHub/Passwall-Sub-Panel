@@ -51,19 +51,23 @@ func (h *AdminOfficialRulesHandler) SetMode(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": `mode must be "manual" or "auto"`})
 		return
 	}
+	if err := h.storeMode(c.Request.Context(), req.Mode); err != nil {
+		respondError(c, err)
+		return
+	}
+	// Outside the settings lock: every other settings save shares it.
+	c.JSON(http.StatusOK, h.status(c.Request.Context(), h.svc.Status()))
+}
+
+func (h *AdminOfficialRulesHandler) storeMode(ctx context.Context, mode string) error {
 	uiSettingsWriteMu.Lock()
 	defer uiSettingsWriteMu.Unlock()
-	s, err := h.settings.Load(c.Request.Context(), h.defaults())
+	s, err := h.settings.Load(ctx, h.defaults())
 	if err != nil {
-		respondError(c, err)
-		return
+		return err
 	}
-	s.RuleSetUpdateMode = req.Mode
-	if err := h.settings.Save(c.Request.Context(), s); err != nil {
-		respondError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, h.status(c.Request.Context(), h.svc.Status()))
+	s.RuleSetUpdateMode = mode
+	return h.settings.Save(ctx, s)
 }
 
 type officialRulesStatusDTO struct {

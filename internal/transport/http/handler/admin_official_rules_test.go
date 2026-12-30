@@ -23,9 +23,16 @@ type fakeOfficialRules struct {
 	err     error
 	checks  []bool // passive?
 	updates []bool // dry run?
+	// onStatus runs inside Status.
+	onStatus func()
 }
 
-func (f *fakeOfficialRules) Status() officialrules.Status { return f.status }
+func (f *fakeOfficialRules) Status() officialrules.Status {
+	if f.onStatus != nil {
+		f.onStatus()
+	}
+	return f.status
+}
 func (f *fakeOfficialRules) Check(_ context.Context, passive bool) (officialrules.Status, error) {
 	f.checks = append(f.checks, passive)
 	return f.status, f.err
@@ -206,5 +213,27 @@ func TestSettingsPut_PreservesTheRuleSetUpdateMode(t *testing.T) {
 func TestSettingsDTOCarriesNoRuleSetField(t *testing.T) {
 	if got := jsonTagsWithPrefix(reflect.TypeOf(settingsDTO{}), "ruleset_"); len(got) != 0 {
 		t.Errorf("the system settings DTO carries %v: they belong to /rules/official/mode", got)
+	}
+}
+
+// The settings lock is shared with every other settings save. The status in
+// the answer may wait for the rules service; the lock must not wait with it.
+func TestSetModeAnswersOutsideTheSettingsLock(t *testing.T) {
+	*officialRulesSettings = officialRulesSettingsRepo{}
+	f := &fakeOfficialRules{}
+	f.onStatus = func() {
+		if !uiSettingsWriteMu.TryLock() {
+			t.Error("the settings lock is held while the status is read")
+			return
+		}
+		uiSettingsWriteMu.Unlock()
+	}
+	r := officialRulesRouter(f)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/mode", bytes.NewBufferString(`{"mode":"auto"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set mode = %d", w.Code)
 	}
 }

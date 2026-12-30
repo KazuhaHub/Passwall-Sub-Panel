@@ -481,6 +481,12 @@ func TestAutoTickDoesNotRetryAReleaseThatWasRefused(t *testing.T) {
 	if got := f.origin.fetches.Load() - before; got != 1 {
 		t.Fatalf("the tick after a refusal made %d fetches, want the index only", got)
 	}
+	// The refusal is not for ever: it is tried again after SkipRetryInterval.
+	f.now = f.now.Add(SkipRetryInterval)
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.AutoSkipped == nil || st.Installed.Serial == serial {
+		t.Fatalf("status after the retry = %+v", st)
+	}
 
 	// A later release is a new question.
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
@@ -503,4 +509,74 @@ func TestAutoTickSurvivesAnUnreachableOrigin(t *testing.T) {
 	if st := s.Status(); st.LastError == "" || st.AutoSkipped != nil {
 		t.Fatalf("status = %+v", st)
 	}
+}
+
+// The refusal was about the rule set as it stood. Once the rule set changes
+// (the administrator removed what was in the way), the same release is tried
+// again at the next tick.
+func TestAutoTickTriesASkippedReleaseAgainOnceTheRuleSetChanged(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.configDir, "rulesets", "default-rules.yaml")
+	raw, _ := os.ReadFile(path)
+	orphan := strings.Replace(string(raw), "\ncontent: |\n", "\nproxy_group_members:\n  \"🗑 不存在 Gone\":\n    - kind: builtin\n      value: DIRECT\ncontent: |\n", 1)
+	if err := os.WriteFile(path, []byte(orphan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	s := f.auto(t, &on)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.AutoSkipped == nil {
+		t.Fatalf("status = %+v", st)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.AutoSkipped != nil {
+		t.Fatalf("the old reason is still shown for a rule set that changed: %+v", st)
+	}
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.Installed.Serial != serial || st.AutoSkipped != nil {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+// A release whose file is not what the index says is not downloaded again at
+// every tick.
+func TestAutoTickDoesNotRefetchABadReleaseEveryTick(t *testing.T) {
+	f := newFixture(t)
+	on := true
+	s := f.auto(t, &on)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(999999, release(t, serial, added), nil) // the file carries another serial than its index
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.LastError == "" {
+		t.Fatalf("status = %+v", st)
+	}
+	f.now = f.now.Add(PassiveRetryInterval + time.Minute)
+	before := f.origin.fetches.Load()
+	s.AutoTick(context.Background())
+	if got := f.origin.fetches.Load() - before; got != 1 {
+		t.Fatalf("the tick after a bad file made %d fetches, want the index only", got)
+	}
+}
+
+// The status never waits for a fetch in progress, and a check nobody asked
+// for answers with what is known instead of queueing behind one.
+func TestStatusDoesNotWaitForAFetchInProgress(t *testing.T) {
+	f := newFixture(t)
+	f.mu.Lock() // as a check or an update in progress holds it
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.Status()
+		_, _ = f.Check(context.Background(), true)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the status waited for the lock")
+	}
+	f.mu.Unlock()
 }
