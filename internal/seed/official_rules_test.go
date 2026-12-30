@@ -112,13 +112,6 @@ func TestEmbeddedOfficialRulesCarryATrueStamp(t *testing.T) {
 	if got := officialOrderSHA256(doc.ProxyGroupOrder); doc.Official.OrderSHA256 != got {
 		t.Errorf("order_sha256 = %s, the order hashes to %s", doc.Official.OrderSHA256, got)
 	}
-	if !slices.Contains(historicalOfficialContentSHA256s, doc.Official.ContentSHA256) {
-		t.Errorf("the embedded rules are missing from the historical digests, so an installation "+
-			"that loses its stamp could not be recognised: add %s", doc.Official.ContentSHA256)
-	}
-	if !slices.Contains(historicalOfficialOrderSHA256s, doc.Official.OrderSHA256) {
-		t.Errorf("the embedded order is missing from the historical digests: add %s", doc.Official.OrderSHA256)
-	}
 }
 
 // A line-ending change must not make official rules look edited.
@@ -337,5 +330,127 @@ func TestEnsureUpgradesResavedHistoricalRules(t *testing.T) {
 				t.Fatalf("stamp = %+v, direct_subscription_domain = %v", got.Official, got.DirectSubscriptionDomain)
 			}
 		})
+	}
+}
+
+// An installation that holds nothing of its own gets the release file itself,
+// comments and layout included, as the whole-file upgrade always gave it.
+func TestOfficialRulesUpgradeWritesTheReleaseItselfWhenNothingIsLocal(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+	for name, body := range map[string][]byte{
+		"embedded file":       embeddedOfficialRules(t),
+		"CRLF checkout":       []byte(strings.ReplaceAll(string(embeddedOfficialRules(t)), "\n", "\r\n")),
+		"saved without edits": resaved(t, parseOfficialRules(t, embeddedOfficialRules(t))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeOfficialRules(t, body)
+			if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, newer) {
+				t.Fatal("the installed file is not the release file")
+			}
+		})
+	}
+}
+
+// A rewritten file keeps the rules one per line. The encoder alone would put
+// all of them on a single quoted line that nobody can read or edit by hand.
+func TestOfficialRulesUpgradeKeepsTheRulesReadable(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	local.DirectSubscriptionDomain = true
+	dir := writeOfficialRules(t, resaved(t, local))
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatal(err)
+	}
+	body, got := readOfficialRules(t, dir)
+	if got.Content != want.Content {
+		t.Fatal("rules were not replaced")
+	}
+	if !strings.Contains(string(body), "\ncontent: |\n  - ") {
+		t.Fatal("the rules are not written as a literal block")
+	}
+	if lines := strings.Count(string(body), "\n"); lines < strings.Count(want.Content, "\n") {
+		t.Fatalf("the file has %d lines for %d rules", lines, strings.Count(want.Content, "\n"))
+	}
+}
+
+// A config directory that cannot be written (a read-only mount) must not stop
+// the panel: the rules stay as they are.
+func TestOfficialRulesUpgradeSurvivesAReadOnlyDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	newer, _ := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	local.DirectSubscriptionDomain = true
+	before := resaved(t, local)
+	dir := writeOfficialRules(t, before)
+	rules := filepath.Join(dir, "rulesets")
+	if err := os.Chmod(rules, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(rules, 0o755) })
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatalf("a read-only directory must not be an error: %v", err)
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+		t.Fatal("the rule set changed in a read-only directory")
+	}
+}
+
+// A document this code cannot reproduce exactly is left alone, without error.
+func TestOfficialRulesUpgradeLeavesAnAliasedDocumentAlone(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	before := []byte(strings.Replace(string(resaved(t, local)), "proxy_group_order:", "proxy_group_order: &order", 1) +
+		"copy_of_order: *order\n")
+	dir := writeOfficialRules(t, before)
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatalf("an aliased document must not be an error: %v", err)
+	}
+	// Either untouched, or upgraded into a document that still reads as the
+	// release; never something in between.
+	body, got := readOfficialRules(t, dir)
+	if !bytes.Equal(body, before) && (got.Content != want.Content || got.Official == nil || *got.Official != *want.Official) {
+		t.Fatal("the document was damaged")
+	}
+}
+
+// Groups a file defines through sub-rules are its own: they keep their place
+// in the order and their members do not hold the upgrade back.
+func TestOfficialRulesUpgradeKeepsGroupsOfSubRules(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	local := parseOfficialRules(t, embeddedOfficialRules(t))
+	const own = "🧩 子规则分组 Own"
+	local.ProxyGroupOrder = slices.Insert(slices.Clone(local.ProxyGroupOrder), 1, own)
+	local.ProxyGroupMembers = map[string]any{own: []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	body := string(resaved(t, local))
+	body = strings.Replace(body, "\ncontent:", "\nmihomo_sub_rules:\n  - name: own\n    content: \"- MATCH,"+own+"\"\ncontent:", 1)
+	dir := writeOfficialRules(t, []byte(body))
+	if err := upgradeOfficialRulesTo(dir, newer); err != nil {
+		t.Fatal(err)
+	}
+	after, got := readOfficialRules(t, dir)
+	if got.Content != want.Content {
+		t.Fatal("rules were not replaced")
+	}
+	if len(got.ProxyGroupOrder) < 2 || got.ProxyGroupOrder[1] != own || !slices.Contains(got.ProxyGroupOrder, "🧪 新增分组 Added") {
+		t.Fatalf("order = %v", got.ProxyGroupOrder)
+	}
+	if len(got.ProxyGroupMembers) != 1 || !strings.Contains(string(after), "mihomo_sub_rules:") {
+		t.Fatal("the sub-rules or the members of their group were lost")
+	}
+}
+
+// In an arranged order, a group the release dropped leaves, and a group the
+// release puts first goes first.
+func TestOfficialRulesUpgradeMergeHandlesDroppedAndLeadingGroups(t *testing.T) {
+	have := officialRulesView{ProxyGroupOrder: []string{"C", "Gone", "A", "B", "A"}}
+	got := mergeOfficialOrder(have, []string{"New1", "New2", "A", "B", "New3", "C"}, false)
+	want := []string{"New1", "New2", "C", "A", "B", "New3"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }

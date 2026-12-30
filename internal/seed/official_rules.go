@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
+	applog "github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,6 +32,14 @@ import (
 // Rules are official when their digest equals the stamp beside them, or, for a
 // file without a stamp, one of the digests of the releases made before stamps
 // existed. Serials only grow, so an older build never replaces newer rules.
+//
+// Known limit: rules pasted back from an older official release are official
+// rules, and are replaced at the next start like any others. To keep an older
+// body, change something in it.
+//
+// Nothing here stops the panel from starting. A rule set that cannot be
+// rewritten (a read-only config mount, a document this code will not
+// reproduce exactly) is left as it is and the reason is logged.
 
 const officialRulesFile = "rulesets/default-rules.yaml"
 
@@ -57,10 +67,14 @@ func officialOrderSHA256(order []string) string {
 // stamped one. Releases after the stamp need no entry here: the stamp names
 // them.
 //
-// The list starts at the Claude coverage release. The rules before it were only
+// The list starts at the last release before the Claude coverage, the oldest
+// one the whole-file chain upgraded on its own. The rules before it were only
 // ever upgraded together with the Mihomo template (see
 // upgradeUnmodifiedRoutingDefaults), and replacing them beside a template that
 // was edited would leave half of a routing policy: they stay out.
+//
+// The list is closed. It ends with the rules of the first stamped release, so
+// that a file saved by a build that dropped the stamp is still recognised.
 var historicalOfficialContentSHA256s = []string{
 	"ea566caa55f9b35ced806ea99e602a53b22603a4175aeeb4386636ae20511350",
 	"9453bb5efe3d721c132223a1db0f2bf2f595d4b925d79b5a922541136cd485d1",
@@ -102,12 +116,20 @@ func upgradeOfficialRules(configDir string) error {
 // officialRulesView is what the upgrade reads from a rule set file. The file is
 // edited as a node tree, so fields that are not listed here survive untouched.
 type officialRulesView struct {
-	Official          *officialRulesStamp  `yaml:"official"`
-	ProxyGroupOrder   []string             `yaml:"proxy_group_order"`
-	ProxyGroupMembers map[string]yaml.Node `yaml:"proxy_group_members"`
-	ProxyGroupOptions map[string]yaml.Node `yaml:"proxy_group_options"`
-	MihomoRules       string               `yaml:"mihomo_rules"`
-	Content           string               `yaml:"content"`
+	Official               *officialRulesStamp  `yaml:"official"`
+	ProxyGroupOrder        []string             `yaml:"proxy_group_order"`
+	ProxyGroupMembers      map[string]yaml.Node `yaml:"proxy_group_members"`
+	ProxyGroupOptions      map[string]yaml.Node `yaml:"proxy_group_options"`
+	MihomoRules            string               `yaml:"mihomo_rules"`
+	MihomoSubRules         yaml.Node            `yaml:"mihomo_sub_rules"`
+	MihomoRematchOutbounds yaml.Node            `yaml:"mihomo_rematch_outbounds"`
+	Content                string               `yaml:"content"`
+}
+
+// ownsGroups reports whether the file can define proxy groups outside its
+// main rules: sub-rules and rematch outbounds name targets of their own.
+func (v officialRulesView) ownsGroups() bool {
+	return len(v.MihomoSubRules.Content) > 0 || len(v.MihomoRematchOutbounds.Content) > 0
 }
 
 func upgradeOfficialRulesTo(configDir string, release []byte) error {
@@ -146,7 +168,12 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 	case stamped && have.Official.Serial > next.Official.Serial:
 		return nil // newer than this build's release
 	case stamped && have.Official.Serial == next.Official.Serial:
-		return nil // this release already (a differing body under one serial is not ours to settle)
+		if contentDigest != next.Official.ContentSHA256 {
+			// Two bodies under one serial: a release that forgot to raise
+			// it. Not for this code to settle.
+			skipOfficialRules("its rules carry serial %d with a different body than this build's", next.Official.Serial)
+		}
+		return nil // this release already
 	case stamped:
 		// An older release, named by its stamp.
 	case contentDigest == next.Official.ContentSHA256:
@@ -158,66 +185,138 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 	}
 
 	// Members and options kept for a group the release no longer has would be
-	// dropped silently by the next save from the panel. Stop instead.
-	for group := range have.ProxyGroupMembers {
-		if !slices.Contains(next.ProxyGroupOrder, group) {
-			return nil
-		}
+	// dropped silently by the next save from the panel. Stop instead. A file
+	// with sub-rules or rematch outbounds may define groups of its own; those
+	// it lists in its order are its own and stay.
+	known := slices.Clone(next.ProxyGroupOrder)
+	if have.ownsGroups() {
+		known = append(known, have.ProxyGroupOrder...)
 	}
-	for group := range have.ProxyGroupOptions {
-		if !slices.Contains(next.ProxyGroupOrder, group) {
-			return nil
+	for _, settings := range []map[string]yaml.Node{have.ProxyGroupMembers, have.ProxyGroupOptions} {
+		for group := range settings {
+			if !slices.Contains(known, group) {
+				skipOfficialRules("it keeps members or options for %q, a group the new official rules do not have", group)
+				return nil
+			}
 		}
 	}
 
 	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
-	contentChanged := contentDigest != next.Official.ContentSHA256
-	if contentChanged {
-		setMappingValue(doc, "content", literalNode(next.Content))
+	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
+	if err != nil {
+		skipOfficialRules("%v", err)
+		return nil
+	}
+	// Rename into place: a crash must not leave half a rule set behind.
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		skipOfficialRules("%v", err)
+		return nil
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		skipOfficialRules("%v", err)
+		return nil
+	}
+	return nil
+}
+
+func skipOfficialRules(format string, args ...any) {
+	applog.Warn("seed: " + officialRulesFile + " was not upgraded to the new official rules: " + fmt.Sprintf(format, args...))
+}
+
+// rewriteOfficialRules returns the file to write: the release itself when the
+// installed file holds nothing of its own, otherwise the installed document
+// with the rules, the order and the stamp replaced.
+func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have, next officialRulesView, order []string) ([]byte, error) {
+	if slices.Equal(order, next.ProxyGroupOrder) && sameLocalFields(installed, release) {
+		// Byte-identical to the release: its comments and layout are kept, as
+		// the whole-file upgrade always did for an untouched installation.
+		return release, nil
 	}
 	if !slices.Equal(order, have.ProxyGroupOrder) {
 		setMappingValue(doc, "proxy_group_order", stringSequenceNode(order))
 	}
 	var stamp yaml.Node
 	if err := stamp.Encode(next.Official); err != nil {
-		return fmt.Errorf("encode official stamp: %w", err)
+		return nil, fmt.Errorf("encode official stamp: %w", err)
 	}
 	setMappingValue(doc, "official", &stamp)
 
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := enc.Encode(&root); err != nil {
-		return fmt.Errorf("encode %s: %w", officialRulesFile, err)
+	// The rules go last as a literal block written here: the encoder would put
+	// all of them on one double-quoted line, which nobody can read or edit.
+	removeMappingKey(doc, "content")
+	for _, literal := range []bool{true, false} {
+		var out bytes.Buffer
+		enc := yaml.NewEncoder(&out)
+		enc.SetIndent(2)
+		if !literal {
+			setMappingValue(doc, "content", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: next.Content})
+		}
+		if err := enc.Encode(root); err != nil {
+			return nil, fmt.Errorf("encode: %w", err)
+		}
+		if err := enc.Close(); err != nil {
+			return nil, fmt.Errorf("encode: %w", err)
+		}
+		if literal {
+			block, ok := literalBlock("content", next.Content)
+			if !ok {
+				continue
+			}
+			out.WriteString(block)
+		}
+		// Never write a file that does not read back as the release it claims.
+		var check officialRulesView
+		if err := yaml.Unmarshal(out.Bytes(), &check); err == nil &&
+			officialContentSHA256(check.Content) == next.Official.ContentSHA256 &&
+			check.Official != nil && *check.Official == *next.Official &&
+			slices.Equal(check.ProxyGroupOrder, order) {
+			return out.Bytes(), nil
+		}
 	}
-	if err := enc.Close(); err != nil {
-		return fmt.Errorf("encode %s: %w", officialRulesFile, err)
+	return nil, fmt.Errorf("the rewritten file does not read back as serial %d", next.Official.Serial)
+}
+
+// sameLocalFields reports whether two rule set files agree on everything that
+// is neither the rules, the order nor the stamp.
+func sameLocalFields(a, b []byte) bool {
+	var x, y map[string]any
+	if yaml.Unmarshal(a, &x) != nil || yaml.Unmarshal(b, &y) != nil {
+		return false
 	}
-	// Never write a file that does not read back as the release it claims.
-	var check officialRulesView
-	if err := yaml.Unmarshal(out.Bytes(), &check); err != nil ||
-		officialContentSHA256(check.Content) != next.Official.ContentSHA256 ||
-		check.Official == nil || *check.Official != *next.Official ||
-		!slices.Equal(check.ProxyGroupOrder, order) {
-		return fmt.Errorf("upgrade managed default %s: the rewritten file does not read back as serial %d",
-			officialRulesFile, next.Official.Serial)
+	for _, key := range []string{"content", "proxy_group_order", "official"} {
+		delete(x, key)
+		delete(y, key)
 	}
-	// Rename into place: a crash must not leave half a rule set behind.
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("upgrade managed default %s: %w", officialRulesFile, err)
+	return reflect.DeepEqual(x, y)
+}
+
+// literalBlock renders `key: |` followed by text as a YAML literal block at the
+// top level of a document. It declines text a literal block cannot carry
+// unchanged; the caller reads the result back in any case.
+func literalBlock(key, text string) (string, bool) {
+	if text == "" || !strings.HasSuffix(text, "\n") || strings.HasSuffix(text, "\n\n") ||
+		strings.ContainsAny(text, "\r\t") || strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\n") {
+		return "", false
 	}
-	if err := os.Rename(tmp, target); err != nil {
-		return fmt.Errorf("upgrade managed default %s: %w", officialRulesFile, err)
+	var b strings.Builder
+	b.WriteString(key + ": |\n")
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if line != "" {
+			b.WriteString("  " + line)
+		}
+		b.WriteString("\n")
 	}
-	return nil
+	return b.String(), true
 }
 
 // mergeOfficialOrder returns the proxy_group_order after taking a release. An
 // order that is still an official one becomes the release's order. An order
 // the administrator arranged is kept: groups the release no longer has leave
 // it, and each group the release adds goes right after the group it follows in
-// the release's order.
+// the release's order. A file with sub-rules or rematch outbounds may list
+// groups of its own, so nothing is taken out of its order.
 func mergeOfficialOrder(have officialRulesView, release []string, stamped bool) []string {
 	digest := officialOrderSHA256(have.ProxyGroupOrder)
 	untouched := slices.Contains(historicalOfficialOrderSHA256s, digest)
@@ -229,7 +328,7 @@ func mergeOfficialOrder(have officialRulesView, release []string, stamped bool) 
 	}
 	var order []string
 	for _, group := range have.ProxyGroupOrder {
-		if slices.Contains(release, group) && !slices.Contains(order, group) {
+		if (slices.Contains(release, group) || have.ownsGroups()) && !slices.Contains(order, group) {
 			order = append(order, group)
 		}
 	}
@@ -264,8 +363,13 @@ func setMappingValue(mapping *yaml.Node, key string, value *yaml.Node) {
 	mapping.Content = slices.Insert(mapping.Content, at, name, value)
 }
 
-func literalNode(text string) *yaml.Node {
-	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.LiteralStyle, Value: text}
+func removeMappingKey(mapping *yaml.Node, key string) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			mapping.Content = slices.Delete(mapping.Content, i, i+2)
+			return
+		}
+	}
 }
 
 func stringSequenceNode(values []string) *yaml.Node {
