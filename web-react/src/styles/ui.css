@@ -244,6 +244,14 @@
     /* Geist stylistic sets, as in the reference project. */
     font-feature-settings: 'cv11', 'ss01';
   }
+  /* From md up the side column is fixed while the top bar scrolls with the document (sticky), so a
+     rubber-band pull past the top would drag the bar down and leave the column behind, their borders at
+     two heights. Phones have no fixed column and keep the bounce and pull-to-refresh. */
+  @media (width >= 48rem) {
+    html {
+      overscroll-behavior-y: none;
+    }
+  }
   body {
     @apply bg-background text-foreground;
   }

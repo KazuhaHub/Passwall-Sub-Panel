@@ -16,4 +16,10 @@ describe('the shell bar height token', () => {
     expect(read('./UserShell.tsx')).toContain('h-(--shell-bar-h)')
     expect(read('../../views/admin/accessControl/records/HitList.tsx')).toContain('var(--shell-bar-h')
   })
+
+  // The side column is fixed and the top bar scrolls with the document (sticky), so a rubber-band pull past the top
+  // would drag the bar and the page down while the column stayed put, leaving their borders at two heights.
+  it('keeps a wide page from bouncing past its ends, which would part the bar from the fixed side column', () => {
+    expect(read('../../styles/ui.css')).toMatch(/@media \(width >= 48rem\) \{\s*html\s*\{[^}]*overscroll-behavior-y:\s*none/)
+  })
 })
