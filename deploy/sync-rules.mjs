@@ -117,7 +117,19 @@ async function main() {
   }
   if (lock && index.serial === lock.serial) {
     if (index.sha256 !== lock.sha256) throw new Unusable(`release ${index.serial} changed after it was taken here`)
-    console.log(`rules ${lock.serial} are current`)
+    // The lock can be right while the rules beside it were edited by hand.
+    let held = null
+    try {
+      held = createHash('sha256').update(readFileSync(opt.rules)).digest('hex')
+    } catch {}
+    if (held === lock.sha256) {
+      console.log(`rules ${lock.serial} are current`)
+      return 0
+    }
+    if (opt.check) throw new Unusable(`the rules here are not release ${lock.serial} as published`)
+    writeFileSync(opt.rules + '.tmp', body)
+    renameSync(opt.rules + '.tmp', opt.rules)
+    console.log(`restored rules ${lock.serial} as published`)
     return 0
   }
   if (opt.check) {

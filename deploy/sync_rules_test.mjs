@@ -102,3 +102,30 @@ test('a release that cannot be read is "could not tell", not "current"', t => {
   rmSync(join(w.from, 'v1', 'index.json'))
   assert.equal(w.run('--check').status, 2)
 })
+
+test('a release that changed after it was taken is refused', t => {
+  const w = workspace(t)
+  release(w.from, 7, body(7))
+  assert.equal(w.run().status, 0)
+  release(w.from, 7, body(7) + '  # later\n')
+  assert.equal(w.run().status, 2)
+  assert.equal(w.run('--check').status, 2)
+  assert.equal(readFileSync(w.rules, 'utf8'), body(7))
+})
+
+test('--check with nothing taken yet reports the release, and writes nothing', t => {
+  const w = workspace(t)
+  release(w.from, 7, body(7))
+  assert.equal(w.run('--check').status, 1)
+  assert.throws(() => readFileSync(w.lock))
+})
+
+test('rules edited by hand are not "current": --check says so, a run restores them', t => {
+  const w = workspace(t)
+  release(w.from, 7, body(7))
+  assert.equal(w.run().status, 0)
+  writeFileSync(w.rules, body(7) + '  - DOMAIN,example.com,DIRECT\n')
+  assert.equal(w.run('--check').status, 2)
+  assert.equal(w.run().status, 0)
+  assert.equal(readFileSync(w.rules, 'utf8'), body(7))
+})
