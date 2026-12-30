@@ -231,7 +231,9 @@ func upgradeUnmodifiedAIGroupOrder(configDir string) error {
 // 🚀 节点选择) and moves the Hulu (United States) domains to it from 🌍 国外媒体 in
 // an untouched official ruleset. Hulu checks the region on every playback
 // request, so an administrator needs to pin it to a US exit apart from other
-// foreign media; with the default, nothing changes for anyone who does not.
+// foreign media. Hulu no longer follows a choice made in 🌍 国外媒体: where that
+// group was left on its default nothing changes, otherwise Hulu goes back to
+// 🚀 节点选择 until it is pinned in its own group.
 // hulu.jp is a separate service and stays where it was.
 func upgradeUnmodifiedHuluGroup(configDir string) error {
 	const relPath = "rulesets/default-rules.yaml"

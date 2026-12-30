@@ -15,8 +15,8 @@ var builtInRuleTargets = map[string]bool{
 	"PASS":        true,
 }
 
-// defaultProxyGroupOrder preserves the original project ordering when a rule
-// set does not declare a custom proxy_group_order. Groups that are not listed
+// defaultProxyGroupOrder is the project's ordering for a rule set that does
+// not declare a custom proxy_group_order. Groups that are not listed
 // here are prepended in their first-occurrence order from the main rules.
 var defaultProxyGroupOrder = []string{
 	"🚀 节点选择",
