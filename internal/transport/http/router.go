@@ -36,6 +36,7 @@ import (
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/node"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/nodehealth"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/nodemetrics"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/service/officialrules"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/passkey"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/reconcile"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/recovery"
@@ -731,6 +732,19 @@ func NewRouter(d Deps) stdhttp.Handler {
 		adminGroup.PUT("/rules/:slug", rules.Save)
 		adminGroup.DELETE("/rules/:slug", rules.Delete)
 		adminGroup.POST("/rules/:slug/reset", rules.Reset)
+
+		// The official rule set, updated without a new build. Status and
+		// preview are reads (a GET may ask the rules repository, it never
+		// writes the rule set); check and update are audited writes.
+		officialRulesConfig := officialrules.Config{ConfigDir: d.Cfg.ConfigDir, DataDir: d.Cfg.DataDir}
+		if d.Render != nil {
+			officialRulesConfig.Invalidate = d.Render.InvalidateAll
+		}
+		officialRules := handler.NewAdminOfficialRulesHandler(officialrules.New(officialRulesConfig))
+		staffGroup.GET("/rules/official/status", officialRules.Status)
+		adminGroup.GET("/rules/official/preview", officialRules.Preview)
+		adminGroup.POST("/rules/official/check", officialRules.Check)
+		adminGroup.POST("/rules/official/update", officialRules.Update)
 
 		templates := handler.NewAdminTemplatesHandler(d.Repos.Template, d.Cfg.ConfigDir, d.Repos.RuleSet)
 		staffGroup.GET("/templates", templates.List)

@@ -132,56 +132,190 @@ func (v officialRulesView) ownsGroups() bool {
 	return len(v.MihomoSubRules.Content) > 0 || len(v.MihomoRematchOutbounds.Content) > 0
 }
 
-func upgradeOfficialRulesTo(configDir string, release []byte) error {
+// OfficialRulesOutcome says what taking a release did, or would do, to the
+// installed rule set.
+type OfficialRulesOutcome string
+
+const (
+	// OfficialRulesUpdate: the installed rules are an older official release
+	// and the release replaces them.
+	OfficialRulesUpdate OfficialRulesOutcome = "update"
+	// OfficialRulesCurrent: the installed rules are this release.
+	OfficialRulesCurrent OfficialRulesOutcome = "current"
+	// OfficialRulesNewer: the installed rules are a later release.
+	OfficialRulesNewer OfficialRulesOutcome = "newer"
+	// OfficialRulesEdited: the rules were edited and belong to the
+	// administrator.
+	OfficialRulesEdited OfficialRulesOutcome = "edited"
+	// OfficialRulesBlocked: the rules are official, but taking the release
+	// would lose something or could not be written; Detail says what.
+	OfficialRulesBlocked OfficialRulesOutcome = "blocked"
+	// OfficialRulesUnreadable: the file is not a document this code handles.
+	OfficialRulesUnreadable OfficialRulesOutcome = "unreadable"
+)
+
+// OfficialRulesResult is the report of ApplyOfficialRules.
+type OfficialRulesResult struct {
+	Outcome OfficialRulesOutcome
+	// Written is true when the rule set file was replaced.
+	Written bool
+	// Detail explains a blocked outcome, in English, for a log or an
+	// administrator.
+	Detail string
+	// From and To are the installed and the offered serial. From is 0 for
+	// rules from before stamps and for edited rules.
+	From, To int
+	// What an update changes: rule lines only the release has, rule lines
+	// only the installed file has, and the same for groups of the order.
+	AddedRules, RemovedRules   int
+	AddedGroups, RemovedGroups []string
+}
+
+// InstalledOfficialRules describes the installed default rule set.
+type InstalledOfficialRules struct {
+	// Official is true while the rules are an official release, unedited.
+	Official bool
+	// Serial is that release; 0 for a release from before stamps.
+	Serial int
+}
+
+// InspectOfficialRules reads which official release, if any, the installed
+// default rule set is.
+func InspectOfficialRules(configDir string) InstalledOfficialRules {
+	installed, err := os.ReadFile(filepath.Join(configDir, officialRulesFile))
+	if err != nil {
+		return InstalledOfficialRules{}
+	}
+	var have officialRulesView
+	if yaml.Unmarshal(installed, &have) != nil || have.MihomoRules != "" {
+		return InstalledOfficialRules{}
+	}
+	digest := officialContentSHA256(have.Content)
+	switch {
+	case have.Official != nil && have.Official.ContentSHA256 == digest:
+		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial}
+	case slices.Contains(historicalOfficialContentSHA256s, digest):
+		return InstalledOfficialRules{Official: true}
+	}
+	return InstalledOfficialRules{}
+}
+
+// EmbeddedOfficialRules returns the release this build carries.
+func EmbeddedOfficialRules() []byte {
+	body, err := defaultsFS.ReadFile("files/" + officialRulesFile)
+	if err != nil {
+		panic("seed: embedded " + officialRulesFile + ": " + err.Error())
+	}
+	return body
+}
+
+// EmbeddedOfficialRulesSerial returns the serial of the release this build
+// carries.
+func EmbeddedOfficialRulesSerial() int {
+	stamp, err := OfficialRulesSerial(EmbeddedOfficialRules())
+	if err != nil {
+		panic("seed: embedded " + officialRulesFile + ": " + err.Error())
+	}
+	return stamp
+}
+
+// OfficialRulesSerial returns the serial a release file carries, after
+// checking that its stamp matches its rules and its order.
+func OfficialRulesSerial(release []byte) (int, error) {
+	next, err := parseOfficialRelease(release)
+	if err != nil {
+		return 0, err
+	}
+	return next.Official.Serial, nil
+}
+
+func parseOfficialRelease(release []byte) (officialRulesView, error) {
 	var next officialRulesView
 	if err := yaml.Unmarshal(release, &next); err != nil {
-		return fmt.Errorf("parse official rules: %w", err)
+		return next, fmt.Errorf("parse official rules: %w", err)
 	}
 	if next.Official == nil ||
 		next.Official.ContentSHA256 != officialContentSHA256(next.Content) ||
 		next.Official.OrderSHA256 != officialOrderSHA256(next.ProxyGroupOrder) {
-		return fmt.Errorf("official rules carry no stamp that matches them")
+		return next, fmt.Errorf("official rules carry no stamp that matches them")
 	}
+	return next, nil
+}
+
+// upgradeOfficialRulesTo is ApplyOfficialRules for the start of the panel:
+// whatever keeps the rules as they are is logged, never returned.
+func upgradeOfficialRulesTo(configDir string, release []byte) error {
+	result, err := ApplyOfficialRules(configDir, release, false)
+	if err != nil {
+		return err
+	}
+	if result.Detail != "" {
+		skipOfficialRules("%s", result.Detail)
+	}
+	return nil
+}
+
+// ApplyOfficialRules takes a release into the installed default rule set when
+// its rules are still an official release older than this one. With dryRun it
+// reports what would happen and writes nothing.
+//
+// The error is about the release (it does not parse, or does not match its
+// own stamp) or about reading the installed file at all. Everything that is a
+// state of the installation is an outcome.
+func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
+	next, err := parseOfficialRelease(release)
+	if err != nil {
+		return OfficialRulesResult{}, err
+	}
+	result := OfficialRulesResult{To: next.Official.Serial}
 
 	target := filepath.Join(configDir, officialRulesFile)
 	installed, err := os.ReadFile(target)
 	if err != nil {
-		return fmt.Errorf("read managed default %s: %w", officialRulesFile, err)
+		return result, fmt.Errorf("read managed default %s: %w", officialRulesFile, err)
 	}
 	if bytes.Equal(installed, release) {
-		return nil
+		result.Outcome, result.From = OfficialRulesCurrent, next.Official.Serial
+		return result, nil
 	}
 	var root yaml.Node
 	var have officialRulesView
-	if yaml.Unmarshal(installed, &root) != nil || yaml.Unmarshal(installed, &have) != nil {
-		return nil // not a document this upgrade understands: leave it alone
-	}
-	if len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode || have.MihomoRules != "" {
-		return nil
+	if yaml.Unmarshal(installed, &root) != nil || yaml.Unmarshal(installed, &have) != nil ||
+		len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode || have.MihomoRules != "" {
+		// Not a document this upgrade understands: leave it alone.
+		result.Outcome = OfficialRulesUnreadable
+		return result, nil
 	}
 	doc := root.Content[0]
 
 	// Which release, if any, are the installed rules?
 	contentDigest := officialContentSHA256(have.Content)
 	stamped := have.Official != nil && have.Official.ContentSHA256 == contentDigest
+	if stamped {
+		result.From = have.Official.Serial
+	}
 	switch {
 	case stamped && have.Official.Serial > next.Official.Serial:
-		return nil // newer than this build's release
+		result.Outcome = OfficialRulesNewer
+		return result, nil
 	case stamped && have.Official.Serial == next.Official.Serial:
+		result.Outcome = OfficialRulesCurrent
 		if contentDigest != next.Official.ContentSHA256 {
 			// Two bodies under one serial: a release that forgot to raise
 			// it. Not for this code to settle.
-			skipOfficialRules("its rules carry serial %d with a different body than this build's", next.Official.Serial)
+			result.Detail = fmt.Sprintf("its rules carry serial %d with a different body than the release offered", next.Official.Serial)
 		}
-		return nil // this release already
+		return result, nil
 	case stamped:
 		// An older release, named by its stamp.
 	case contentDigest == next.Official.ContentSHA256:
 		// This release, saved by a build that did not keep the stamp.
+		result.From = next.Official.Serial
 	case slices.Contains(historicalOfficialContentSHA256s, contentDigest):
 		// A release from before stamps.
 	default:
-		return nil // edited rules belong to the administrator
+		result.Outcome = OfficialRulesEdited // edited rules belong to the administrator
+		return result, nil
 	}
 
 	// Members and options kept for a group the release no longer has would be
@@ -195,30 +329,74 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 	for _, settings := range []map[string]yaml.Node{have.ProxyGroupMembers, have.ProxyGroupOptions} {
 		for group := range settings {
 			if !slices.Contains(known, group) {
-				skipOfficialRules("it keeps members or options for %q, a group the new official rules do not have", group)
-				return nil
+				result.Outcome = OfficialRulesBlocked
+				result.Detail = fmt.Sprintf("it keeps members or options for %q, a group the new official rules do not have", group)
+				return result, nil
 			}
 		}
 	}
 
 	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
+	result.AddedRules, result.RemovedRules = diffRuleLines(have.Content, next.Content)
+	for _, group := range order {
+		if !slices.Contains(have.ProxyGroupOrder, group) {
+			result.AddedGroups = append(result.AddedGroups, group)
+		}
+	}
+	for _, group := range have.ProxyGroupOrder {
+		if !slices.Contains(order, group) {
+			result.RemovedGroups = append(result.RemovedGroups, group)
+		}
+	}
+	blocked := func(err error) (OfficialRulesResult, error) {
+		result.Outcome, result.Detail = OfficialRulesBlocked, err.Error()
+		return result, nil
+	}
 	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
 	if err != nil {
-		skipOfficialRules("%v", err)
-		return nil
+		return blocked(err)
+	}
+	result.Outcome = OfficialRulesUpdate
+	if dryRun {
+		return result, nil
 	}
 	// Rename into place: a crash must not leave half a rule set behind.
 	tmp := target + ".tmp"
 	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		skipOfficialRules("%v", err)
-		return nil
+		return blocked(err)
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.Remove(tmp)
-		skipOfficialRules("%v", err)
-		return nil
+		return blocked(err)
 	}
-	return nil
+	result.Written = true
+	return result, nil
+}
+
+// diffRuleLines counts the rule lines only the new body has and those only
+// the old body has. Comments and blank lines are not rules.
+func diffRuleLines(old, new string) (added, removed int) {
+	lines := func(body string) map[string]int {
+		out := map[string]int{}
+		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "- ") {
+				out[line]++
+			}
+		}
+		return out
+	}
+	was, is := lines(old), lines(new)
+	for line, n := range is {
+		if n > was[line] {
+			added += n - was[line]
+		}
+	}
+	for line, n := range was {
+		if n > is[line] {
+			removed += n - is[line]
+		}
+	}
+	return added, removed
 }
 
 func skipOfficialRules(format string, args ...any) {

@@ -488,3 +488,100 @@ func TestEmbeddedRulesAreThePublishedRelease(t *testing.T) {
 		t.Fatalf("the embedded rules carry stamp %+v, rules.lock.json says serial %d", doc.Official, lock.Serial)
 	}
 }
+
+// ApplyOfficialRules is the same upgrade for a release that did not come with
+// the binary. It says what it did, and a dry run says it without writing.
+func TestApplyOfficialRulesReportsWhatItDid(t *testing.T) {
+	newer, want := newerOfficialRules(t)
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	local := embedded
+	local.DirectSubscriptionDomain = true
+	before := resaved(t, local)
+	dir := writeOfficialRules(t, before)
+
+	got, err := ApplyOfficialRules(dir, newer, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Outcome != OfficialRulesUpdate || got.Written || got.From != embedded.Official.Serial || got.To != want.Official.Serial {
+		t.Fatalf("dry run = %+v", got)
+	}
+	if got.AddedRules != 1 || got.RemovedRules != 0 || !slices.Equal(got.AddedGroups, []string{"🧪 新增分组 Added"}) || len(got.RemovedGroups) != 0 {
+		t.Fatalf("dry run summary = %+v", got)
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+		t.Fatal("a dry run wrote the rule set")
+	}
+
+	got, err = ApplyOfficialRules(dir, newer, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Outcome != OfficialRulesUpdate || !got.Written {
+		t.Fatalf("apply = %+v", got)
+	}
+	if _, after := readOfficialRules(t, dir); after.Content != want.Content || !after.DirectSubscriptionDomain {
+		t.Fatal("the release was not applied over the local settings")
+	}
+	if got, _ := ApplyOfficialRules(dir, newer, false); got.Outcome != OfficialRulesCurrent || got.Written {
+		t.Fatalf("second apply = %+v", got)
+	}
+	if got, _ := ApplyOfficialRules(dir, embeddedOfficialRules(t), false); got.Outcome != OfficialRulesNewer || got.Written {
+		t.Fatalf("older release = %+v", got)
+	}
+}
+
+func TestApplyOfficialRulesNamesWhyItDidNot(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+
+	edited := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + edited.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	if got, err := ApplyOfficialRules(dir, newer, false); err != nil || got.Outcome != OfficialRulesEdited || got.Written {
+		t.Fatalf("edited rules = %+v, %v", got, err)
+	}
+
+	orphan := parseOfficialRules(t, embeddedOfficialRules(t))
+	orphan.ProxyGroupMembers = map[string]any{"🗑 不存在 Gone": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	dir = writeOfficialRules(t, resaved(t, orphan))
+	if got, err := ApplyOfficialRules(dir, newer, true); err != nil || got.Outcome != OfficialRulesBlocked || !strings.Contains(got.Detail, "🗑 不存在 Gone") {
+		t.Fatalf("orphan settings = %+v, %v", got, err)
+	}
+
+	// A release that does not match its own stamp is the caller's error, not
+	// a state of the installation.
+	broken := []byte(strings.Replace(string(newer), "added.example", "other.example", 1))
+	dir = writeOfficialRules(t, embeddedOfficialRules(t))
+	if _, err := ApplyOfficialRules(dir, broken, false); err == nil {
+		t.Fatal("a release that does not match its stamp was accepted")
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, embeddedOfficialRules(t)) {
+		t.Fatal("a refused release changed the rule set")
+	}
+}
+
+func TestInspectOfficialRules(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	dir := writeOfficialRules(t, embeddedOfficialRules(t))
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial {
+		t.Fatalf("pristine = %+v", got)
+	}
+	if EmbeddedOfficialRulesSerial() != embedded.Official.Serial {
+		t.Fatalf("embedded serial = %d", EmbeddedOfficialRulesSerial())
+	}
+
+	edited := embedded
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + edited.Content
+	dir = writeOfficialRules(t, resaved(t, edited))
+	if got := InspectOfficialRules(dir); got.Official {
+		t.Fatalf("edited = %+v", got)
+	}
+
+	// Rules from before stamps are official, of a release older than any serial.
+	old := parseOfficialRules(t, lastRulesMaintainedHere(t))
+	old.Official = nil
+	dir = writeOfficialRules(t, resaved(t, old))
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != 0 {
+		t.Fatalf("stampless = %+v", got)
+	}
+}
