@@ -245,3 +245,40 @@ describe('adding and deleting at the end of a CRLF list with no final newline', 
     expect(text(removeLine(D(crlf), 0))).toBe('- DOMAIN,b.example,X')
   })
 })
+
+describe('the own-rules block stays whole under the group operations', () => {
+  const OPEN = '# >>> 自有规则 own rules：kept'
+  const CLOSE = '# <<< 自有规则 own rules'
+  const official = ['- DOMAIN,a.example,DIRECT', '- DOMAIN,b.example,X', '- MATCH,X', ''].join('\n')
+  const withBlock = (own: string[]) => [OPEN, ...own, CLOSE].join('\n') + '\n' + official
+  /** What the panel reads as "official": the two marker lines in place and the text below them untouched. */
+  const split = (text: string) => {
+    const lines = text.split('\n')
+    const close = lines.indexOf(CLOSE)
+    return { ok: lines[0] === OPEN && close > 0 && lines.slice(close + 1).join('\n') === official, own: lines.slice(1, close) }
+  }
+  const start = parseDoc(withBlock(['# why', '- DOMAIN,mine.example,Mine', '- DOMAIN,d.example,DIRECT']))
+  const blocks = buildBlocks(start)
+
+  it('a group added before the first official one lands inside the block', () => {
+    const out = split(serializeDoc(newBlock(start, blocks, 2, 'New', [{ type: 'DOMAIN', value: 'n.example' }])))
+    expect(out.ok).toBe(true)
+    expect(out.own).toEqual(['# why', '- DOMAIN,mine.example,Mine', '- DOMAIN,d.example,DIRECT', '- DOMAIN,n.example,New'])
+  })
+
+  it('deleting, moving or annotating own groups leaves both lines in place', () => {
+    expect(split(serializeDoc(deleteBlock(start, blocks[0]))).ok).toBe(true)
+    expect(split(serializeDoc(deleteBlock(deleteBlock(start, blocks[1]), buildBlocks(deleteBlock(start, blocks[1]))[0]))).ok).toBe(true)
+    expect(split(serializeDoc(moveBlock(start, blocks, 0, 2))).ok).toBe(true)
+    expect(split(serializeDoc(moveBlock(start, blocks, 1, 0))).ok).toBe(true)
+    expect(split(serializeDoc(setNote(start, blocks[1], 'note'))).ok).toBe(true)
+    // A note on the first official group changes the official text, but not the closing line.
+    expect(serializeDoc(setNote(start, blocks[2], 'note')).split('\n')).toContain(CLOSE)
+  })
+
+  it('does not merge an own group with the official group below it', () => {
+    expect(blocks[1].target).toBe(blocks[2].target)
+    expect(mergePreview(start, blocks, 1).ok).toBe(false)
+    expect(mergeBlocks(start, blocks, 1)).toBe(start)
+  })
+})

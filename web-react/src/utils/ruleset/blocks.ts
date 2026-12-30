@@ -27,6 +27,15 @@ export interface Block {
   fallback: boolean
 }
 
+/**
+ * The two comment lines around the block of the administrator's own rules, which sits above the official ones
+ * (internal/seed). They belong to no group: whatever is done to the groups beside them, they stay where they are.
+ */
+const OWN_RULES_MARKER = /^\s*# (>>>|<<<) 自有规则 own rules/
+const OWN_RULES_CLOSE = /^\s*# <<< 自有规则 own rules/
+export const isOwnRulesMarker = (raw: string) => OWN_RULES_MARKER.test(raw)
+export const isOwnRulesClose = (raw: string) => OWN_RULES_CLOSE.test(raw)
+
 export function buildBlocks(doc: Doc): Block[] {
   const { lines } = doc
   const blocks: Block[] = []
@@ -41,9 +50,11 @@ export function buildBlocks(doc: Doc): Block[] {
         if (lines[j].rule!.type.toUpperCase() === 'MATCH') fallback = true
         j++
       }
-      // The note: comment lines directly above, with nothing between them and the first rule.
+      // The note: comment lines directly above, with nothing between them and the first rule. The lines around the
+      // own-rules block are not a note.
       let start = i
-      while (start > 0 && lines[start - 1].kind === 'comment' && (blocks.length === 0 || start - 1 >= blocks[blocks.length - 1].end)) start--
+      while (start > 0 && lines[start - 1].kind === 'comment' && !isOwnRulesMarker(lines[start - 1].raw)
+        && (blocks.length === 0 || start - 1 >= blocks[blocks.length - 1].end)) start--
       blocks.push({ kind: target === '' ? 'notarget' : 'rules', index: blocks.length, target, start, ruleStart: i, end: j, count: j - i, fallback })
       i = j
     } else if (line.kind === 'text') {

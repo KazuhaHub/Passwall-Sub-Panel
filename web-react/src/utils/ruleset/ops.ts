@@ -1,4 +1,4 @@
-import type { Block } from './blocks'
+import { isOwnRulesClose, isOwnRulesMarker, type Block } from './blocks'
 import { canWriteField } from './scalar'
 import { isGoSpace, normalizeTarget, quoteLike } from './target'
 import { listIndent, makeDoc, scanRule, targetIndex, type Doc, type Line, type Span } from './parse'
@@ -218,7 +218,12 @@ const span = (from: number, to: number) => Array.from({ length: to - from }, (_,
 
 /** Where a block inserted "before group k" lands: before that group (its note first), or after the last one. */
 function slot(doc: Doc, blocks: readonly Block[], before: number): number {
-  if (before < blocks.length) return blocks[before].start
+  if (before < blocks.length) {
+    // Before the first official group is the end of the own-rules block: above the line that closes it, so the
+    // official rules below stay as published.
+    const at = blocks[before].start
+    return at > 0 && isOwnRulesClose(doc.lines[at - 1].raw) ? at - 1 : at
+  }
   return blocks.length > 0 ? blocks[blocks.length - 1].end : doc.lines.length
 }
 
@@ -278,7 +283,8 @@ export function mergePreview(doc: Doc, blocks: readonly Block[], i: number): { o
   const b = blocks[i + 1]
   if (!a || !b || a.kind !== 'rules' || b.kind !== 'rules' || a.target !== b.target) return { ok: false, lines: [] }
   const between = doc.lines.slice(a.end, b.ruleStart)
-  if (between.some(l => l.kind !== 'comment' && l.kind !== 'blank')) return { ok: false, lines: [] }
+  // The lines around the own-rules block are never merged away: own and official groups stay apart.
+  if (between.some(l => (l.kind !== 'comment' && l.kind !== 'blank') || isOwnRulesMarker(l.raw))) return { ok: false, lines: [] }
   return { ok: true, lines: between.map(l => l.raw.replace(/\r$/, '')).filter(l => l.trim() !== '') }
 }
 

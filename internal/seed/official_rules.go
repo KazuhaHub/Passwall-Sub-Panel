@@ -3,6 +3,7 @@ package seed
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -173,9 +174,14 @@ type OfficialRulesResult struct {
 	AddedGroups, RemovedGroups []string
 	// ReplacesEdited is true when the installed rules were edited and the
 	// caller asked for them to be replaced all the same
-	// (ReplaceWithOfficialRules): the removed lines are then the
-	// administrator's own, and RemovedRuleLines lists the first of them.
+	// (ReplaceWithOfficialRules). The rule lines the release does not have
+	// are the administrator's own: they move into the own-rules block above
+	// the official rules, and KeptRuleLines lists the first of them.
+	// A catch-all among them (MATCH) cannot move up, where it would take
+	// every connection: it is removed, and RemovedRuleLines lists such lines.
 	ReplacesEdited   bool
+	KeptRules        int
+	KeptRuleLines    []string
 	RemovedRuleLines []string
 	// InstalledSHA256 is the digest of the rule set file this result is
 	// about. A preview hands it to the write that follows
@@ -200,9 +206,283 @@ type OfficialRulesOptions struct {
 	Check func(before, after []byte) error
 }
 
-// maxRemovedRuleLines bounds RemovedRuleLines: enough to recognise what goes,
-// not a second copy of the rule set.
-const maxRemovedRuleLines = 200
+// maxKeptRuleLines bounds KeptRuleLines: enough to recognise what moves, not
+// a second copy of the rule set. The block itself takes every line.
+const maxKeptRuleLines = 200
+
+// The own-rules block: lines at the very top of the rule body, between these
+// two comment lines, are the administrator's. Rules are first-match, so they
+// are matched before the official rules below, and may target groups of their
+// own. An official release never contains the block; what a release is
+// compared with, and what an update replaces, is the body below it.
+const (
+	ownRulesBeginPrefix = "# >>> 自有规则 own rules"
+	ownRulesEndPrefix   = "# <<< 自有规则 own rules"
+	ownRulesBegin       = ownRulesBeginPrefix + "：官方更新时保留，并先于下面的官方规则匹配。Kept across official updates; matched before the official rules below."
+	ownRulesEnd         = ownRulesEndPrefix
+)
+
+// splitOwnRules cuts a rule body into the own-rules block (through the line
+// that closes it) and the body below. A body that does not open with the
+// block, or never closes it, has none.
+func splitOwnRules(content string) (own, official string) {
+	first, _, _ := strings.Cut(content, "\n")
+	if !strings.HasPrefix(strings.TrimSpace(first), ownRulesBeginPrefix) {
+		return "", content
+	}
+	at := 0
+	for at < len(content) {
+		end := strings.IndexByte(content[at:], '\n')
+		line, next := content[at:], len(content)
+		if end >= 0 {
+			line, next = content[at:at+end], at+end+1
+		}
+		if at > 0 && strings.HasPrefix(strings.TrimSpace(line), ownRulesEndPrefix) {
+			own = content[:next]
+			if !strings.HasSuffix(own, "\n") {
+				own += "\n" // the block ends the body: what follows starts a line
+			}
+			return own, content[next:]
+		}
+		at = next
+	}
+	return "", content
+}
+
+// ruleItem is one rule of a rule body: the line it is written on and what it
+// says. The body is a YAML list, so the value is the item's scalar, without
+// quotes or a trailing comment.
+type ruleItem struct {
+	line  int // index into the body's lines
+	raw   string
+	value string
+}
+
+// ruleItems reads a rule body as the YAML list it is. ok is false when the
+// body is not a list of one-line scalars, each on a line of its own (a folded
+// or continued rule, a flow list): such a body cannot be taken apart line by
+// line.
+func ruleItems(body string) (items []ruleItem, ok bool) {
+	if strings.TrimSpace(body) == "" {
+		return nil, true
+	}
+	var root yaml.Node
+	if yaml.Unmarshal([]byte(body), &root) != nil || len(root.Content) > 1 {
+		return nil, false
+	}
+	if len(root.Content) == 0 {
+		// Nothing but comments: no rules, which is fine.
+		for _, line := range strings.Split(body, "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				return nil, false
+			}
+		}
+		return nil, true
+	}
+	seq := root.Content[0]
+	if seq.Kind != yaml.SequenceNode || seq.Style&yaml.FlowStyle != 0 {
+		return nil, false
+	}
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	taken := map[int]bool{}
+	for _, node := range seq.Content {
+		at := node.Line - 1
+		if node.Kind != yaml.ScalarNode || node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 || node.Alias != nil ||
+			strings.Contains(node.Value, "\n") || at < 0 || at >= len(lines) || taken[at] ||
+			!strings.HasPrefix(strings.TrimSpace(lines[at]), "-") {
+			return nil, false
+		}
+		taken[at] = true
+		items = append(items, ruleItem{line: at, raw: strings.TrimSpace(lines[at]), value: strings.TrimSpace(node.Value)})
+	}
+	// Whatever else is there must be blank or a comment; a rule continued on
+	// a second line is neither.
+	for i, line := range lines {
+		if line = strings.TrimSpace(line); !taken[i] && line != "" && !strings.HasPrefix(line, "#") {
+			return nil, false
+		}
+	}
+	return items, true
+}
+
+// ruleFields splits a rule's value at its top-level commas: the payload of a
+// logical rule keeps its own commas inside parentheses.
+func ruleFields(value string) []string {
+	var fields []string
+	depth, start := 0, 0
+	for i, r := range value {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth <= 0 {
+				fields = append(fields, strings.TrimSpace(value[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(fields, strings.TrimSpace(value[start:]))
+}
+
+// ownRuleTargets returns every field after the first of the block's rules: a
+// superset of the groups they target, which is all its callers need (a group
+// named here is not the release's to remove).
+func ownRuleTargets(own string) map[string]bool {
+	out := map[string]bool{}
+	items, _ := ruleItems(own)
+	for _, item := range items {
+		for i, field := range ruleFields(item.value) {
+			if i > 0 {
+				out[field] = true
+			}
+		}
+	}
+	return out
+}
+
+func countRuleLines(body string) int {
+	items, _ := ruleItems(body)
+	return len(items)
+}
+
+//go:embed official_rules_withdrawn.txt
+var withdrawnOfficialRulesText string
+
+// withdrawnOfficialRules is the set of rules official releases once had and
+// the embedded release no longer has. In edited rules such a line is an old
+// official one, not the administrator's own.
+var withdrawnOfficialRules = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(withdrawnOfficialRulesText, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			out[line] = true
+		}
+	}
+	return out
+})
+
+var embeddedOfficialRuleValues = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	var doc officialRulesView
+	if yaml.Unmarshal(EmbeddedOfficialRules(), &doc) == nil {
+		items, _ := ruleItems(doc.Content)
+		for _, item := range items {
+			out[item.value] = true
+		}
+	}
+	return out
+})
+
+// ownLines is what putting official rules back makes of edited rules.
+type ownLines struct {
+	text    string   // for the own-rules block: the kept lines, each with its comment
+	kept    []string // the administrator's own lines, in their order
+	dropped []string // own lines that cannot move to the top
+	old     int      // lines of past official releases, which the release replaces
+}
+
+// ownLinesOf sorts the rules of an edited body that the release does not
+// have. A line past releases had is an old official line and goes; with
+// exact set, the body was edited from this very release, so no line of it can
+// be a leftover and that test is not made. Anything else is the
+// administrator's own and is kept, with the comment directly above it when
+// that is not the release's; a catch-all among them is dropped, since above
+// the official rules it would take every connection. ok is false when the
+// body cannot be taken apart line by line.
+func ownLinesOf(edited, release string, exact bool) (out ownLines, ok bool) {
+	items, ok := ruleItems(edited)
+	if !ok {
+		return out, false
+	}
+	theirs, _ := ruleItems(release)
+	left := map[string]int{}
+	for _, item := range theirs {
+		left[item.value]++
+	}
+	releaseComments := map[string]bool{}
+	for _, line := range strings.Split(strings.ReplaceAll(release, "\r\n", "\n"), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
+			releaseComments[line] = true
+		}
+	}
+	if exact {
+		// The stamp says the body was edited from this release. A body that
+		// both lacks lines of the release and holds lines older releases
+		// had says otherwise: it is an older release under a newer stamp (a
+		// draft saved over an update), and its old lines are not own lines.
+		seen, leftover := map[string]int{}, false
+		for _, item := range items {
+			seen[item.value]++
+			leftover = leftover || (left[item.value] == 0 && withdrawnOfficialRules()[item.value])
+		}
+		if leftover {
+			for value, n := range left {
+				if seen[value] < n {
+					exact = false
+					break
+				}
+			}
+		}
+	}
+	lines := strings.Split(strings.ReplaceAll(edited, "\r\n", "\n"), "\n")
+	var b strings.Builder
+	for _, item := range items {
+		switch {
+		case left[item.value] > 0:
+			left[item.value]--
+		case !exact && (embeddedOfficialRuleValues()[item.value] || withdrawnOfficialRules()[item.value]):
+			out.old++
+		case isCatchAllRule(item.value):
+			out.dropped = append(out.dropped, item.raw)
+		default:
+			first := item.line
+			for first > 0 {
+				above := strings.TrimSpace(lines[first-1])
+				if !strings.HasPrefix(above, "#") || releaseComments[above] ||
+					strings.HasPrefix(above, ownRulesBeginPrefix) || strings.HasPrefix(above, ownRulesEndPrefix) {
+					break
+				}
+				first--
+			}
+			for _, comment := range lines[first:item.line] {
+				b.WriteString(strings.TrimSpace(comment) + "\n")
+			}
+			b.WriteString(item.raw + "\n")
+			out.kept = append(out.kept, item.raw)
+		}
+	}
+	out.text = b.String()
+	return out, true
+}
+
+// isCatchAllRule reports whether a rule matches every connection, or every
+// address of a family.
+func isCatchAllRule(value string) bool {
+	fields := ruleFields(value)
+	switch strings.ToUpper(fields[0]) {
+	case "MATCH", "FINAL":
+		return true
+	case "IP-CIDR", "IP-CIDR6", "SRC-IP-CIDR":
+		return len(fields) > 1 && strings.HasSuffix(fields[1], "/0")
+	}
+	return false
+}
+
+// withOwnLines returns the own-rules block with text added at its end,
+// opening one when there is none.
+func withOwnLines(own, text string) string {
+	if text == "" {
+		return own
+	}
+	if own == "" {
+		return ownRulesBegin + "\n" + text + ownRulesEnd + "\n"
+	}
+	body := strings.TrimRight(own, "\r\n")
+	at := strings.LastIndexByte(body, '\n') + 1 // the closing line
+	return body[:at] + text + body[at:] + "\n"
+}
 
 // InstalledOfficialRules describes the installed default rule set.
 type InstalledOfficialRules struct {
@@ -210,6 +490,8 @@ type InstalledOfficialRules struct {
 	Official bool
 	// Serial is that release; 0 for a release from before stamps.
 	Serial int
+	// OwnRules counts the rule lines of the own-rules block above them.
+	OwnRules int
 }
 
 // InspectOfficialRules reads which official release, if any, the installed
@@ -223,14 +505,15 @@ func InspectOfficialRules(configDir string) InstalledOfficialRules {
 	if yaml.Unmarshal(installed, &have) != nil || have.MihomoRules != "" {
 		return InstalledOfficialRules{}
 	}
-	digest := officialContentSHA256(have.Content)
+	own, official := splitOwnRules(have.Content)
+	digest, n := officialContentSHA256(official), countRuleLines(own)
 	switch {
 	case have.Official != nil && have.Official.ContentSHA256 == digest:
-		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial}
+		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial, OwnRules: n}
 	case digest == embeddedOfficialStamp().ContentSHA256:
-		return InstalledOfficialRules{Official: true, Serial: embeddedOfficialStamp().Serial}
+		return InstalledOfficialRules{Official: true, Serial: embeddedOfficialStamp().Serial, OwnRules: n}
 	case slices.Contains(historicalOfficialContentSHA256s, digest):
-		return InstalledOfficialRules{Official: true}
+		return InstalledOfficialRules{Official: true, OwnRules: n}
 	}
 	return InstalledOfficialRules{}
 }
@@ -355,7 +638,10 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 	doc := root.Content[0]
 
 	// Which release, if any, are the installed rules?
-	contentDigest := officialContentSHA256(have.Content)
+	// The own-rules block is the administrator's; the release is compared
+	// with, and replaces, the body below it.
+	own, installedRules := splitOwnRules(have.Content)
+	contentDigest := officialContentSHA256(installedRules)
 	stamped := have.Official != nil && have.Official.ContentSHA256 == contentDigest
 	if stamped {
 		result.From = have.Official.Serial
@@ -391,6 +677,12 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		result.Outcome = OfficialRulesBlocked
 		result.Detail = "it has Mihomo sub-rules or rematch outbounds, which belong with rules of its own"
 		return result, nil
+	case have.Official != nil && have.Official.Serial > next.Official.Serial:
+		// Which of its lines are official is known only up to the release
+		// offered; the newer one's would all pass for the administrator's.
+		result.Outcome = OfficialRulesBlocked
+		result.Detail = fmt.Sprintf("its rules were edited from release %d, newer than release %d offered here", have.Official.Serial, next.Official.Serial)
+		return result, nil
 	default:
 		result.ReplacesEdited = true
 	}
@@ -399,9 +691,44 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 	// dropped silently by the next save from the panel. Stop instead. A file
 	// with sub-rules or rematch outbounds may define groups of its own; those
 	// it lists in its order are its own and stay.
+	var sorted ownLines
+	if result.ReplacesEdited {
+		// The administrator's own lines go on being matched first, from the
+		// block.
+		var ok bool
+		// The panel carries the stamp through a save, so edited rules can
+		// still name the release they were edited from.
+		exact := have.Official != nil && have.Official.ContentSHA256 == next.Official.ContentSHA256
+		if sorted, ok = ownLinesOf(installedRules, next.Content, exact); !ok {
+			result.Outcome = OfficialRulesBlocked
+			result.Detail = "its rules are not written one to a line, so the lines of your own cannot be told apart and kept"
+			return result, nil
+		}
+		own = withOwnLines(own, sorted.text)
+		result.KeptRules = len(sorted.kept)
+		result.KeptRuleLines = sorted.kept[:min(len(sorted.kept), maxKeptRuleLines)]
+		result.RemovedRuleLines = sorted.dropped[:min(len(sorted.dropped), maxKeptRuleLines)]
+	}
+	if own != "" {
+		// The block and the release must read as one list, the block's rules
+		// and then the release's: a block indented unlike the release, or
+		// with a rule over several lines, would not.
+		mine, okMine := ruleItems(own)
+		theirs, okTheirs := ruleItems(next.Content)
+		joined, okJoined := ruleItems(strings.TrimRight(own, "\r\n") + "\n" + next.Content)
+		if !okMine || !okTheirs || !okJoined || len(joined) != len(mine)+len(theirs) {
+			result.Outcome = OfficialRulesBlocked
+			result.Detail = "its own-rules block and the official rules do not read as one list (check the block's indentation, one rule to a line)"
+			return result, nil
+		}
+	}
+	ownTargets := ownRuleTargets(own)
 	known := slices.Clone(next.ProxyGroupOrder)
 	if have.ownsGroups() {
 		known = append(known, have.ProxyGroupOrder...)
+	}
+	for group := range ownTargets {
+		known = append(known, group)
 	}
 	for _, settings := range []map[string]yaml.Node{have.ProxyGroupMembers, have.ProxyGroupOptions} {
 		for group := range settings {
@@ -413,10 +740,11 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		}
 	}
 
-	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
-	result.AddedRules, result.RemovedRules = diffRuleLines(have.Content, next.Content)
+	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped, ownTargets)
+	result.AddedRules, result.RemovedRules = diffRuleLines(installedRules, next.Content)
 	if result.ReplacesEdited {
-		result.RemovedRuleLines = removedRuleLines(have.Content, next.Content, maxRemovedRuleLines)
+		// Kept lines moved; what left is old official lines and catch-alls.
+		result.RemovedRules = sorted.old + len(sorted.dropped)
 	}
 	for _, group := range order {
 		if !slices.Contains(have.ProxyGroupOrder, group) {
@@ -432,7 +760,7 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		result.Outcome, result.Detail = OfficialRulesBlocked, err.Error()
 		return result, nil
 	}
-	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
+	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order, own)
 	if err != nil {
 		return blocked(err)
 	}
@@ -484,29 +812,6 @@ func diffRuleLines(old, new string) (added, removed int) {
 	return added, removed
 }
 
-// removedRuleLines lists, in their order, up to limit rule lines of old that
-// new does not have.
-func removedRuleLines(old, new string, limit int) []string {
-	left := map[string]int{}
-	rules := func(body string, each func(line string)) {
-		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-			if line = strings.TrimSpace(line); strings.HasPrefix(line, "- ") {
-				each(line)
-			}
-		}
-	}
-	rules(new, func(line string) { left[line]++ })
-	var out []string
-	rules(old, func(line string) {
-		if left[line] > 0 {
-			left[line]--
-		} else if len(out) < limit {
-			out = append(out, line)
-		}
-	})
-	return out
-}
-
 func skipOfficialRules(format string, args ...any) {
 	applog.Warn("seed: " + officialRulesFile + " was not upgraded to the new official rules: " + fmt.Sprintf(format, args...))
 }
@@ -514,8 +819,12 @@ func skipOfficialRules(format string, args ...any) {
 // rewriteOfficialRules returns the file to write: the release itself when the
 // installed file holds nothing of its own, otherwise the installed document
 // with the rules, the order and the stamp replaced.
-func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have, next officialRulesView, order []string) ([]byte, error) {
-	if slices.Equal(order, next.ProxyGroupOrder) && sameLocalFields(installed, release) {
+func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have, next officialRulesView, order []string, own string) ([]byte, error) {
+	if own != "" && !strings.HasSuffix(own, "\n") {
+		own += "\n"
+	}
+	content := own + next.Content
+	if own == "" && slices.Equal(order, next.ProxyGroupOrder) && sameLocalFields(installed, release) {
 		// Byte-identical to the release: its comments and layout are kept, as
 		// the whole-file upgrade always did for an untouched installation.
 		return release, nil
@@ -537,7 +846,7 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 		enc := yaml.NewEncoder(&out)
 		enc.SetIndent(2)
 		if !literal {
-			setMappingValue(doc, "content", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: next.Content})
+			setMappingValue(doc, "content", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: content})
 		}
 		if err := enc.Encode(root); err != nil {
 			return nil, fmt.Errorf("encode: %w", err)
@@ -546,7 +855,7 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 			return nil, fmt.Errorf("encode: %w", err)
 		}
 		if literal {
-			block, ok := literalBlock("content", next.Content)
+			block, ok := literalBlock("content", content)
 			if !ok {
 				continue
 			}
@@ -554,8 +863,12 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 		}
 		// Never write a file that does not read back as the release it claims.
 		var check officialRulesView
-		if err := yaml.Unmarshal(out.Bytes(), &check); err == nil &&
-			officialContentSHA256(check.Content) == next.Official.ContentSHA256 &&
+		if yaml.Unmarshal(out.Bytes(), &check) != nil {
+			continue
+		}
+		checkOwn, checkRules := splitOwnRules(check.Content)
+		if checkOwn == own &&
+			officialContentSHA256(checkRules) == next.Official.ContentSHA256 &&
 			check.Official != nil && *check.Official == *next.Official &&
 			slices.Equal(check.ProxyGroupOrder, order) {
 			return out.Bytes(), nil
@@ -603,18 +916,29 @@ func literalBlock(key, text string) (string, bool) {
 // it, and each group the release adds goes right after the group it follows in
 // the release's order. A file with sub-rules or rematch outbounds may list
 // groups of its own, so nothing is taken out of its order.
-func mergeOfficialOrder(have officialRulesView, release []string, stamped bool) []string {
+func mergeOfficialOrder(have officialRulesView, release []string, stamped bool, ownTargets map[string]bool) []string {
 	digest := officialOrderSHA256(have.ProxyGroupOrder)
 	untouched := slices.Contains(historicalOfficialOrderSHA256s, digest)
 	if stamped && have.Official.OrderSHA256 == digest {
 		untouched = true
 	}
-	if untouched || len(have.ProxyGroupOrder) == 0 {
+	if len(have.ProxyGroupOrder) == 0 {
 		return slices.Clone(release)
+	}
+	if untouched {
+		// The release's order, and after it the groups only the own-rules
+		// block targets: they are not the release's to drop.
+		order := slices.Clone(release)
+		for _, group := range have.ProxyGroupOrder {
+			if ownTargets[group] && !slices.Contains(order, group) {
+				order = append(order, group)
+			}
+		}
+		return order
 	}
 	var order []string
 	for _, group := range have.ProxyGroupOrder {
-		if (slices.Contains(release, group) || have.ownsGroups()) && !slices.Contains(order, group) {
+		if (slices.Contains(release, group) || have.ownsGroups() || ownTargets[group]) && !slices.Contains(order, group) {
 			order = append(order, group)
 		}
 	}

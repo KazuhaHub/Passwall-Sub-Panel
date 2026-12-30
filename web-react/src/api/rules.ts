@@ -339,7 +339,8 @@ export const SEEDED_RULESET_SLUGS = ['default_rules']
 /** Which release of the official rules is installed, and which is the latest the rules repository has published. */
 export interface OfficialRulesStatus {
   /** `official` is false once the rules themselves were edited: they are then outside official updates. `serial` 0 is a release from before releases were numbered. */
-  installed: { official: boolean; serial: number }
+  /** `own_rules` counts the administrator's rule lines kept in the block above the official rules. */
+  installed: { official: boolean; serial: number; own_rules: number }
   embedded_serial: number
   /** The latest release an index has named; null before any check reached it. */
   latest: { serial: number; released_at: string; rules: number } | null
@@ -364,8 +365,14 @@ export interface OfficialRulesUpdate {
   removed_rules: number
   added_groups: string[]
   removed_groups: string[]
-  /** The installed rules were edited and are being replaced on request; `removed_rule_lines` are then the first of the lines that go. */
+  /**
+   * The installed rules were edited and are being replaced on request. `kept_rules` of the administrator's own lines
+   * move into the block above the official rules (`kept_rule_lines` are the first of them); `removed_rule_lines` are
+   * the catch-alls among them, which cannot move there.
+   */
   replaces_edited: boolean
+  kept_rules: number
+  kept_rule_lines: string[]
   removed_rule_lines: string[]
   /** Names the rule set file this answer is about. A replacement sends its preview's value back, so what is replaced is what was shown. */
   installed_sha256: string

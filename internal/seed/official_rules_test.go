@@ -452,7 +452,7 @@ func TestOfficialRulesUpgradeKeepsGroupsOfSubRules(t *testing.T) {
 // release puts first goes first.
 func TestOfficialRulesUpgradeMergeHandlesDroppedAndLeadingGroups(t *testing.T) {
 	have := officialRulesView{ProxyGroupOrder: []string{"C", "Gone", "A", "B", "A"}}
-	got := mergeOfficialOrder(have, []string{"New1", "New2", "A", "B", "New3", "C"}, false)
+	got := mergeOfficialOrder(have, []string{"New1", "New2", "A", "B", "New3", "C"}, false, nil)
 	want := []string{"New1", "New2", "C", "A", "B", "New3"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
@@ -608,15 +608,20 @@ func TestThisBuildsRulesAreOfficialUnderAnyStamp(t *testing.T) {
 	}
 }
 
-// Edited rules can be put back to the official ones on request: the rules and
-// the stamp are replaced, everything else of the rule set stays, and the
-// result says which lines of the administrator's own go.
-func TestReplaceEditedRulesKeepsEverythingButTheRules(t *testing.T) {
+// Edited rules can be put back to the official ones on request. The
+// administrator's own lines are not lost: they move into a marked block above
+// the official rules, where they are still evaluated first, and the groups
+// they target keep their place, members and options.
+func TestReplaceEditedRulesKeepsOwnLinesInABlock(t *testing.T) {
 	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
 	edited := embedded
-	edited.Content = "- DOMAIN,mine.example,DIRECT\n- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine\n" + embedded.Content
-	edited.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
-	edited.ProxyGroupMembers = map[string]any{"🚀 节点选择": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	at := strings.Index(embedded.Content, "\n- ") + 1
+	edited.Content = "# why this group exists\n- DOMAIN,tw-auto.invalid,🧩 自建 Mine\n" + embedded.Content[:at] + "- DOMAIN,mine.example,DIRECT\n" + embedded.Content[at:]
+	edited.ProxyGroupOrder = slices.Insert(slices.Clone(embedded.ProxyGroupOrder), 1, "🧩 自建 Mine")
+	edited.ProxyGroupMembers = map[string]any{
+		"🚀 节点选择":    []any{map[string]any{"kind": "proxy_group", "value": "🧩 自建 Mine"}},
+		"🧩 自建 Mine": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}},
+	}
 	edited.DirectSubscriptionDomain = true
 	dir := writeOfficialRules(t, resaved(t, edited))
 	before, _ := readOfficialRules(t, dir)
@@ -625,11 +630,8 @@ func TestReplaceEditedRulesKeepsEverythingButTheRules(t *testing.T) {
 	if err != nil || dry.Outcome != OfficialRulesUpdate || dry.Written || !dry.ReplacesEdited {
 		t.Fatalf("dry run = %+v, %v", dry, err)
 	}
-	if dry.AddedRules != 0 || dry.RemovedRules != 2 || !slices.Equal(dry.RemovedGroups, []string{"🧩 自建 Mine"}) {
-		t.Fatalf("dry run counts = %+v", dry)
-	}
-	if !slices.Equal(dry.RemovedRuleLines, []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine"}) {
-		t.Fatalf("removed lines = %q", dry.RemovedRuleLines)
+	if !slices.Equal(dry.KeptRuleLines, []string{"- DOMAIN,tw-auto.invalid,🧩 自建 Mine", "- DOMAIN,mine.example,DIRECT"}) || dry.KeptRules != 2 || dry.RemovedRules != 0 || len(dry.RemovedGroups) != 0 {
+		t.Fatalf("kept %q, removed groups %q", dry.KeptRuleLines, dry.RemovedGroups)
 	}
 	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
 		t.Fatal("a dry run wrote")
@@ -640,30 +642,308 @@ func TestReplaceEditedRulesKeepsEverythingButTheRules(t *testing.T) {
 		t.Fatalf("replace = %+v, %v", got, err)
 	}
 	_, after := readOfficialRules(t, dir)
-	if after.Content != embedded.Content || after.Official == nil || *after.Official != *embedded.Official {
-		t.Fatal("the rules or the stamp are not the release's")
+	own, official := splitOwnRules(after.Content)
+	if official != embedded.Content || *after.Official != *embedded.Official {
+		t.Fatal("the official part or the stamp is not the release's")
 	}
-	if !slices.Equal(after.ProxyGroupOrder, embedded.ProxyGroupOrder) {
-		t.Fatalf("order = %q", after.ProxyGroupOrder)
+	for _, want := range []string{"# why this group exists\n- DOMAIN,tw-auto.invalid,🧩 自建 Mine\n", "- DOMAIN,mine.example,DIRECT\n"} {
+		if !strings.Contains(own, want) {
+			t.Fatalf("own block lacks %q:\n%s", want, own)
+		}
 	}
-	if !after.DirectSubscriptionDomain || len(after.ProxyGroupMembers) != 1 {
-		t.Fatalf("local settings were lost: %+v", after)
+	if !slices.Equal(after.ProxyGroupOrder, edited.ProxyGroupOrder) || len(after.ProxyGroupMembers) != 2 || !after.DirectSubscriptionDomain {
+		t.Fatalf("order, members or switches were lost: %+v", after.ProxyGroupOrder)
 	}
-	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial {
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial || got.OwnRules != 2 {
 		t.Fatalf("inspect = %+v", got)
+	}
+
+	// From here on it is an ordinary official rule set: the next release
+	// replaces the official part and leaves the block, its group and the
+	// settings alone.
+	newer, want := newerOfficialRules(t)
+	up, err := ApplyOfficialRules(dir, newer, false)
+	if err != nil || !up.Written || up.From != embedded.Official.Serial || up.ReplacesEdited {
+		t.Fatalf("update = %+v, %v", up, err)
+	}
+	_, after = readOfficialRules(t, dir)
+	ownAfter, official := splitOwnRules(after.Content)
+	if ownAfter != own || official != want.Content || *after.Official != *want.Official {
+		t.Fatal("the update did not keep the block or did not take the release")
+	}
+	if !slices.Contains(after.ProxyGroupOrder, "🧩 自建 Mine") || !slices.Contains(after.ProxyGroupOrder, "🧪 新增分组 Added") || len(after.ProxyGroupMembers) != 2 {
+		t.Fatalf("order after the update = %q", after.ProxyGroupOrder)
+	}
+	// Editing inside the block keeps the rule set official; editing below it
+	// does not.
+	inBlock := after
+	inBlock.Content = strings.Replace(after.Content, "- DOMAIN,mine.example,DIRECT\n", "- DOMAIN,mine.example,DIRECT\n- DOMAIN,more.example,DIRECT\n", 1)
+	dir = writeOfficialRules(t, resaved(t, inBlock))
+	if got := InspectOfficialRules(dir); !got.Official || got.OwnRules != 3 {
+		t.Fatalf("after an edit inside the block: %+v", got)
+	}
+	below := after
+	below.Content = after.Content + "- DOMAIN,below.example,DIRECT\n"
+	dir = writeOfficialRules(t, resaved(t, below))
+	if got := InspectOfficialRules(dir); got.Official {
+		t.Fatalf("after an edit below the block: %+v", got)
+	}
+}
+
+// A catch-all of the administrator's own cannot move above the official rules:
+// there it would take every connection. It is removed, and reported.
+func TestReplaceEditedRulesDoesNotLiftACatchAll(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited := embedded
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + embedded.Content + "- MATCH,DIRECT\n"
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || got.KeptRules != 1 || got.RemovedRules != 1 || !slices.Equal(got.RemovedRuleLines, []string{"- MATCH,DIRECT"}) {
+		t.Fatalf("replace = %+v, %v", got, err)
+	}
+	_, after := readOfficialRules(t, dir)
+	if own, _ := splitOwnRules(after.Content); strings.Contains(own, "MATCH") || !strings.Contains(own, "mine.example") {
+		t.Fatalf("own block:\n%s", own)
+	}
+}
+
+// Rules edited long ago still hold lines official releases have since dropped
+// or sent elsewhere. Those are old official lines, not the administrator's:
+// kept above the new rules they would overrule every correction made since.
+func TestReplaceEditedRulesDoesNotKeepOldOfficialLines(t *testing.T) {
+	old := parseOfficialRules(t, rulesBeforeCleanup(t))
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	have, _ := ruleItems(embedded.Content)
+	now := map[string]bool{}
+	for _, item := range have {
+		now[item.value] = true
+	}
+	items, ok := ruleItems(old.Content)
+	if !ok {
+		t.Fatal("the old release does not parse")
+	}
+	gone := 0
+	for _, item := range items {
+		if !now[item.value] {
+			gone++
+			if !withdrawnOfficialRules()[item.value] {
+				t.Fatalf("%q left the official rules and is not in official_rules_withdrawn.txt", item.value)
+			}
+		}
+	}
+	if gone == 0 {
+		t.Fatal("the old release has no line the embedded one lacks: the test proves nothing")
+	}
+
+	edited := old
+	edited.Official = nil
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + old.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || !slices.Equal(got.KeptRuleLines, []string{"- DOMAIN,mine.example,DIRECT"}) || got.RemovedRules < gone {
+		// The old release repeats some lines, so more may go than differ.
+		t.Fatalf("replace = outcome %s written %v kept %d %q removed %d (want at least %d), %v", got.Outcome, got.Written, got.KeptRules, got.KeptRuleLines, got.RemovedRules, gone, err)
+	}
+	// A second time there is nothing left to do.
+	if again, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || again.Outcome != OfficialRulesCurrent || again.Written {
+		t.Fatalf("second replace = %+v, %v", again, err)
+	}
+}
+
+// Rules edited from the very release being put back are compared with it line
+// for line: a line of the administrator's own is kept even when it reads like
+// one an older release had, and so is a second copy of an official line.
+func TestReplaceEditedRulesKnowsItsOwnBase(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	var once string
+	for rule := range withdrawnOfficialRules() {
+		if !embeddedOfficialRuleValues()[rule] && !isCatchAllRule(rule) {
+			once = "- " + rule
+			break
+		}
+	}
+	items, _ := ruleItems(embedded.Content)
+	copied := items[len(items)/2].raw
+	edited := embedded // the stamp stays: the panel carries it through a save
+	edited.Content = once + "\n" + copied + "\n" + embedded.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || !slices.Equal(got.KeptRuleLines, []string{once, copied}) || got.RemovedRules != 0 {
+		t.Fatalf("replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+
+	// Without the stamp the base is unknown: a line that reads like an
+	// official one, old or current, counts as official, and the result says
+	// how many such lines went.
+	edited.Official = nil
+	dir = writeOfficialRules(t, resaved(t, edited))
+	got, err = ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || got.KeptRules != 0 || got.RemovedRules != 2 {
+		t.Fatalf("unstamped replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+}
+
+// A block the administrator emptied, or left with only a note, is still a
+// block: updates go on.
+func TestOfficialRulesUpdateWithAnEmptyBlock(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	newer, want := newerOfficialRules(t)
+	for name, block := range map[string]string{
+		"empty": ownRulesBegin + "\n" + ownRulesEnd + "\n",
+		"note":  ownRulesBegin + "\n# my note\n\n" + ownRulesEnd + "\n",
+	} {
+		have := embedded
+		have.Content = block + embedded.Content
+		dir := writeOfficialRules(t, resaved(t, have))
+		if got := InspectOfficialRules(dir); !got.Official || got.OwnRules != 0 {
+			t.Fatalf("%s: inspect = %+v", name, got)
+		}
+		got, err := ApplyOfficialRules(dir, newer, false)
+		_, after := readOfficialRules(t, dir)
+		if err != nil || !got.Written || after.Content != block+want.Content {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// The stamp beside edited rules can be wrong: a draft opened on one release
+// and saved over the next carries the newer stamp on the older body. Lines the
+// newer release dropped must not pass for the administrator's own then.
+func TestReplaceEditedRulesDoesNotTrustAStampTheBodyContradicts(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	var old string
+	for rule := range withdrawnOfficialRules() {
+		if !embeddedOfficialRuleValues()[rule] && !isCatchAllRule(rule) {
+			old = "- " + rule
+			break
+		}
+	}
+	items, _ := ruleItems(embedded.Content)
+	lacking := strings.Replace(embedded.Content, items[len(items)/2].raw+"\n", "", 1)
+	edited := embedded // stamped as the embedded release
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + old + "\n" + lacking
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || !slices.Equal(got.KeptRuleLines, []string{"- DOMAIN,mine.example,DIRECT"}) || got.RemovedRules != 1 {
+		t.Fatalf("replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+}
+
+// What is written must read as the block's rules followed by the release's.
+// A block indented unlike the release would make one list item of them all.
+func TestOfficialRulesRefuseABlockThatDoesNotJoinTheRelease(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	_, newer := newerOfficialRules(t)
+	for name, block := range map[string]string{
+		"indented": "  " + ownRulesBegin + "\n  - DOMAIN,mine.example,DIRECT\n  " + ownRulesEnd + "\n",
+		"folded":   ownRulesBegin + "\n- >-\n  DOMAIN,mine.example,DIRECT\n" + ownRulesEnd + "\n",
+	} {
+		have := embedded
+		have.Content = block + embedded.Content
+		dir := writeOfficialRules(t, resaved(t, have))
+		before, _ := readOfficialRules(t, dir)
+		got, err := ApplyOfficialRules(dir, resaved(t, newer), false)
+		after, _ := readOfficialRules(t, dir)
+		if err != nil || got.Written || got.Outcome == OfficialRulesUpdate || !bytes.Equal(before, after) {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// Rules are YAML list items: what a line says is its value, however it is
+// quoted or commented.
+func TestReplaceEditedRulesReadsRulesAsYAML(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited := embedded
+	edited.Content = "- \"DOMAIN,a.example,🧩 自建 Mine\"\n- DOMAIN,b.example,🧩 自建 Mine # why\n- 'IP-CIDR,0.0.0.0/0,DIRECT'\n" +
+		embedded.Content + "- 'MATCH,DIRECT'\n"
+	edited.ProxyGroupOrder = append(slices.Clone(embedded.ProxyGroupOrder), "🧩 自建 Mine")
+	edited.ProxyGroupMembers = map[string]any{"🧩 自建 Mine": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || got.KeptRules != 2 || len(got.RemovedGroups) != 0 ||
+		!slices.Equal(got.RemovedRuleLines, []string{"- 'IP-CIDR,0.0.0.0/0,DIRECT'", "- 'MATCH,DIRECT'"}) {
+		t.Fatalf("replace = outcome %s %q written %v kept %q removed %q groups -%q, %v", got.Outcome, got.Detail, got.Written, got.KeptRuleLines, got.RemovedRuleLines, got.RemovedGroups, err)
+	}
+	_, after := readOfficialRules(t, dir)
+	if own, _ := splitOwnRules(after.Content); strings.Contains(own, "MATCH") || strings.Contains(own, "0.0.0.0/0") || !slices.Contains(after.ProxyGroupOrder, "🧩 自建 Mine") {
+		t.Fatalf("own block:\n%s\norder %q", own, after.ProxyGroupOrder)
+	}
+
+	// A rule spread over several lines cannot be moved line by line: nothing
+	// is written, and the reason names it.
+	for _, odd := range []string{"- >-\n  DOMAIN,folded.example,DIRECT\n", "- DOMAIN,two.example,\n  DIRECT\n", "[\"DOMAIN,flow.example,DIRECT\"]\n"} {
+		edited.Content = odd + embedded.Content
+		if strings.HasPrefix(odd, "[") {
+			edited.Content = odd
+		}
+		dir = writeOfficialRules(t, resaved(t, edited))
+		if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written {
+			t.Fatalf("%q: %+v, %v", odd, got.Outcome, err)
+		}
+	}
+}
+
+// Rules edited from a release newer than the one offered cannot be told from
+// lines of the administrator's own by this build.
+func TestReplaceEditedRulesRefusesANewerBase(t *testing.T) {
+	_, newer := newerOfficialRules(t)
+	newer.Content = "- DOMAIN,mine.example,DIRECT\n" + newer.Content // the stamp still names the newer release
+	dir := writeOfficialRules(t, resaved(t, newer))
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "newer") {
+		t.Fatalf("replace = %+v, %v", got, err)
+	}
+}
+
+// A group that only the own-rules block targets stays in the order when a
+// release that no longer has it arrives, also when the order was never
+// rearranged.
+func TestOfficialRulesUpdateKeepsAGroupTheBlockTargets(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	const gone = "🧓 旧分组 Old"
+	older := embedded
+	older.ProxyGroupOrder = append(slices.Clone(embedded.ProxyGroupOrder), gone)
+	body := "- DOMAIN,old.example," + gone + "\n" + embedded.Content
+	older.Official = &officialRulesStamp{Serial: embedded.Official.Serial - 1, ContentSHA256: officialContentSHA256(body), OrderSHA256: officialOrderSHA256(older.ProxyGroupOrder)}
+	// No newline after the closing marker's rule body would glue the two.
+	older.Content = ownRulesBegin + "\n- DOMAIN,mine.example," + gone + "\n" + ownRulesEnd + "\n" + body
+	older.ProxyGroupMembers = map[string]any{gone: []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	dir := writeOfficialRules(t, resaved(t, older))
+	got, err := ApplyOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || len(got.RemovedGroups) != 0 {
+		t.Fatalf("update = %+v, %v", got, err)
+	}
+	_, after := readOfficialRules(t, dir)
+	if !slices.Equal(after.ProxyGroupOrder, older.ProxyGroupOrder) || len(after.ProxyGroupMembers) != 1 {
+		t.Fatalf("order after = %q", after.ProxyGroupOrder)
+	}
+}
+
+func TestSplitOwnRules(t *testing.T) {
+	block := ownRulesBegin + "\n- DOMAIN,a.example,DIRECT\n" + ownRulesEnd + "\n"
+	for name, tc := range map[string]struct{ in, own, official string }{
+		"no block":       {"- MATCH,X\n", "", "- MATCH,X\n"},
+		"block":          {block + "- MATCH,X\n", block, "- MATCH,X\n"},
+		"crlf":           {strings.ReplaceAll(block+"- MATCH,X\n", "\n", "\r\n"), strings.ReplaceAll(block, "\n", "\r\n"), "- MATCH,X\r\n"},
+		"not at the top": {"- MATCH,X\n" + block, "", "- MATCH,X\n" + block},
+		"never closed":   {ownRulesBegin + "\n- MATCH,X\n", "", ownRulesBegin + "\n- MATCH,X\n"},
+		"ends the body":  {strings.TrimSuffix(block, "\n"), block, ""},
+	} {
+		if own, official := splitOwnRules(tc.in); own != tc.own || official != tc.official {
+			t.Errorf("%s: own %q official %q", name, own, official)
+		}
 	}
 }
 
 func TestReplaceEditedRulesRefusesWhatItWouldBreak(t *testing.T) {
 	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
 
-	// Members kept for a group that only the edited rules had would be lost.
+	// Members kept for a group that nothing targets any more would be lost.
 	orphan := embedded
-	orphan.Content = "- DOMAIN,mine.example,🧩 自建 Mine\n" + embedded.Content
-	orphan.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
-	orphan.ProxyGroupMembers = map[string]any{"🧩 自建 Mine": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	orphan.Content = "- DOMAIN,mine.example,DIRECT\n" + embedded.Content
+	orphan.ProxyGroupMembers = map[string]any{"🗑 不存在 Gone": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
 	dir := writeOfficialRules(t, resaved(t, orphan))
-	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "🧩 自建 Mine") {
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "🗑 不存在 Gone") {
 		t.Fatalf("orphan members = %+v, %v", got, err)
 	}
 

@@ -89,7 +89,7 @@ func TestOfficialRulesStatusShape(t *testing.T) {
 		t.Fatalf("status = %d, checks %v", code, f.checks)
 	}
 	want := map[string]any{
-		"installed":        map[string]any{"official": true, "serial": float64(6)},
+		"installed":        map[string]any{"official": true, "serial": float64(6), "own_rules": float64(0)},
 		"embedded_serial":  float64(6),
 		"latest":           map[string]any{"serial": float64(9), "released_at": "2027-01-01T00:00:00Z", "rules": float64(8500)},
 		"checked_at":       "2027-01-02T03:04:05Z",
@@ -249,12 +249,15 @@ func TestSetModeAnswersOutsideTheSettingsLock(t *testing.T) {
 
 func TestOfficialRulesReplaceIsPreviewedThenDone(t *testing.T) {
 	f := &fakeOfficialRules{result: officialrules.UpdateResult{OfficialRulesResult: seed.OfficialRulesResult{
-		Outcome: seed.OfficialRulesUpdate, To: 6, RemovedRules: 2, ReplacesEdited: true,
-		RemovedRuleLines: []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN,other.example,DIRECT"}, InstalledSHA256: "abc",
+		Outcome: seed.OfficialRulesUpdate, To: 6, RemovedRules: 1, ReplacesEdited: true, KeptRules: 2,
+		KeptRuleLines: []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN,other.example,DIRECT"}, RemovedRuleLines: []string{"- MATCH,DIRECT"}, InstalledSHA256: "abc",
 	}}}
 	r := officialRulesRouter(f)
 	code, out := callOfficialRules(t, r, http.MethodGet, "/replace-preview")
-	lines, _ := out["removed_rule_lines"].([]any)
+	lines, _ := out["kept_rule_lines"].([]any)
+	if gone, _ := out["removed_rule_lines"].([]any); out["kept_rules"] != float64(2) || len(gone) != 1 || gone[0] != "- MATCH,DIRECT" {
+		t.Fatalf("preview = %v", out)
+	}
 	if code != http.StatusOK || out["replaces_edited"] != true || out["installed_sha256"] != "abc" || len(lines) != 2 || lines[0] != "- DOMAIN,mine.example,DIRECT" {
 		t.Fatalf("preview = %d %v", code, out)
 	}
@@ -278,7 +281,7 @@ func TestOfficialRulesReplaceIsPreviewedThenDone(t *testing.T) {
 	}
 	f.err = nil
 	// An ordinary update answers with the same shape: an empty list, not null.
-	if _, out = callOfficialRules(t, officialRulesRouter(&fakeOfficialRules{}), http.MethodGet, "/preview"); out["removed_rule_lines"] == nil || out["replaces_edited"] != false {
+	if _, out = callOfficialRules(t, officialRulesRouter(&fakeOfficialRules{}), http.MethodGet, "/preview"); out["kept_rule_lines"] == nil || out["replaces_edited"] != false {
 		t.Fatalf("update preview = %v", out)
 	}
 }

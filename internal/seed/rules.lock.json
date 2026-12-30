@@ -1,7 +1,7 @@
 {
   "repository": "KazuhaHub/Passwall-Rules",
-  "serial": 6,
-  "file": "archive/default-rules-6.yaml",
-  "sha256": "cf1ec030775479322ac184c2d19a218bfb1e3958b1224baf48a70f09a777542d",
-  "released_at": "2026-12-30T02:26:33Z"
+  "serial": 7,
+  "file": "archive/default-rules-7.yaml",
+  "sha256": "8dd56f5cd6a357f03452ab71a7162ee0d5f6fcdbb6f9b32bb0fc152a440f3f12",
+  "released_at": "2026-12-30T04:37:08Z"
 }
