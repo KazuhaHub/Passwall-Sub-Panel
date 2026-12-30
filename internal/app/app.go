@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -975,6 +976,7 @@ func Build(ctx context.Context, cfg *config.Config) (*App, error) {
 		// The editor's saves and this update take the same lock.
 		Exclusive:  ruleSetRepo.Exclusive,
 		AutoUpdate: a.officialRulesAuto,
+		Compatible: func(before, after []byte) error { return officialRulesCompatible(repos.Node, before, after) },
 	})
 	httpHandler := httptransport.NewRouter(httptransport.Deps{
 		OperationGate: a.operationGate,
@@ -1661,6 +1663,49 @@ const (
 	officialRulesFirstDelay = 90 * time.Second
 	officialRulesEvery      = 30 * time.Minute
 )
+
+// officialRulesCompatible refuses a rewrite of the default rule set that would
+// give it a proxy group fault it does not have now: a member left pointing at
+// a group the new rules no longer have (it would be skipped, and a group left
+// without members falls back to DIRECT), or a loop closed by a group the new
+// rules bring back. The rules change; the members and options do not, so this
+// is where the two can stop fitting.
+func officialRulesCompatible(nodeRepo ports.NodeRepo, before, after []byte) error {
+	was, err := yamladapter.ParseRuleSet(before)
+	if err != nil {
+		return fmt.Errorf("the installed rule set does not parse: %w", err)
+	}
+	will, err := yamladapter.ParseRuleSet(after)
+	if err != nil {
+		return fmt.Errorf("the new rule set does not parse: %w", err)
+	}
+	// Without the nodes the check still stands: what a missing node list
+	// changes (members that name a node) reads the same on both sides, and
+	// only a difference between the two refuses. So a database hiccup does
+	// not turn into a refused release.
+	nodes, _ := nodeRepo.List(context.Background())
+	issues := render.NewProxyGroupIssues(was, will, nodes)
+	if len(issues) == 0 {
+		return nil
+	}
+	const shown = 3
+	parts := make([]string, 0, shown)
+	for _, issue := range issues[:min(len(issues), shown)] {
+		if issue.Code == "cycle" {
+			// The inspector names whichever group its walk met the loop
+			// from, often one merely leading into it: no name is better
+			// than a wrong one.
+			parts = append(parts, issue.Message)
+			continue
+		}
+		parts = append(parts, issue.Group+": "+issue.Message)
+	}
+	more := ""
+	if len(issues) > shown {
+		more = fmt.Sprintf(" (and %d more)", len(issues)-shown)
+	}
+	return fmt.Errorf("it would leave proxy group settings that no longer fit: %s%s", strings.Join(parts, "; "), more)
+}
 
 // officialRulesAuto reports whether the official rule set is updated without
 // anybody asking: the ruleset_update_mode setting as stored now.

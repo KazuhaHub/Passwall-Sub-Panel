@@ -3,6 +3,7 @@ package seed
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,7 +171,38 @@ type OfficialRulesResult struct {
 	// only the installed file has, and the same for groups of the order.
 	AddedRules, RemovedRules   int
 	AddedGroups, RemovedGroups []string
+	// ReplacesEdited is true when the installed rules were edited and the
+	// caller asked for them to be replaced all the same
+	// (ReplaceWithOfficialRules): the removed lines are then the
+	// administrator's own, and RemovedRuleLines lists the first of them.
+	ReplacesEdited   bool
+	RemovedRuleLines []string
+	// InstalledSHA256 is the digest of the rule set file this result is
+	// about. A preview hands it to the write that follows
+	// (OfficialRulesOptions.ExpectSHA256).
+	InstalledSHA256 string
 }
+
+// OfficialRulesOptions says how ApplyOfficialRulesWith takes a release.
+type OfficialRulesOptions struct {
+	// DryRun reports what would happen and writes nothing.
+	DryRun bool
+	// ReplaceEdited replaces an edited rule body too. Only on an
+	// administrator's request; see ReplaceWithOfficialRules.
+	ReplaceEdited bool
+	// ExpectSHA256, when set, is the file the caller previewed. A rule set
+	// that changed since is left alone.
+	ExpectSHA256 string
+	// Check sees the installed file and the file about to be written, and
+	// stops the write by returning an error (the outcome is then blocked,
+	// with the error as its detail). The panel checks there that no group
+	// setting comes to point at nothing. A dry run asks it too.
+	Check func(before, after []byte) error
+}
+
+// maxRemovedRuleLines bounds RemovedRuleLines: enough to recognise what goes,
+// not a second copy of the rule set.
+const maxRemovedRuleLines = 200
 
 // InstalledOfficialRules describes the installed default rule set.
 type InstalledOfficialRules struct {
@@ -271,6 +303,25 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 // own stamp) or about reading the installed file at all. Everything that is a
 // state of the installation is an outcome.
 func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
+	return ApplyOfficialRulesWith(configDir, release, OfficialRulesOptions{DryRun: dryRun})
+}
+
+// ReplaceWithOfficialRules is ApplyOfficialRules for an administrator who
+// asked for edited rules to be put back to the official ones: an edited rule
+// body is replaced too, and the result lists the lines that go with it.
+// Everything else of the rule set is kept, as in an update, and the same
+// refusals apply (members kept for a group that would no longer exist).
+//
+// A rule set with Mihomo sub-rules or rematch outbounds is refused: those
+// belong with rules of its own, and replacing the rules under them would
+// leave them pointing at nothing.
+func ReplaceWithOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
+	return ApplyOfficialRulesWith(configDir, release, OfficialRulesOptions{DryRun: dryRun, ReplaceEdited: true})
+}
+
+// ApplyOfficialRulesWith is ApplyOfficialRules with every choice spelled out.
+func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRulesOptions) (OfficialRulesResult, error) {
+	dryRun, replaceEdited := opts.DryRun, opts.ReplaceEdited
 	next, err := parseOfficialRelease(release)
 	if err != nil {
 		return OfficialRulesResult{}, err
@@ -281,6 +332,13 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 	installed, err := os.ReadFile(target)
 	if err != nil {
 		return result, fmt.Errorf("read managed default %s: %w", officialRulesFile, err)
+	}
+	installedSum := sha256.Sum256(installed)
+	result.InstalledSHA256 = hex.EncodeToString(installedSum[:])
+	if opts.ExpectSHA256 != "" && opts.ExpectSHA256 != result.InstalledSHA256 {
+		result.Outcome = OfficialRulesBlocked
+		result.Detail = "the rule set changed since it was previewed"
+		return result, nil
 	}
 	if bytes.Equal(installed, release) {
 		result.Outcome, result.From = OfficialRulesCurrent, next.Official.Serial
@@ -326,9 +384,15 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 		result.From = embeddedOfficialStamp().Serial
 	case slices.Contains(historicalOfficialContentSHA256s, contentDigest):
 		// A release from before stamps.
-	default:
+	case !replaceEdited:
 		result.Outcome = OfficialRulesEdited // edited rules belong to the administrator
 		return result, nil
+	case have.ownsGroups():
+		result.Outcome = OfficialRulesBlocked
+		result.Detail = "it has Mihomo sub-rules or rematch outbounds, which belong with rules of its own"
+		return result, nil
+	default:
+		result.ReplacesEdited = true
 	}
 
 	// Members and options kept for a group the release no longer has would be
@@ -351,6 +415,9 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 
 	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
 	result.AddedRules, result.RemovedRules = diffRuleLines(have.Content, next.Content)
+	if result.ReplacesEdited {
+		result.RemovedRuleLines = removedRuleLines(have.Content, next.Content, maxRemovedRuleLines)
+	}
 	for _, group := range order {
 		if !slices.Contains(have.ProxyGroupOrder, group) {
 			result.AddedGroups = append(result.AddedGroups, group)
@@ -368,6 +435,11 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
 	if err != nil {
 		return blocked(err)
+	}
+	if opts.Check != nil {
+		if err := opts.Check(installed, body); err != nil {
+			return blocked(err)
+		}
 	}
 	result.Outcome = OfficialRulesUpdate
 	if dryRun {
@@ -410,6 +482,29 @@ func diffRuleLines(old, new string) (added, removed int) {
 		}
 	}
 	return added, removed
+}
+
+// removedRuleLines lists, in their order, up to limit rule lines of old that
+// new does not have.
+func removedRuleLines(old, new string, limit int) []string {
+	left := map[string]int{}
+	rules := func(body string, each func(line string)) {
+		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "- ") {
+				each(line)
+			}
+		}
+	}
+	rules(new, func(line string) { left[line]++ })
+	var out []string
+	rules(old, func(line string) {
+		if left[line] > 0 {
+			left[line]--
+		} else if len(out) < limit {
+			out = append(out, line)
+		}
+	})
+	return out
 }
 
 func skipOfficialRules(format string, args ...any) {

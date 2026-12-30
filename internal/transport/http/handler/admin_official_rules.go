@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -15,6 +16,7 @@ type officialRulesService interface {
 	Status() officialrules.Status
 	Check(ctx context.Context, passive bool) (officialrules.Status, error)
 	Update(ctx context.Context, dryRun bool) (officialrules.UpdateResult, error)
+	Replace(ctx context.Context, dryRun bool, expect string) (officialrules.UpdateResult, error)
 }
 
 // AdminOfficialRulesHandler serves the online update of the official rule
@@ -106,16 +108,23 @@ func (h *AdminOfficialRulesHandler) status(ctx context.Context, s officialrules.
 }
 
 type officialRulesUpdateDTO struct {
-	Outcome       string                 `json:"outcome"`
-	Written       bool                   `json:"written"`
-	Detail        string                 `json:"detail"`
-	From          int                    `json:"from"`
-	To            int                    `json:"to"`
-	AddedRules    int                    `json:"added_rules"`
-	RemovedRules  int                    `json:"removed_rules"`
-	AddedGroups   []string               `json:"added_groups"`
-	RemovedGroups []string               `json:"removed_groups"`
-	Status        officialRulesStatusDTO `json:"status"`
+	Outcome       string   `json:"outcome"`
+	Written       bool     `json:"written"`
+	Detail        string   `json:"detail"`
+	From          int      `json:"from"`
+	To            int      `json:"to"`
+	AddedRules    int      `json:"added_rules"`
+	RemovedRules  int      `json:"removed_rules"`
+	AddedGroups   []string `json:"added_groups"`
+	RemovedGroups []string `json:"removed_groups"`
+	// ReplacesEdited: the installed rules were edited and are replaced on
+	// request; RemovedRuleLines are then the first of the lines that go.
+	ReplacesEdited   bool     `json:"replaces_edited"`
+	RemovedRuleLines []string `json:"removed_rule_lines"`
+	// InstalledSHA256 names the rule set file this answer is about; the
+	// replacement that follows a preview sends it back as `expect`.
+	InstalledSHA256 string                 `json:"installed_sha256"`
+	Status          officialRulesStatusDTO `json:"status"`
 }
 
 // Status answers from what is installed and what was last seen. With
@@ -148,8 +157,38 @@ func (h *AdminOfficialRulesHandler) Preview(c *gin.Context) { h.update(c, true) 
 // Update takes the latest release into the installed rule set.
 func (h *AdminOfficialRulesHandler) Update(c *gin.Context) { h.update(c, false) }
 
+// ReplacePreview reports what putting edited rules back to the official ones
+// would do, and writes nothing.
+func (h *AdminOfficialRulesHandler) ReplacePreview(c *gin.Context) {
+	h.answer(c, func() (officialrules.UpdateResult, error) { return h.svc.Replace(c.Request.Context(), true, "") })
+}
+
+// Replace puts edited rules back to the official ones. The request names the
+// file its preview was about (installed_sha256): what is replaced is what the
+// administrator was shown.
+func (h *AdminOfficialRulesHandler) Replace(c *gin.Context) {
+	var req struct {
+		Expect string `json:"expect"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Expect == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expect must be the installed_sha256 of the preview"})
+		return
+	}
+	h.answer(c, func() (officialrules.UpdateResult, error) {
+		return h.svc.Replace(c.Request.Context(), false, req.Expect)
+	})
+}
+
 func (h *AdminOfficialRulesHandler) update(c *gin.Context, dryRun bool) {
-	result, err := h.svc.Update(c.Request.Context(), dryRun)
+	h.answer(c, func() (officialrules.UpdateResult, error) { return h.svc.Update(c.Request.Context(), dryRun) })
+}
+
+func (h *AdminOfficialRulesHandler) answer(c *gin.Context, do func() (officialrules.UpdateResult, error)) {
+	result, err := do()
+	if errors.Is(err, officialrules.ErrBusy) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "status": h.status(c.Request.Context(), result.Status)})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "status": h.status(c.Request.Context(), result.Status)})
 		return
@@ -159,7 +198,9 @@ func (h *AdminOfficialRulesHandler) update(c *gin.Context, dryRun bool) {
 		From: result.From, To: result.To,
 		AddedRules: result.AddedRules, RemovedRules: result.RemovedRules,
 		AddedGroups: emptyIfNil(result.AddedGroups), RemovedGroups: emptyIfNil(result.RemovedGroups),
-		Status: h.status(c.Request.Context(), result.Status),
+		ReplacesEdited: result.ReplacesEdited, RemovedRuleLines: emptyIfNil(result.RemovedRuleLines),
+		InstalledSHA256: result.InstalledSHA256,
+		Status:          h.status(c.Request.Context(), result.Status),
 	})
 }
 

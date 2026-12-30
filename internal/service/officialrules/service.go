@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,6 +93,11 @@ type Config struct {
 	// (the ruleset_update_mode setting). Read at every tick, so the setting
 	// takes effect without a restart. Never when nil.
 	AutoUpdate func(ctx context.Context) bool
+	// Compatible sees the rule set file as installed and as it would be
+	// written, and refuses the write by returning an error: the panel checks
+	// that no group member or option comes to point at nothing. Asked by
+	// every path that writes, and by their previews.
+	Compatible func(before, after []byte) error
 	Now        func() time.Time
 }
 
@@ -325,6 +331,41 @@ func (s *Service) Update(ctx context.Context, dryRun bool) (UpdateResult, error)
 	return UpdateResult{OfficialRulesResult: result, Status: s.status(st)}, err
 }
 
+// ErrBusy is returned by Replace while a check or an update is in progress.
+var ErrBusy = errors.New("an update of the official rules is in progress; try again in a moment")
+
+// Replace puts edited rules back to the official ones, on an administrator's
+// request: the rule body becomes the release this build carries, and
+// everything else of the rule set stays (seed.ReplaceWithOfficialRules). It
+// asks nobody, so it works with the rules repository out of reach; the
+// ordinary update then takes the rule set on from there.
+//
+// expect is the InstalledSHA256 of the preview the administrator confirmed:
+// a rule set that changed since is left alone. A replacement does not wait
+// for a fetch in progress (ErrBusy): the click is answered at once.
+func (s *Service) Replace(_ context.Context, dryRun bool, expect string) (UpdateResult, error) {
+	if !s.mu.TryLock() {
+		return UpdateResult{Status: s.Status()}, ErrBusy
+	}
+	defer s.mu.Unlock()
+	var result seed.OfficialRulesResult
+	var err error
+	apply := func() {
+		result, err = seed.ApplyOfficialRulesWith(s.cfg.ConfigDir, seed.EmbeddedOfficialRules(), seed.OfficialRulesOptions{
+			DryRun: dryRun, ReplaceEdited: true, ExpectSHA256: expect, Check: s.cfg.Compatible,
+		})
+	}
+	if dryRun {
+		apply()
+	} else {
+		s.cfg.Exclusive(apply)
+	}
+	if err == nil && result.Written && s.cfg.Invalidate != nil {
+		s.cfg.Invalidate()
+	}
+	return UpdateResult{OfficialRulesResult: result, Status: s.status(s.load())}, err
+}
+
 // take fetches the latest release and hands it to seed.ApplyOfficialRules.
 func (s *Service) take(ctx context.Context, st state, dryRun bool) (seed.OfficialRulesResult, state, error) {
 	body, err := s.fetchRelease(ctx, st.Latest)
@@ -335,7 +376,9 @@ func (s *Service) take(ctx context.Context, st state, dryRun bool) (seed.Officia
 		return seed.OfficialRulesResult{}, s.failed(ctx, st, err), err
 	}
 	var result seed.OfficialRulesResult
-	apply := func() { result, err = seed.ApplyOfficialRules(s.cfg.ConfigDir, body, dryRun) }
+	apply := func() {
+		result, err = seed.ApplyOfficialRulesWith(s.cfg.ConfigDir, body, seed.OfficialRulesOptions{DryRun: dryRun, Check: s.cfg.Compatible})
+	}
 	if dryRun {
 		apply()
 	} else {

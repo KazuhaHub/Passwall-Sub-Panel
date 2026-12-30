@@ -3,6 +3,7 @@ package seed
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -605,4 +606,146 @@ func TestThisBuildsRulesAreOfficialUnderAnyStamp(t *testing.T) {
 	if _, after := readOfficialRules(t, dir); after.Content != want.Content {
 		t.Fatal("rules were not replaced")
 	}
+}
+
+// Edited rules can be put back to the official ones on request: the rules and
+// the stamp are replaced, everything else of the rule set stays, and the
+// result says which lines of the administrator's own go.
+func TestReplaceEditedRulesKeepsEverythingButTheRules(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited := embedded
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine\n" + embedded.Content
+	edited.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
+	edited.ProxyGroupMembers = map[string]any{"🚀 节点选择": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	edited.DirectSubscriptionDomain = true
+	dir := writeOfficialRules(t, resaved(t, edited))
+	before, _ := readOfficialRules(t, dir)
+
+	dry, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), true)
+	if err != nil || dry.Outcome != OfficialRulesUpdate || dry.Written || !dry.ReplacesEdited {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+	if dry.AddedRules != 0 || dry.RemovedRules != 2 || !slices.Equal(dry.RemovedGroups, []string{"🧩 自建 Mine"}) {
+		t.Fatalf("dry run counts = %+v", dry)
+	}
+	if !slices.Equal(dry.RemovedRuleLines, []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN-SUFFIX,also-mine.example,🧩 自建 Mine"}) {
+		t.Fatalf("removed lines = %q", dry.RemovedRuleLines)
+	}
+	if after, _ := readOfficialRules(t, dir); !bytes.Equal(after, before) {
+		t.Fatal("a dry run wrote")
+	}
+
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written {
+		t.Fatalf("replace = %+v, %v", got, err)
+	}
+	_, after := readOfficialRules(t, dir)
+	if after.Content != embedded.Content || after.Official == nil || *after.Official != *embedded.Official {
+		t.Fatal("the rules or the stamp are not the release's")
+	}
+	if !slices.Equal(after.ProxyGroupOrder, embedded.ProxyGroupOrder) {
+		t.Fatalf("order = %q", after.ProxyGroupOrder)
+	}
+	if !after.DirectSubscriptionDomain || len(after.ProxyGroupMembers) != 1 {
+		t.Fatalf("local settings were lost: %+v", after)
+	}
+	if got := InspectOfficialRules(dir); !got.Official || got.Serial != embedded.Official.Serial {
+		t.Fatalf("inspect = %+v", got)
+	}
+}
+
+func TestReplaceEditedRulesRefusesWhatItWouldBreak(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+
+	// Members kept for a group that only the edited rules had would be lost.
+	orphan := embedded
+	orphan.Content = "- DOMAIN,mine.example,🧩 自建 Mine\n" + embedded.Content
+	orphan.ProxyGroupOrder = append([]string{"🧩 自建 Mine"}, embedded.ProxyGroupOrder...)
+	orphan.ProxyGroupMembers = map[string]any{"🧩 自建 Mine": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
+	dir := writeOfficialRules(t, resaved(t, orphan))
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "🧩 自建 Mine") {
+		t.Fatalf("orphan members = %+v, %v", got, err)
+	}
+
+	// Rules that are official are not this function's business: nothing to
+	// replace, and no detour around the serial order.
+	dir = writeOfficialRules(t, embeddedOfficialRules(t))
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesCurrent || got.Written {
+		t.Fatalf("official rules = %+v, %v", got, err)
+	}
+	newer, _ := newerOfficialRules(t)
+	dir = writeOfficialRules(t, newer)
+	if got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false); err != nil || got.Outcome != OfficialRulesNewer || got.Written {
+		t.Fatalf("newer official rules = %+v, %v", got, err)
+	}
+}
+
+// The update that nobody asked for never replaces edited rules.
+func TestApplyOfficialRulesStillLeavesEditedRulesAlone(t *testing.T) {
+	edited := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + edited.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	newer, _ := newerOfficialRules(t)
+	if got, err := ApplyOfficialRules(dir, newer, false); err != nil || got.Outcome != OfficialRulesEdited || got.Written || got.ReplacesEdited {
+		t.Fatalf("apply = %+v, %v", got, err)
+	}
+}
+
+// The caller can look at the rule set before and after, and stop the write:
+// the panel checks there that no group setting comes to point at nothing.
+func TestApplyOfficialRulesWithLetsTheCallerRefuse(t *testing.T) {
+	newer, _ := newerOfficialRules(t)
+	dir := writeOfficialRules(t, embeddedOfficialRules(t))
+	var before, after []byte
+	opts := OfficialRulesOptions{Check: func(b, a []byte) error {
+		before, after = b, a
+		return errors.New("🎥 奈飞视频 would lose its only member")
+	}}
+	got, err := ApplyOfficialRulesWith(dir, newer, opts)
+	if err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "would lose its only member") {
+		t.Fatalf("refused = %+v, %v", got, err)
+	}
+	if !bytes.Equal(before, embeddedOfficialRules(t)) || !bytes.Equal(after, newer) {
+		t.Fatal("the check did not see the installed file and the file to write")
+	}
+	if now, _ := readOfficialRules(t, dir); !bytes.Equal(now, embeddedOfficialRules(t)) {
+		t.Fatal("a refused update wrote")
+	}
+	// A dry run asks the same question, so the preview says the same thing.
+	opts.DryRun = true
+	if got, _ := ApplyOfficialRulesWith(dir, newer, opts); got.Outcome != OfficialRulesBlocked {
+		t.Fatalf("dry run = %+v", got)
+	}
+}
+
+// What was previewed is what is replaced: a rule set that changed in between
+// is left alone.
+func TestReplaceRefusesARuleSetThatChangedSinceThePreview(t *testing.T) {
+	edited := parseOfficialRules(t, embeddedOfficialRules(t))
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + edited.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	dry, err := ApplyOfficialRulesWith(dir, embeddedOfficialRules(t), OfficialRulesOptions{DryRun: true, ReplaceEdited: true})
+	if err != nil || dry.Outcome != OfficialRulesUpdate || len(dry.InstalledSHA256) != 64 {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+	edited.Content = "- DOMAIN,later.example,DIRECT\n" + edited.Content
+	if err := os.WriteFile(filepath.Join(dir, officialRulesRelPath), resaved(t, edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ApplyOfficialRulesWith(dir, embeddedOfficialRules(t), OfficialRulesOptions{ReplaceEdited: true, ExpectSHA256: dry.InstalledSHA256})
+	if err != nil || got.Outcome != OfficialRulesBlocked || got.Written || !strings.Contains(got.Detail, "changed") {
+		t.Fatalf("stale replace = %+v, %v", got, err)
+	}
+	if !strings.Contains(string(mustRead(t, filepath.Join(dir, officialRulesRelPath))), "later.example") {
+		t.Fatal("the later save was overwritten")
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

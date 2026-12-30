@@ -757,6 +757,8 @@ func NewRouter(d Deps) stdhttp.Handler {
 		adminGroup.GET("/rules/official/preview", officialRules.Preview)
 		adminGroup.POST("/rules/official/check", officialRules.Check)
 		adminGroup.POST("/rules/official/update", officialRules.Update)
+		adminGroup.GET("/rules/official/replace-preview", officialRules.ReplacePreview)
+		adminGroup.POST("/rules/official/replace", officialRules.Replace)
 
 		templates := handler.NewAdminTemplatesHandler(d.Repos.Template, d.Cfg.ConfigDir, d.Repos.RuleSet)
 		staffGroup.GET("/templates", templates.List)

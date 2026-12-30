@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import {
-  checkOfficialRules, getOfficialRulesStatus, previewOfficialRulesUpdate, setOfficialRulesMode, updateOfficialRules,
+  checkOfficialRules, getOfficialRulesStatus, previewOfficialRulesReplace, previewOfficialRulesUpdate, replaceOfficialRules, setOfficialRulesMode,
+  updateOfficialRules,
   type OfficialRulesStatus, type OfficialRulesUpdate,
 } from '@/api/rules'
 import { confirm } from '@/components/ConfirmHost'
@@ -13,6 +14,9 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ruleKeys } from '@/query/keys'
 import { useQueryScope } from '@/query/useQueryScope'
+
+/** How many of the lines that go are listed in the question; the rest are counted. */
+const REPLACE_LINES_SHOWN = 10
 
 /**
  * The official rule set's release, on the page of the rule set that carries it: which release is installed, whether the
@@ -111,6 +115,43 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
     } finally { setBusy(false) }
   }
 
+  /** Edited rules, put back to the official ones: the lines that go are shown before anything is written. */
+  async function replace() {
+    setBusy(true)
+    try {
+      const plan = await previewOfficialRulesReplace()
+      put(plan.status)
+      if (plan.outcome !== 'update') { explain(plan); return }
+      const shown = plan.removed_rule_lines.slice(0, REPLACE_LINES_SHOWN)
+      const ok = await confirm({
+        title: t('admin:rules.official.replace_confirm_title'),
+        message: [
+          t('admin:rules.official.replace_confirm_message', { removed: plan.removed_rules.toLocaleString(), added: plan.added_rules.toLocaleString(), to: plan.to }),
+          ...shown,
+          ...(plan.removed_rules > shown.length ? [t('admin:rules.official.replace_confirm_more', { count: plan.removed_rules - shown.length })] : []),
+          ...(plan.removed_groups.length > 0 ? [t('admin:rules.official.confirm_groups_removed', { names: plan.removed_groups.join('、') })] : []),
+          t('admin:rules.official.replace_confirm_kept'),
+        ].join('\n'),
+        confirmText: t('admin:rules.official.replace_confirm_action'),
+        // The removed lines do not come back: a stray Enter must not answer yes.
+        destructive: true, initialFocus: 'cancel',
+      })
+      if (!ok) return
+      if (dirtyNow.current) { pushToast({ message: t('admin:rules.official.save_first'), severity: 'warning' }); return }
+      const done = await replaceOfficialRules(plan.installed_sha256)
+      put(done.status)
+      if (!done.written) { explain(done); return }
+      if (dirtyNow.current) {
+        pushToast({ message: t('admin:rules.official.toast.updated_under_draft', { serial: done.to }), severity: 'warning' })
+        return
+      }
+      pushToast({ message: t('admin:rules.official.toast.replaced', { serial: done.to }), severity: 'success' })
+      await onApplied()
+    } catch {
+      await queryClient.invalidateQueries({ queryKey: key })
+    } finally { setBusy(false) }
+  }
+
   return (
     <section className="flex max-w-xl flex-col gap-2 rounded-md border p-4 text-sm" aria-label={t('admin:rules.official.title')}>
       <h3 className="font-medium">{t('admin:rules.official.title')}</h3>
@@ -150,8 +191,11 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
           {status.update_available && latest && (
             <Button size="sm" disabled={busy || dirty} onClick={() => void update()}>{t('admin:rules.official.update', { serial: latest.serial })}</Button>
           )}
+          {!installed.official && (
+            <Button variant="outline" size="sm" disabled={busy || dirty} onClick={() => void replace()}>{t('admin:rules.official.replace')}</Button>
+          )}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void check()}>{t('admin:rules.official.check')}</Button>
-          {status.update_available && dirty && <span className="text-muted-foreground">{t('admin:rules.official.save_first')}</span>}
+          {(status.update_available || !installed.official) && dirty && <span className="text-muted-foreground">{t('admin:rules.official.save_first')}</span>}
         </div>
       )}
     </section>

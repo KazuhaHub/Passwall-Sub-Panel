@@ -309,6 +309,21 @@ func (r *RuleSetRepo) readFile(path string) (*domain.RuleSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	rs, err := ParseRuleSet(b)
+	if err != nil {
+		return nil, err
+	}
+	if statErr == nil {
+		r.cache.Store(path, ruleSetCacheEntry{mtime: st.ModTime(), size: st.Size(), value: rs})
+	}
+	return rs, nil
+}
+
+// ParseRuleSet reads a rule set file's bytes the way the repository does,
+// members and options as stored. For a caller that holds a file's content
+// before it is written (the official rules update checks the file it is about
+// to write).
+func ParseRuleSet(b []byte) (*domain.RuleSet, error) {
 	var doc ruleSetFile
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		return nil, err
@@ -327,9 +342,6 @@ func (r *RuleSetRepo) readFile(path string) (*domain.RuleSet, error) {
 		MihomoRematchOutbounds:   doc.MihomoRematchOutbounds,
 		Content:                  mergeLegacyRuleSetContent(doc.MihomoRules, doc.Content),
 		Revision:                 revisionOf(b),
-	}
-	if statErr == nil {
-		r.cache.Store(path, ruleSetCacheEntry{mtime: st.ModTime(), size: st.Size(), value: rs})
 	}
 	return rs, nil
 }
