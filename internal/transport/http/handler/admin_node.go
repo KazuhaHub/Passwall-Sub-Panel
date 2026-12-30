@@ -186,6 +186,12 @@ type relayLineDTO struct {
 	// explicit "" / [] clears. Responses always carry both.
 	Region *string   `json:"region,omitempty"`
 	Tags   *[]string `json:"tags,omitempty"`
+	// FollowNode is whether the line takes the node's region and tags at every
+	// save of the node (ADR 0046); true beside labels that are neither the saved
+	// ones nor the node's is refused. Omitted in a request keeps a saved line as
+	// it is, and a new line follows unless it brings labels of its own.
+	// Responses always carry it.
+	FollowNode *bool `json:"follow_node,omitempty"`
 	// EntryPanelID selects a Passwall Node server that runs this line's
 	// forwarding; 0 or absent is an external entry configured outside PSP.
 	EntryPanelID int64 `json:"entry_panel_id,omitempty"`
@@ -1358,6 +1364,7 @@ func parseRelays(dtos []relayLineDTO) ([]domain.RelayLine, error) {
 			Domain:       strings.TrimSpace(d.Domain),
 			ClientTLS:    d.ClientTLS,
 			Enabled:      d.Enabled,
+			FollowNode:   d.FollowNode,
 			EntryPanelID: d.EntryPanelID,
 			// nil keeps the saved factor (resolved by the node service).
 			TrafficFactorMilli: d.TrafficFactorMilli,
@@ -1390,13 +1397,20 @@ func parseRelays(dtos []relayLineDTO) ([]domain.RelayLine, error) {
 		if d.EntryPanelID > 0 && d.Port == 0 && d.Mode != nil && !line.Tunnel() && !line.CDN() {
 			return nil, fmt.Errorf("relay line %d: a managed relay needs an entry port between 1 and 65535", i+1)
 		}
+		follows := d.FollowNode != nil && *d.FollowNode
 		if d.Region == nil {
 			line.RegionUnresolved = true
+		} else if follows {
+			// An echo of the node's own labels, which the line limits below do not
+			// bound; ResolveRelayLabels refuses anything else.
+			line.Region = *d.Region
 		} else if line.Region, err = domain.NormalizeLineRegion(*d.Region); err != nil {
 			return nil, fmt.Errorf("relay line %d: region must be at most %d bytes", i+1, domain.MaxLineRegionBytes)
 		}
 		if d.Tags == nil {
 			line.TagsUnresolved = true
+		} else if follows {
+			line.Tags = domain.CopyLineTags(*d.Tags)
 		} else if line.Tags, err = domain.NormalizeLineTags(*d.Tags); err != nil {
 			return nil, fmt.Errorf("relay line %d: at most %d tags of at most %d bytes each", i+1, domain.MaxLineTags, domain.MaxLineTagBytes)
 		}
@@ -1454,6 +1468,7 @@ func relayDTOsOn(landing *domain.Node, relays []domain.RelayLine, secrets bool) 
 			Enabled:            r.Enabled,
 			Region:             &region,
 			Tags:               &tags,
+			FollowNode:         ptrBool(r.FollowNode != nil && *r.FollowNode),
 			EntryPanelID:       r.EntryPanelID,
 			ManagedReady:       r.Gated() && r.ManagedReady,
 			Probe:              probeQualityOf(r.Probe),
@@ -1687,6 +1702,12 @@ func (h *AdminNodeHandler) PreviewLineVisibility(c *gin.Context) {
 	}
 	draft.Relays = make([]domain.RelayLine, len(req.Relays))
 	for i, line := range req.Relays {
+		// A following line carries the node's own labels, which are not bound by
+		// the limits of a line's.
+		if domain.SameLineLabels(line.Region, line.Tags, draft.Region, draft.Tags) {
+			draft.Relays[i] = domain.RelayLine{ID: strings.TrimSpace(line.ID), Region: draft.Region, Tags: draft.Tags}
+			continue
+		}
 		region, tags, err := normalizeLineLabels(line)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("relay line %d: %v", i+1, err)})
@@ -1771,6 +1792,8 @@ func (h *AdminNodeHandler) PreviewSeparatorGroups(c *gin.Context) {
 }
 
 func ptrInt(v int) *int { return &v }
+
+func ptrBool(v bool) *bool { return &v }
 
 // familyHealthDTO is one address family's probe result for the admin node list.
 type familyHealthDTO struct {

@@ -1496,6 +1496,13 @@ func (j *jsonPermOverrides) Scan(value any) error {
 type jsonTagFilter domain.TagFilter
 
 func (j jsonTagFilter) Value() (driver.Value, error) {
+	// No condition selects nothing (ADR 0046 §2). Before 4.5 that was so under
+	// "any" only and every other mode selected every node, so it is always
+	// written as "any": a version rolled back to must not hand out more, and
+	// the startup upgrade can tell a row this version wrote from an older one.
+	if domain.TagFilter(j).Empty() {
+		j.Mode = "any"
+	}
 	b, err := json.Marshal(domain.TagFilter(j))
 	return string(b), err
 }
@@ -1788,6 +1795,9 @@ func EnsureSchema(db *gorm.DB) error {
 		return err
 	}
 	if err := migrateV4_3(db); err != nil {
+		return err
+	}
+	if err := migrateV4_5(db); err != nil {
 		return err
 	}
 	return seedBuiltinRoles(db)

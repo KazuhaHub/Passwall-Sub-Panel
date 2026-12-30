@@ -6,10 +6,9 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { OptionCombobox } from '@/components/OptionCombobox'
 import { regionOptions as allRegions } from '@/utils/regions'
-import type { PreviewHint } from '@/hooks/useDraftPreview'
 import { validateHost, validateName } from '@/utils/validators'
 import { useNodesT } from '../shared/useNodesT'
-import { PreviewNote } from '../lines/fieldKit'
+import { GroupAccess } from '../../access/AccessCheck'
 import type { AddressFamily, FamilyAddresses } from './familyAddress'
 
 /** What the General tab and the create page's basics edit of a node. Tags are a list here, a comma text in the inbound form's state. */
@@ -99,7 +98,7 @@ function FamilyAddressFields({ family: p }: { family: FamilyAddressProps }) {
  * Name, address, region and tags, with the groups that would receive the node (ADR 0041) under the last two.
  * Controlled by the caller; it knows nothing about saving, so the General tab and the create page share it.
  */
-export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOptions = [], visible, removed, family }: {
+export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOptions = [], saved, removed, family }: {
   draft: GeneralDraft
   patch: (p: Partial<GeneralDraft>) => void
   error: (f: GeneralField) => string | undefined
@@ -107,8 +106,8 @@ export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOpt
   tagOptions: readonly string[]
   /** Regions in use (ISO codes), listed first in the country picker. */
   regionOptions?: readonly string[]
-  /** The groups that would see the node with these values; absent on the create page (nothing is saved yet to compare with). */
-  visible?: PreviewHint
+  /** The saved node these edit; absent while it is being created. Says which groups the draft reaches. */
+  saved?: { id: number; panel_id: number }
   removed?: string[]
   /** The IPv4 / IPv6 address fields, under the address; the create page leaves them out. */
   family?: FamilyAddressProps
@@ -140,14 +139,9 @@ export function GeneralFields({ draft, patch, error, blur, tagOptions, regionOpt
           {p => <TagsField id={p.id} aria-labelledby={p.labelId} value={draft.tags} suggestions={tagOptions} onChange={tags => set({ tags })} />}
         </Field>
       </div>
-      {(visible || (removed?.length ?? 0) > 0) && (
-        <div className="flex flex-col gap-1">
-          <PreviewNote hint={visible} testId="node-groups" none={t('nodes.node_groups.none')} unknown={t('nodes.line_labels.visibility_unknown')}
-            ready={groups => t('nodes.node_groups.visible', { groups: groups.join(t('nodes.line_labels.group_separator')) })} />
-          {(removed?.length ?? 0) > 0 && (
-            <p data-testid="node-groups-removed" className="text-xs text-destructive">{t('nodes.node_groups.removed', { groups: removed!.join(t('nodes.line_labels.group_separator')) })}</p>
-          )}
-        </div>
+      {saved && <GroupAccess nodeId={saved.id} panelId={saved.panel_id} node={{ region: draft.region.trim(), tags: draft.tags, address: draft.server_address.trim() }} onAdd={tags => set({ tags: [...draft.tags, ...tags] })} />}
+      {(removed?.length ?? 0) > 0 && (
+        <p data-testid="node-groups-removed" className="text-xs text-destructive">{t('nodes.node_groups.removed', { groups: removed!.join(t('nodes.line_labels.group_separator')) })}</p>
       )}
     </div>
   )

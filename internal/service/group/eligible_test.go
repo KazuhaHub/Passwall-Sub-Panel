@@ -3,6 +3,7 @@ package group
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,6 +35,8 @@ type eligGroups struct {
 	err     error
 	counts  atomic.Int32
 }
+
+func (r *eligNodes) List(context.Context) ([]*domain.Node, error) { return r.nodes, r.err }
 
 func (r *eligGroups) Delete(context.Context, int64) error { return nil }
 
@@ -444,6 +447,37 @@ func TestNodesFor_UnchangedWhenOff(t *testing.T) {
 	}
 	if n := e.panels.calls.Load() + e.agents.calls.Load() + e.policies.calls.Load(); n != 0 {
 		t.Fatalf("NodesFor on off groups read %d eligibility rows, want 0", n)
+	}
+}
+
+// The editors judge a condition themselves; which servers are closed to an
+// allowlisted group must be Eligible's own answer, for disabled nodes too.
+func TestAccessRulesNameTheServersClosedToAnAllowlistedGroup(t *testing.T) {
+	e := newEligEnv(t)
+	on, off := allowlistGroup(domain.DestStateOn), allowlistGroup(domain.DestStateOff)
+	on.ID, off.ID = 1, 2
+	e.groups.groups = []*domain.Group{off, on}
+	e.nodes.nodes = append(e.nodes.nodes, &domain.Node{ID: 90, PanelID: 999}, &domain.Node{ID: 91, PanelID: 999})
+	rules, err := e.svc.AccessRules(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 2 || len(rules[0].BlockedPanelIDs) != 0 {
+		t.Fatalf("a group without an allowlist has closed servers: %+v", rules)
+	}
+	for _, n := range e.nodes.nodes {
+		ok, err := e.svc.Eligible(context.Background(), n, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked := slices.Contains(rules[1].BlockedPanelIDs, n.PanelID); blocked == ok {
+			t.Errorf("panel %d: blocked=%v, Eligible=%v", n.PanelID, blocked, ok)
+		}
+	}
+	e.svc.InvalidateEligibility(0)
+	e.panels.err = errors.New("database unavailable")
+	if _, err := e.svc.AccessRules(context.Background()); err == nil {
+		t.Fatal("a failed read was answered as a verdict")
 	}
 }
 

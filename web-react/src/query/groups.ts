@@ -1,5 +1,5 @@
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { getGroup, listAllGroups, listGroups, type GroupListParams } from '@/api/groups'
+import { getGroup, listAllGroups, listGroupAccess, listGroups, type GroupListParams } from '@/api/groups'
 import type { Group, ListResponse } from '@/api/types'
 import { groupKeys } from './keys'
 import { freshness, policies } from './policies'
@@ -41,6 +41,19 @@ export function allGroupsQuery(scope: QueryScope) {
 
 export function useAllGroups(scope: QueryScope) {
   return useQuery(allGroupsQuery(scope))
+}
+
+/**
+ * Every group's access rule, for saying who may use a line. Read again on every mount for the catalogue's reason:
+ * a condition just changed on a group's page must not be judged by the old one.
+ */
+export function useGroupAccess(scope: QueryScope) {
+  return useQuery({
+    queryKey: groupKeys.access(scope),
+    queryFn: ({ signal }) => listGroupAccess(signal),
+    ...freshness(policies.dictionaries),
+    refetchOnMount: 'always' as const,
+  })
 }
 
 /**

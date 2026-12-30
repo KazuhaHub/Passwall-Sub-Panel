@@ -138,7 +138,9 @@ func (s *Service) planSetup(ctx context.Context, n *domain.Node, spec ports.Inbo
 	if err := s.validateManagedRelays(ctx, n); err != nil {
 		return nil, err
 	}
-	domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags)
+	if err := domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags); err != nil {
+		return nil, err
+	}
 	landing, err := s.planSetupListener(ctx, n, spec, opts.Loopbacks[n.PanelID], "landing")
 	if err != nil {
 		return nil, err

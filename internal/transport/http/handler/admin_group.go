@@ -195,6 +195,14 @@ func (h *AdminGroupHandler) Update(c *gin.Context) {
 	}
 	if req.TagFilter != nil {
 		next := domain.TagFilter{All: req.TagFilter.All, Tags: req.TagFilter.Tags, Mode: req.TagFilter.Mode}
+		// Until 4.5 an empty "all" filter selected every node, and the upgrade
+		// turned such groups into match-all. A page or script from before still
+		// sends the old spelling, often only to rename the group; taking it at
+		// its new meaning would cut every member off. Saying nobody takes "any".
+		if g.TagFilter.All && next.Empty() && next.Mode != "any" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "tag_filter has no conditions, which now selects no node: set all to true to keep every node, or mode to \"any\" to select none. If this page was open before the upgrade, reload it.", "code": "tag_filter_empty"})
+			return
+		}
 		// The group editor sends tag_filter on every save, so its presence
 		// says nothing. Only a filter that selects differently counts; the
 		// request's spelling is still stored as sent.
@@ -396,6 +404,30 @@ func sameIntPtr(a, b *int) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
+}
+
+// groupAccessDTO is what the node and line editors need to say which groups a
+// line reaches: the group's condition and the servers closed to it.
+type groupAccessDTO struct {
+	ID              int64        `json:"id"`
+	Name            string       `json:"name"`
+	TagFilter       tagFilterDTO `json:"tag_filter"`
+	BlockedPanelIDs []int64      `json:"blocked_panel_ids"`
+}
+
+// Access answers GET /admin/groups/access: every group's access rule at once.
+// A failed read is an error, never a group without blocked servers.
+func (h *AdminGroupHandler) Access(c *gin.Context) {
+	rules, err := h.group.AccessRules(c.Request.Context())
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	out := make([]groupAccessDTO, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, groupAccessDTO{ID: r.Group.ID, Name: r.Group.Name, TagFilter: toGroupDTO(r.Group).TagFilter, BlockedPanelIDs: r.BlockedPanelIDs})
+	}
+	c.JSON(http.StatusOK, gin.H{"groups": out})
 }
 
 // groupNodePreviewRequest is the group editor's unsaved tag_filter.

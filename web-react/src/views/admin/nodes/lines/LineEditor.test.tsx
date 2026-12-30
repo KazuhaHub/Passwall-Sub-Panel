@@ -68,7 +68,7 @@ describe('adding a line', () => {
     const body = metadataPuts()[0][1] as Record<string, unknown> & { relays: Record<string, unknown>[] }
     expect(Object.keys(body).sort()).toEqual(['flow', 'hide_direct', 'relays'])
     expect(body.relays[0]).toMatchObject({ id: 'T1', mode: 'tunnel', entry_panel_id: 3 })
-    expect(body.relays[1]).toMatchObject({ name: 'Entry GZ', address: 'gz.example', port: 20443, entry_panel_id: 2, enabled: true, region: 'TW', tags: ['premium'] })
+    expect(body.relays[1]).toMatchObject({ name: 'Entry GZ', address: 'gz.example', port: 20443, entry_panel_id: 2, enabled: true, follow_node: true })
     expect(body.relays[1]).not.toHaveProperty('id')
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledWith({ addedId: 'N1', isNew: true }))
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: 'Line "Entry GZ" added' }))
@@ -122,17 +122,32 @@ describe('editing a saved line', () => {
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: 'Line saved' }))
   })
 
-  it('previews the groups that would receive the line with the labels as typed', async () => {
-    serve(landing([forward]))
-    api.post.mockResolvedValue({ data: { groups: [{ id: 1, name: 'VIP' }], node_groups: [1], saved_node_groups: [1], relays: [[]] } })
+  it('says which groups would get the line with the labels as typed, and why one would not', async () => {
+    serve(landing([{ ...forward, tags: ['cn2'] }]))
     open('F1')
-    expect((await screen.findByTestId('line-visibility')).textContent).toBe('No group can see this line; it appears in no subscription')
-    fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'HK' } })
-    await waitFor(() => {
-      const last = api.post.mock.calls.filter(([u]) => u === '/admin/nodes/1/line-visibility').at(-1)![1]
-      expect(last.relays).toEqual([{ id: 'F1', region: 'HK', tags: ['cmcc'] }])
-    })
+    const summary = await screen.findByTestId('group-access-summary')
+    expect(summary.textContent).toBe('No group can use this')
+    // Nothing of the look-up shows until it is asked for.
+    expect(screen.queryByLabelText('Group name')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Check a group' }))
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'vi' } })
+    expect(screen.getByTestId('access-reason').textContent).toBe('Cannot use: this line has none of the tags cmcc, premium')
+    fireEvent.click(screen.getByRole('button', { name: 'Add cmcc to this line' }))
+    expect(summary.textContent).toBe('1 group can use this: VIP')
     expect(metadataPuts()).toHaveLength(0)
+  })
+
+  it('a following line shows the node\'s labels and sends none of its own', async () => {
+    serve(landing([forward]))
+    open('F1')
+    fireEvent.click(await screen.findByRole('switch', { name: "Use the node's region and tags" }))
+    expect(screen.queryByLabelText('Region')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save line' }))
+    await waitFor(() => expect(metadataPuts()).toHaveLength(1))
+    const sent = metadataPuts()[0][1].relays[0]
+    expect(sent.follow_node).toBe(true)
+    expect(sent.region).toBeUndefined()
+    expect(sent.tags).toBeUndefined()
   })
 
   it('shows what the server says of a CDN line and keeps its kind fixed', async () => {

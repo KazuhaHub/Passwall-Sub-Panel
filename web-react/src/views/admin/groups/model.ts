@@ -82,13 +82,10 @@ export function buildTagConditions(f: GroupForm): string[] {
 
 /** The tag_filter exactly as a save sends it, and as the live preview asks about it. */
 export function tagFilterOf(f: GroupForm): TagFilter {
-  return {
-    all: f.all,
-    // Send "all" / "any" — backend treats empty as "all", but being explicit
-    // makes the wire shape self-describing.
-    mode: f.mode,
-    tags: f.all ? [] : buildTagConditions(f),
-  }
+  const tags = f.all ? [] : buildTagConditions(f)
+  // No condition is nobody. It is sent as "any": before 4.5 an empty "all" meant every node, and the server refuses
+  // that spelling for a group that matches all (ADR 0046).
+  return { all: f.all, mode: !f.all && tags.length === 0 ? 'any' : f.mode, tags }
 }
 
 export function formOf(g: Group): GroupForm {

@@ -44,7 +44,7 @@ func TestLineMatchesUsesNodeFilterSemanticsOnLineLabels(t *testing.T) {
 		want   bool
 	}{
 		{"all filter", domain.TagFilter{All: true}, "", nil, true},
-		{"empty all-mode is vacuous", domain.TagFilter{}, "", nil, true},
+		{"empty all-mode matches nothing", domain.TagFilter{}, "HK", []string{"x"}, false},
 		{"empty any-mode matches nothing", domain.TagFilter{Mode: "any"}, "HK", []string{"x"}, false},
 		{"region is case-insensitive", domain.TagFilter{Tags: []string{"region:hk"}}, "HK", nil, true},
 		{"region reads the line", domain.TagFilter{Tags: []string{"region:HK"}}, "CN", nil, false},

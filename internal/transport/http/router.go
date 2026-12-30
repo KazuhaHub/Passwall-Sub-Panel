@@ -707,6 +707,7 @@ func NewRouter(d Deps) stdhttp.Handler {
 		// Group CRUD shapes who can see which nodes — admin-only structure.
 		// Operators need to read groups to pick one when creating a user.
 		staffGroup.GET("/groups", groups.List)
+		staffGroup.GET("/groups/access", groups.Access)
 		staffGroup.GET("/groups/:id", groups.Get)
 		adminGroup.POST("/groups", groups.Create)
 		previewPOST(adminGroup, "/groups/node-preview", groups.PreviewNodes)

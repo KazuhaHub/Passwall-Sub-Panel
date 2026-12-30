@@ -1,3 +1,4 @@
+import { lineLabels, nodeLabels } from '../../access/rules'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -62,6 +63,8 @@ export function LineDialog({ item, newLine, editor, nav, siblings, colors, label
     <><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words">{children}</dd></>
   )
   const node = item?.node
+  const relay = direct ? undefined : node?.relays?.find(r => r.id === row?.line_id)
+  const own = node && (relay ? lineLabels(node, relay) : nodeLabels(node))
   const probe = row?.probe
   const observed = node && (node.observed_protocol || (node.observed_port ?? 0) > 0)
 
@@ -104,8 +107,8 @@ export function LineDialog({ item, newLine, editor, nav, siblings, colors, label
               {row.landing?.panel_name ? <span className="text-muted-foreground"> · {row.landing.panel_name}</span> : null}
             </Row>
             {row.traffic_factor_milli !== undefined && row.traffic_factor_milli !== 1000 && <Row label={t('nodes.col.factor')}>×{row.traffic_factor_milli / 1000}</Row>}
-            {(row.landing?.region || (node?.tags ?? []).length > 0) && (
-              <Row label={t('nodes.sheet.region_tags')}>{[row.landing?.region, ...(node?.tags ?? [])].filter(Boolean).join(' · ')}</Row>
+            {own && (own.region || own.tags.length > 0) && (
+              <Row label={t('nodes.sheet.region_tags')}>{[own.region, ...own.tags].filter(Boolean).join(' · ')}</Row>
             )}
             {probe && probe.state !== 'unknown' && (
               <Row label={t('nodes.sheet.quality')}>{t(`nodes.probe.state_${probe.state}`)} · {t('nodes.probe.rtt', { ms: Math.round(probe.median_rtt_ms) })} · {t('nodes.probe.loss', { percent: Math.round(probe.loss_percent) })}</Row>

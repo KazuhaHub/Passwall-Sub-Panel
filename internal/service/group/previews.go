@@ -34,6 +34,67 @@ func (s *Service) GroupsForNode(ctx context.Context, n *domain.Node) ([]int64, e
 	return out, nil
 }
 
+// AccessRule is what decides which lines one group may use: its saved
+// condition and, for a group with an allowlist, the servers of this panel that
+// cannot enforce it and so are closed to it whatever their labels.
+type AccessRule struct {
+	Group           *domain.Group
+	BlockedPanelIDs []int64
+}
+
+// AccessRules lists every group's rule, in group list order, for the editors
+// that explain a verdict while the labels are still being typed (ADR 0046 §4).
+// The condition is judged there; the servers cannot be, so they are answered
+// here with the same test Eligible uses.
+func (s *Service) AccessRules(ctx context.Context) ([]AccessRule, error) {
+	groups, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AccessRule, 0, len(groups))
+	var blocked []int64
+	read := false
+	for _, g := range groups {
+		rule := AccessRule{Group: g, BlockedPanelIDs: []int64{}}
+		if allowlisted(g) && s.elig.wired() {
+			if !read {
+				if blocked, err = s.panelsNotEnforcing(ctx); err != nil {
+					return nil, err
+				}
+				read = true
+			}
+			rule.BlockedPanelIDs = blocked
+		}
+		out = append(out, rule)
+	}
+	return out, nil
+}
+
+// panelsNotEnforcing lists the servers with a node, enabled or not, that
+// cannot enforce an allowlist.
+func (s *Service) panelsNotEnforcing(ctx context.Context) ([]int64, error) {
+	nodes, err := s.nodes.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	out := []int64{}
+	for _, n := range nodes {
+		if n == nil || n.IsSeparator() || seen[n.PanelID] {
+			continue
+		}
+		seen[n.PanelID] = true
+		ok, err := s.panelCanEnforce(ctx, n.PanelID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			out = append(out, n.PanelID)
+		}
+	}
+	return out, nil
+}
+
 // GroupPreviewNode is one node a draft group would include, with how many of
 // its lines that group would see (ADR 0041) out of its undeleted lines.
 type GroupPreviewNode struct {

@@ -515,7 +515,9 @@ func (s *Service) ImportExisting(ctx context.Context, n *domain.Node) error {
 	if err := resolveSourceCIDRs(nil, n); err != nil {
 		return err
 	}
-	domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags)
+	if err := domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags); err != nil {
+		return err
+	}
 	if err := s.validateManagedRelays(ctx, n); err != nil {
 		return err
 	}
@@ -623,7 +625,9 @@ func (s *Service) createInboundLocked(ctx context.Context, n *domain.Node, spec 
 			return err
 		}
 	}
-	domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags)
+	if err := domain.ResolveRelayLabels(nil, n.Relays, n.Region, n.Tags); err != nil {
+		return err
+	}
 	if err := s.validateManagedRelays(ctx, n); err != nil {
 		return err
 	}
@@ -801,23 +805,37 @@ func (s *Service) provisionNodeMembersInBackground(n *domain.Node) {
 	})
 }
 
-// provisionNodeMembers re-provisions every account-active member of the groups that include
-// n, attaching their shared client to n's inbound. Immediate per member, with a
-// sync-task-queue fallback on failure (via ResyncMembershipOrEnqueue). Synchronous +
-// testable; the caller runs it in the background.
-func (s *Service) provisionNodeMembers(ctx context.Context, n *domain.Node) {
+// replanNodeMembersInBackground re-plans the members of the groups n reaches
+// and of those only before reached: a group that lost the node has clients to
+// take away.
+func (s *Service) replanNodeMembersInBackground(before, n *domain.Node) {
+	was, snap := *before, *n
+	s.runBackground("node.replan-members", func(ctx context.Context) {
+		done := s.provisionNodeMembers(ctx, &snap)
+		for _, uid := range s.nodeMemberIDs(ctx, &was) {
+			if done[uid] {
+				continue
+			}
+			if err := s.resyncer.ResyncMembershipOrEnqueue(ctx, uid, "node "+snap.DisplayName+" left the group"); err != nil {
+				log.Warn("replan: member of a group that lost the node", "node_id", snap.ID, "user_id", uid, "err", err)
+			}
+		}
+	})
+}
+
+// nodeMemberIDs collects every account-active member of the groups that
+// include n, deduped and order-preserving. AccountLoginAllowed includes
+// historical expiry/quota encodings; their client is still provisioned but
+// EffectiveEnabled keeps it disabled until the service restriction clears.
+func (s *Service) nodeMemberIDs(ctx context.Context, n *domain.Node) []int64 {
 	if s.resyncer == nil || s.groups == nil || s.users == nil {
-		return
+		return nil
 	}
 	groups, err := s.groups.List(ctx)
 	if err != nil {
 		log.Warn("recreate: list groups for member provision", "node_id", n.ID, "err", err)
-		return
+		return nil
 	}
-	// Collect every account-active member of a matching group, deduped and
-	// order-preserving. AccountLoginAllowed includes historical expiry/quota
-	// encodings; their client is still provisioned but EffectiveEnabled keeps it
-	// disabled until the service restriction clears.
 	seen := make(map[int64]bool)
 	var memberIDs []int64
 	for _, g := range groups {
@@ -837,8 +855,18 @@ func (s *Service) provisionNodeMembers(ctx context.Context, n *domain.Node) {
 			memberIDs = append(memberIDs, u.ID)
 		}
 	}
+	return memberIDs
+}
+
+// provisionNodeMembers re-provisions every account-active member of the groups that include
+// n, attaching their shared client to n's inbound, and returns whom it covered. Immediate per
+// member, with a sync-task-queue fallback on failure (via ResyncMembershipOrEnqueue).
+// Synchronous + testable; the caller runs it in the background.
+func (s *Service) provisionNodeMembers(ctx context.Context, n *domain.Node) map[int64]bool {
+	memberIDs := s.nodeMemberIDs(ctx, n)
+	covered := make(map[int64]bool, len(memberIDs))
 	if len(memberIDs) == 0 {
-		return
+		return covered
 	}
 	// Warm-up: front-load every member's create onto n's inbound in ONE bulkCreate +
 	// bulkAttach (one Xray restart) before the per-member resyncs. Best-effort — on
@@ -851,6 +879,7 @@ func (s *Service) provisionNodeMembers(ctx context.Context, n *domain.Node) {
 	// present), so this no longer costs a per-member Xray restart for the create.
 	provisioned := 0
 	for _, uid := range memberIDs {
+		covered[uid] = true
 		if err := s.resyncer.ResyncMembershipOrEnqueue(ctx, uid, "provision client on recreated node "+n.DisplayName); err != nil {
 			log.Warn("recreate: provision member", "node_id", n.ID, "user_id", uid, "err", err)
 			continue
@@ -858,6 +887,7 @@ func (s *Service) provisionNodeMembers(ctx context.Context, n *domain.Node) {
 		provisioned++
 	}
 	log.Info("recreate: provisioned clients for node members", "node_id", n.ID, "members", provisioned, "warmed", len(memberIDs))
+	return covered
 }
 
 // ---- Update flows ----
@@ -975,9 +1005,11 @@ func (s *Service) updateMetadataLocked(ctx context.Context, previous, n *domain.
 	if err := s.checkSourceGuard(ctx, previous, &checked); err != nil {
 		return err
 	}
-	// Omitted line labels keep their saved value; new lines take the node's
-	// value after this save. Lines never follow later node edits (ADR 0040).
-	domain.ResolveRelayLabels(previous.Relays, n.Relays, n.Region, n.Tags)
+	// A line that follows the node takes the labels this save gives it; one with
+	// its own keeps them (ADR 0046).
+	if err := domain.ResolveRelayLabels(previous.Relays, n.Relays, n.Region, n.Tags); err != nil {
+		return err
+	}
 	// Check CDN lines against the saved transport and the flow in this request
 	// before planning any listeners.
 	saved := *previous
@@ -1044,10 +1076,17 @@ func (s *Service) updateMetadataLocked(ctx context.Context, previous, n *domain.
 	if err := s.followTunnelLines(ctx, &updated); err != nil {
 		return err
 	}
+	updated.ServerAddress, updated.Region, updated.Tags = n.ServerAddress, n.Region, n.Tags
 	// Each line a user can see has a client of its own (ADR 0043): a line that
-	// appears, disappears or changes who may see it re-plans the members.
-	if domain.LineSetChanged(previous.Relays, n.Relays) {
-		s.provisionNodeMembersInBackground(&updated)
+	// appears, disappears or changes who may see it re-plans the members. So do
+	// new labels or a new address on the node (node: conditions read it), which
+	// decide for the direct line and every line that follows. The groups are
+	// those the node reaches now and those it reached until this save: both have
+	// members whose clients change.
+	if domain.LineSetChanged(previous.Relays, n.Relays) ||
+		!domain.SameLineLabels(previous.Region, previous.Tags, n.Region, n.Tags) ||
+		!strings.EqualFold(previous.ServerAddress, n.ServerAddress) {
+		s.replanNodeMembersInBackground(previous, &updated)
 	}
 	return nil
 }
@@ -1934,7 +1973,9 @@ func decodeNodeCreateTask(payload string) (nodeCreateTaskPayload, error) {
 		p.Node.Relays[i].RegionUnresolved = relay.Region == nil
 		p.Node.Relays[i].TagsUnresolved = relay.Tags == nil
 	}
-	domain.ResolveRelayLabels(nil, p.Node.Relays, p.Node.Region, p.Node.Tags)
+	if err := domain.ResolveRelayLabels(nil, p.Node.Relays, p.Node.Region, p.Node.Tags); err != nil {
+		return p, err
+	}
 	return p, nil
 }
 

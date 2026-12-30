@@ -241,6 +241,9 @@ export interface RelayLine {
    *  line is created, independent afterwards. Omitted keeps the saved value. */
   region?: string
   tags?: string[]
+  /** The line takes the node's region and tags at every save of the node (ADR 0046); the two above are then ignored
+   *  in a request. Responses always carry it. */
+  follow_node?: boolean
   /** Passwall Node server that runs this line's forwarding. 0 / absent is an
    *  external entry whose forwarding is configured outside PSP. */
   entry_panel_id?: number

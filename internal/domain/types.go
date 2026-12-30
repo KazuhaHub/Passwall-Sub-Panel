@@ -325,6 +325,7 @@ type Group struct {
 
 // TagFilter expresses a node selection rule.
 //   - All=true matches every node (Mode + Tags ignored)
+//   - no Tags at all matches nothing, whatever the Mode (Empty, ADR 0046)
 //   - otherwise Tags is a list of conditions like "region:TW", "tag:reality",
 //     "server:tw-hinet" combined under Mode semantics:
 //     Mode == "" or "all" → AND (every condition must match)
@@ -336,6 +337,9 @@ type TagFilter struct {
 	// backwards compatibility with rows persisted before OR was added.
 	Mode string
 }
+
+// Empty reports a filter that states no condition: it selects nothing.
+func (f TagFilter) Empty() bool { return !f.All && len(f.Tags) == 0 }
 
 // Layout is the group-level render layout that controls node ordering and
 // visual separator placement.
@@ -780,11 +784,16 @@ type RelayLine struct {
 	// Enabled gates whether the line renders. A disabled line is kept in the
 	// DB (so the admin can toggle it back) but produces no subscription entry.
 	Enabled bool
-	// Region and Tags label this line in subscriptions only (flag, node sets,
-	// placeholders). They are copied from the node when the line is created and
-	// are independent afterwards; authorization never reads them (ADR 0040).
+	// Region and Tags label this line in subscriptions (flag, node sets,
+	// placeholders) and narrow which groups receive it (ADR 0040, 0041).
 	Region string
 	Tags   []string
+	// FollowNode is whether the line takes the node's Region and Tags at every
+	// save of the node (ADR 0046) instead of keeping its own. The labels above
+	// are always the effective ones, so nothing that reads them asks for this.
+	// Nil is a request that does not say, or a row an older version wrote;
+	// ResolveRelayLabels and the startup upgrade settle it.
+	FollowNode *bool `json:",omitempty"`
 	// RegionUnresolved / TagsUnresolved mark a field the request omitted. They
 	// exist only between request parsing and ResolveRelayLabels; storage
 	// refuses a line that still carries either marker.

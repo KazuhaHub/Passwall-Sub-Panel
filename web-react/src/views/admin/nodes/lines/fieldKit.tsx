@@ -1,7 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { PreviewHint } from '@/hooks/useDraftPreview'
 import type { LineDraft, LineField } from './lineModel'
 
 /** What every group of fields of the editor is given. */
@@ -24,11 +23,4 @@ export function PortInput({ value, onChange, className, ...rest }: { value: numb
     <Input {...rest} inputMode="numeric" autoComplete="off" value={value ? String(value) : ''} className={cn('tabular-nums', className)}
       onChange={e => onChange(Number(e.target.value.replace(/\D/g, '')) || 0)} />
   )
-}
-
-/** The one line an edit-time preview shows: the matched items, "none" as a warning, or "cannot be determined". Nothing while the first answer is pending. */
-export function PreviewNote({ hint, ready, none, unknown, testId }: { hint?: PreviewHint; ready: (items: string[]) => string; none: string; unknown: string; testId: string }) {
-  if (!hint || hint.state === 'loading') return null
-  const empty = hint.state === 'ready' && hint.items.length === 0
-  return <p data-testid={testId} className={cn('text-xs', empty ? 'text-destructive' : 'text-muted-foreground')}>{hint.state === 'error' ? unknown : empty ? none : ready(hint.items)}</p>
 }

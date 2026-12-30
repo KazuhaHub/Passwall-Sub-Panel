@@ -130,3 +130,24 @@ func TestGroupUpdateResyncsOnlyOnRealChange(t *testing.T) {
 		})
 	}
 }
+
+// Until 4.5 an empty "all" filter meant every node. A page or script from before
+// the upgrade that only renames such a group must not cut its members off.
+func TestGroupUpdateRefusesTheOldSpellingOfEveryNode(t *testing.T) {
+	r, repo, dispatched := groupUpdateHarness(domain.Group{ID: 7, Slug: "g", Name: "G", TagFilter: domain.TagFilter{All: true}})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/groups/7", strings.NewReader(`{"name":"G2","tag_filter":{"all":false,"tags":[],"mode":"all"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "tag_filter_empty") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if !repo.row.TagFilter.All || repo.row.Name != "G" || len(dispatched()) != 0 {
+		t.Fatalf("a refused save changed the group: %+v", repo.row)
+	}
+	// Saying nobody on purpose is what the new page sends.
+	putGroup(t, r, `{"tag_filter":{"all":false,"tags":[],"mode":"any"}}`)
+	if repo.row.TagFilter.All {
+		t.Fatal("match-all was not switched off")
+	}
+}

@@ -1,0 +1,32 @@
+{
+  "comment": "One rule, two implementations: internal/service/group decides, web-react/src/views/admin/access/rules.ts explains. Both suites run every case. gate is the first one that refuses: group (no condition), node, line; empty when allowed.",
+  "node": { "region": "TW", "tags": ["Premium", "server:hinet", "Two Words"], "address": "Land.example" },
+  "cases": [
+    { "name": "match-all", "filter": { "all": true, "tags": [] }, "line": { "region": "", "tags": [] }, "gate": "" },
+    { "name": "match-all ignores conditions", "filter": { "all": true, "tags": ["tag:none"] }, "gate": "" },
+    { "name": "no condition, all mode, is nobody", "filter": { "tags": [] }, "gate": "group" },
+    { "name": "no condition, any mode, is nobody", "filter": { "mode": "any", "tags": [] }, "gate": "group" },
+    { "name": "tag", "filter": { "tags": ["tag:Premium"] }, "gate": "" },
+    { "name": "bare tag", "filter": { "tags": ["Premium"] }, "gate": "" },
+    { "name": "tags are case-sensitive", "filter": { "tags": ["tag:premium"] }, "gate": "node" },
+    { "name": "region is not", "filter": { "tags": ["region:tw"] }, "gate": "" },
+    { "name": "keys are case-sensitive", "filter": { "tags": ["Region:TW"] }, "gate": "node" },
+    { "name": "node address, any case", "filter": { "tags": ["node:land.EXAMPLE"] }, "gate": "" },
+    { "name": "a line is still judged by its node's address", "filter": { "tags": ["node:land.example"] }, "line": { "region": "", "tags": [] }, "gate": "" },
+    { "name": "server: is a literal tag, not an address", "filter": { "tags": ["server:hinet"] }, "gate": "" },
+    { "name": "server: does not read the address", "filter": { "tags": ["server:land.example"] }, "gate": "node" },
+    { "name": "custom key", "filter": { "tags": ["vendor:x"] }, "gate": "node" },
+    { "name": "spaces around a condition", "filter": { "tags": ["  tag :  Two Words "] }, "gate": "" },
+    { "name": "a blank condition matches nothing", "filter": { "tags": [" "] }, "gate": "node" },
+    { "name": "a blank condition among any is harmless", "filter": { "mode": "any", "tags": ["", "Premium"] }, "gate": "" },
+    { "name": "leading colon is a bare tag", "filter": { "tags": [":Premium"] }, "gate": "node" },
+    { "name": "all needs every one", "filter": { "mode": "all", "tags": ["Premium", "region:US"] }, "gate": "node" },
+    { "name": "any needs one", "filter": { "mode": "any", "tags": ["Trusted", "region:TW"] }, "gate": "" },
+    { "name": "an unknown mode is all", "filter": { "mode": "some", "tags": ["Premium", "Trusted"] }, "gate": "node" },
+    { "name": "the line narrows its node", "filter": { "tags": ["Premium"] }, "line": { "region": "TW", "tags": ["Super"] }, "gate": "line" },
+    { "name": "the line cannot widen its node", "filter": { "tags": ["Super"] }, "line": { "region": "TW", "tags": ["Super"] }, "gate": "node" },
+    { "name": "node and line may pass on different conditions", "filter": { "mode": "any", "tags": ["Premium", "Super"] }, "line": { "region": "US", "tags": ["Super"] }, "gate": "" },
+    { "name": "a server that cannot enforce the allowlist", "filter": { "tags": ["Premium"] }, "blocked": true, "gate": "server" },
+    { "name": "the condition is asked before the server", "filter": { "tags": ["Trusted"] }, "blocked": true, "gate": "node" }
+  ]
+}

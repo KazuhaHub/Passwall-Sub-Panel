@@ -10,7 +10,9 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { useDraftPreview } from '@/hooks/useDraftPreview'
 import { groupKeys } from '@/query/keys'
+import { useAllNodes } from '@/query/nodes'
 import { useQueryScope } from '@/query/useQueryScope'
+import { LineAccess } from '../access/AccessCheck'
 import { NodePreview } from './NodePreview'
 import { tagFilterOf, type GroupForm } from './model'
 import { useGroupsT } from './useGroupsT'
@@ -44,6 +46,7 @@ export function NodesTab({ form, setForm, groupId }: {
     staleTime: 60_000,
     retry: false,
   })
+  const allNodes = useAllNodes(scope)
   const options = useMemo(() => {
     const regions = new Set<string>(); const tags = new Set<string>(); const servers = new Set<string>()
     for (const n of nodes.data?.items ?? []) {
@@ -87,6 +90,7 @@ export function NodesTab({ form, setForm, groupId }: {
           </Field>
         </>
       )}
+      <LineAccess filter={draft} groupId={groupId} nodes={allNodes.data} failed={allNodes.isError} />
       <NodePreview state={preview} editing={groupId !== null} />
     </div>
   )

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { previewLineVisibility, type LineVisibilityDraft, type LineVisibilityView } from '@/api/nodes'
-import { previewHint, useDraftPreview, type DraftPreviewState, type PreviewHint } from '@/hooks/useDraftPreview'
+import { useDraftPreview, type DraftPreviewState } from '@/hooks/useDraftPreview'
 
 export type LineVisibilityState = DraftPreviewState<LineVisibilityView>
 
@@ -10,24 +10,10 @@ export function useLineVisibility(nodeId: number, draft: LineVisibilityDraft | n
   return useDraftPreview(key, signal => previewLineVisibility(nodeId, draft as LineVisibilityDraft, signal))
 }
 
-/** The group names that would see one draft line. */
-export function lineVisibilityHint(state: LineVisibilityState, kind: 'relays', index: number): PreviewHint | undefined {
-  return previewHint(state, data => {
-    const ids = data[kind][index]
-    if (!ids) return undefined
-    const names = new Map(data.groups.map(group => [group.id, group.name]))
-    return ids.map(id => names.get(id) ?? `#${id}`)
-  })
-}
-
-/** The groups that would see the node itself, and those this save removes it from. */
-export function nodeGroupsHint(state: LineVisibilityState): { now?: PreviewHint; removed: string[] } {
-  const now = previewHint(state, data => {
-    const names = new Map(data.groups.map(group => [group.id, group.name]))
-    return data.node_groups.map(id => names.get(id) ?? `#${id}`)
-  })
-  if (state.status !== 'ready') return { now, removed: [] }
+/** The groups that have the node now and that this save would remove it from. */
+export function removedGroups(state: LineVisibilityState): string[] {
+  if (state.status !== 'ready') return []
   const names = new Map(state.data.groups.map(group => [group.id, group.name]))
   const kept = new Set(state.data.node_groups)
-  return { now, removed: state.data.saved_node_groups.filter(id => !kept.has(id)).map(id => names.get(id) ?? `#${id}`) }
+  return state.data.saved_node_groups.filter(id => !kept.has(id)).map(id => names.get(id) ?? `#${id}`)
 }

@@ -193,7 +193,7 @@ func TestPruneSingBoxLinesDependenciesAndCustomValues(t *testing.T) {
 type referenceGroupRepo struct{ ports.GroupRepo }
 
 func (referenceGroupRepo) GetByID(context.Context, int64) (*domain.Group, error) {
-	return &domain.Group{ID: 1}, nil
+	return &domain.Group{ID: 1, TagFilter: domain.TagFilter{All: true}}, nil
 }
 
 type referenceGroupResolver struct{ nodes []*domain.Node }
