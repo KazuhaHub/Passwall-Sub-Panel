@@ -76,6 +76,9 @@ type officialRulesStatusDTO struct {
 	Installed struct {
 		Official bool `json:"official"`
 		Serial   int  `json:"serial"`
+		// OwnRules counts the administrator's rule lines kept above the
+		// official rules.
+		OwnRules int `json:"own_rules"`
 	} `json:"installed"`
 	EmbeddedSerial  int                      `json:"embedded_serial"`
 	Latest          *officialRulesReleaseDTO `json:"latest"`
@@ -98,7 +101,7 @@ type officialRulesReleaseDTO struct {
 func (h *AdminOfficialRulesHandler) status(ctx context.Context, s officialrules.Status) officialRulesStatusDTO {
 	var out officialRulesStatusDTO
 	out.Mode, out.AutoSkipped = h.mode(ctx), s.AutoSkipped
-	out.Installed.Official, out.Installed.Serial = s.Installed.Official, s.Installed.Serial
+	out.Installed.Official, out.Installed.Serial, out.Installed.OwnRules = s.Installed.Official, s.Installed.Serial, s.Installed.OwnRules
 	out.EmbeddedSerial = s.EmbeddedSerial
 	if s.Latest != nil {
 		out.Latest = &officialRulesReleaseDTO{Serial: s.Latest.Serial, ReleasedAt: s.Latest.ReleasedAt, Rules: s.Latest.Rules}
@@ -118,8 +121,12 @@ type officialRulesUpdateDTO struct {
 	AddedGroups   []string `json:"added_groups"`
 	RemovedGroups []string `json:"removed_groups"`
 	// ReplacesEdited: the installed rules were edited and are replaced on
-	// request; RemovedRuleLines are then the first of the lines that go.
+	// request. KeptRules of the administrator's own lines move into the block
+	// above the official rules (KeptRuleLines are the first of them);
+	// RemovedRuleLines are the catch-alls among them, which cannot.
 	ReplacesEdited   bool     `json:"replaces_edited"`
+	KeptRules        int      `json:"kept_rules"`
+	KeptRuleLines    []string `json:"kept_rule_lines"`
 	RemovedRuleLines []string `json:"removed_rule_lines"`
 	// InstalledSHA256 names the rule set file this answer is about; the
 	// replacement that follows a preview sends it back as `expect`.
@@ -198,7 +205,8 @@ func (h *AdminOfficialRulesHandler) answer(c *gin.Context, do func() (officialru
 		From: result.From, To: result.To,
 		AddedRules: result.AddedRules, RemovedRules: result.RemovedRules,
 		AddedGroups: emptyIfNil(result.AddedGroups), RemovedGroups: emptyIfNil(result.RemovedGroups),
-		ReplacesEdited: result.ReplacesEdited, RemovedRuleLines: emptyIfNil(result.RemovedRuleLines),
+		ReplacesEdited: result.ReplacesEdited, KeptRules: result.KeptRules,
+		KeptRuleLines: emptyIfNil(result.KeptRuleLines), RemovedRuleLines: emptyIfNil(result.RemovedRuleLines),
 		InstalledSHA256: result.InstalledSHA256,
 		Status:          h.status(c.Request.Context(), result.Status),
 	})

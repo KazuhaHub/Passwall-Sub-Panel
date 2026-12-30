@@ -600,7 +600,7 @@ func TestReplacePutsEditedRulesBackWithoutTheNetwork(t *testing.T) {
 		Invalidate: func() { f.invalidated++ }, Exclusive: func(fn func()) { held++; fn() }})
 
 	dry, err := s.Replace(context.Background(), true, "")
-	if err != nil || dry.Written || !dry.ReplacesEdited || dry.RemovedRules != 1 || len(dry.RemovedRuleLines) != 1 || held != 0 || f.invalidated != 0 {
+	if err != nil || dry.Written || !dry.ReplacesEdited || dry.RemovedRules != 0 || len(dry.KeptRuleLines) != 1 || held != 0 || f.invalidated != 0 {
 		t.Fatalf("dry run = %+v, %v (lock %d, invalidated %d)", dry, err, held, f.invalidated)
 	}
 	got, err := s.Replace(context.Background(), false, dry.InstalledSHA256)
@@ -613,8 +613,9 @@ func TestReplacePutsEditedRulesBackWithoutTheNetwork(t *testing.T) {
 	if f.origin.fetches.Load() != 0 {
 		t.Fatal("replacing asked the origin")
 	}
-	if strings.Contains(f.installedContent(t), "mine.example") {
-		t.Fatal("the edited rules are still there")
+	// The administrator's own line is kept, in the block above the rules.
+	if !strings.Contains(f.installedContent(t), "mine.example") || got.Status.Installed.OwnRules != 1 {
+		t.Fatalf("the own line was not kept: %+v", got.Status.Installed)
 	}
 }
 

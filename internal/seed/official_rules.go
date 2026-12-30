@@ -173,9 +173,14 @@ type OfficialRulesResult struct {
 	AddedGroups, RemovedGroups []string
 	// ReplacesEdited is true when the installed rules were edited and the
 	// caller asked for them to be replaced all the same
-	// (ReplaceWithOfficialRules): the removed lines are then the
-	// administrator's own, and RemovedRuleLines lists the first of them.
+	// (ReplaceWithOfficialRules). The rule lines the release does not have
+	// are the administrator's own: they move into the own-rules block above
+	// the official rules, and KeptRuleLines lists the first of them.
+	// A catch-all among them (MATCH) cannot move up, where it would take
+	// every connection: it is removed, and RemovedRuleLines lists such lines.
 	ReplacesEdited   bool
+	KeptRules        int
+	KeptRuleLines    []string
 	RemovedRuleLines []string
 	// InstalledSHA256 is the digest of the rule set file this result is
 	// about. A preview hands it to the write that follows
@@ -200,9 +205,142 @@ type OfficialRulesOptions struct {
 	Check func(before, after []byte) error
 }
 
-// maxRemovedRuleLines bounds RemovedRuleLines: enough to recognise what goes,
-// not a second copy of the rule set.
-const maxRemovedRuleLines = 200
+// maxKeptRuleLines bounds KeptRuleLines: enough to recognise what moves, not
+// a second copy of the rule set. The block itself takes every line.
+const maxKeptRuleLines = 200
+
+// The own-rules block: lines at the very top of the rule body, between these
+// two comment lines, are the administrator's. Rules are first-match, so they
+// are matched before the official rules below, and may target groups of their
+// own. An official release never contains the block; what a release is
+// compared with, and what an update replaces, is the body below it.
+const (
+	ownRulesBeginPrefix = "# >>> 自有规则 own rules"
+	ownRulesEndPrefix   = "# <<< 自有规则 own rules"
+	ownRulesBegin       = ownRulesBeginPrefix + "：官方更新时保留，并先于下面的官方规则匹配。Kept across official updates; matched before the official rules below."
+	ownRulesEnd         = ownRulesEndPrefix
+)
+
+// splitOwnRules cuts a rule body into the own-rules block (through the line
+// that closes it) and the body below. A body that does not open with the
+// block, or never closes it, has none.
+func splitOwnRules(content string) (own, official string) {
+	first, _, _ := strings.Cut(content, "\n")
+	if !strings.HasPrefix(strings.TrimSpace(first), ownRulesBeginPrefix) {
+		return "", content
+	}
+	at := 0
+	for at < len(content) {
+		end := strings.IndexByte(content[at:], '\n')
+		line, next := content[at:], len(content)
+		if end >= 0 {
+			line, next = content[at:at+end], at+end+1
+		}
+		if at > 0 && strings.HasPrefix(strings.TrimSpace(line), ownRulesEndPrefix) {
+			return content[:next], content[next:]
+		}
+		at = next
+	}
+	return "", content
+}
+
+// eachRuleBodyLine calls each with every line of a rule body, trimmed, and
+// whether it is a rule.
+func eachRuleBodyLine(body string, each func(line string, rule bool)) {
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		each(line, strings.HasPrefix(line, "- "))
+	}
+}
+
+// ownRuleTargets returns every field after the first of the block's rule
+// lines: a superset of the groups its rules target, which is all its callers
+// need (a group named here is not the release's to remove).
+func ownRuleTargets(own string) map[string]bool {
+	out := map[string]bool{}
+	eachRuleBodyLine(own, func(line string, rule bool) {
+		if !rule {
+			return
+		}
+		for i, field := range strings.Split(strings.TrimPrefix(line, "- "), ",") {
+			if i > 0 {
+				out[strings.TrimSpace(field)] = true
+			}
+		}
+	})
+	return out
+}
+
+func countRuleLines(body string) (n int) {
+	eachRuleBodyLine(body, func(_ string, rule bool) {
+		if rule {
+			n++
+		}
+	})
+	return n
+}
+
+// ownLinesOf returns the rule lines of an edited body that the release does
+// not have, in their order, as text for the own-rules block and as a list. A
+// comment directly above such a line comes along when it is not the
+// release's own.
+func ownLinesOf(edited, release string) (text string, lines, dropped []string) {
+	left, theirs := map[string]int{}, map[string]bool{}
+	eachRuleBodyLine(release, func(line string, rule bool) {
+		if rule {
+			left[line]++
+		} else if line != "" {
+			theirs[line] = true
+		}
+	})
+	var b strings.Builder
+	var comments []string
+	eachRuleBodyLine(edited, func(line string, rule bool) {
+		switch {
+		case !rule:
+			if line == "" || !strings.HasPrefix(line, "#") || theirs[line] ||
+				strings.HasPrefix(line, ownRulesBeginPrefix) || strings.HasPrefix(line, ownRulesEndPrefix) {
+				comments = nil
+			} else {
+				comments = append(comments, line)
+			}
+			return
+		case left[line] > 0:
+			left[line]--
+		case isCatchAllRule(line):
+			dropped = append(dropped, line)
+		default:
+			for _, comment := range comments {
+				b.WriteString(comment + "\n")
+			}
+			b.WriteString(line + "\n")
+			lines = append(lines, line)
+		}
+		comments = nil
+	})
+	return b.String(), lines, dropped
+}
+
+// isCatchAllRule reports whether a rule line matches every connection.
+func isCatchAllRule(line string) bool {
+	kind, _, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "- ")), ",")
+	kind = strings.ToUpper(strings.TrimSpace(kind))
+	return kind == "MATCH" || kind == "FINAL"
+}
+
+// withOwnLines returns the own-rules block with text added at its end,
+// opening one when there is none.
+func withOwnLines(own, text string) string {
+	if text == "" {
+		return own
+	}
+	if own == "" {
+		return ownRulesBegin + "\n" + text + ownRulesEnd + "\n"
+	}
+	body := strings.TrimRight(own, "\r\n")
+	at := strings.LastIndexByte(body, '\n') + 1 // the closing line
+	return body[:at] + text + body[at:] + "\n"
+}
 
 // InstalledOfficialRules describes the installed default rule set.
 type InstalledOfficialRules struct {
@@ -210,6 +348,8 @@ type InstalledOfficialRules struct {
 	Official bool
 	// Serial is that release; 0 for a release from before stamps.
 	Serial int
+	// OwnRules counts the rule lines of the own-rules block above them.
+	OwnRules int
 }
 
 // InspectOfficialRules reads which official release, if any, the installed
@@ -223,14 +363,15 @@ func InspectOfficialRules(configDir string) InstalledOfficialRules {
 	if yaml.Unmarshal(installed, &have) != nil || have.MihomoRules != "" {
 		return InstalledOfficialRules{}
 	}
-	digest := officialContentSHA256(have.Content)
+	own, official := splitOwnRules(have.Content)
+	digest, n := officialContentSHA256(official), countRuleLines(own)
 	switch {
 	case have.Official != nil && have.Official.ContentSHA256 == digest:
-		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial}
+		return InstalledOfficialRules{Official: true, Serial: have.Official.Serial, OwnRules: n}
 	case digest == embeddedOfficialStamp().ContentSHA256:
-		return InstalledOfficialRules{Official: true, Serial: embeddedOfficialStamp().Serial}
+		return InstalledOfficialRules{Official: true, Serial: embeddedOfficialStamp().Serial, OwnRules: n}
 	case slices.Contains(historicalOfficialContentSHA256s, digest):
-		return InstalledOfficialRules{Official: true}
+		return InstalledOfficialRules{Official: true, OwnRules: n}
 	}
 	return InstalledOfficialRules{}
 }
@@ -355,7 +496,10 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 	doc := root.Content[0]
 
 	// Which release, if any, are the installed rules?
-	contentDigest := officialContentSHA256(have.Content)
+	// The own-rules block is the administrator's; the release is compared
+	// with, and replaces, the body below it.
+	own, installedRules := splitOwnRules(have.Content)
+	contentDigest := officialContentSHA256(installedRules)
 	stamped := have.Official != nil && have.Official.ContentSHA256 == contentDigest
 	if stamped {
 		result.From = have.Official.Serial
@@ -399,9 +543,25 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 	// dropped silently by the next save from the panel. Stop instead. A file
 	// with sub-rules or rematch outbounds may define groups of its own; those
 	// it lists in its order are its own and stay.
+	var kept []string
+	if result.ReplacesEdited {
+		// The lines the release does not have are the administrator's own:
+		// they go on being matched first, from the block.
+		var text string
+		var dropped []string
+		text, kept, dropped = ownLinesOf(installedRules, next.Content)
+		own = withOwnLines(own, text)
+		result.KeptRules = len(kept)
+		result.KeptRuleLines = kept[:min(len(kept), maxKeptRuleLines)]
+		result.RemovedRuleLines = dropped[:min(len(dropped), maxKeptRuleLines)]
+	}
+	ownTargets := ownRuleTargets(own)
 	known := slices.Clone(next.ProxyGroupOrder)
 	if have.ownsGroups() {
 		known = append(known, have.ProxyGroupOrder...)
+	}
+	for group := range ownTargets {
+		known = append(known, group)
 	}
 	for _, settings := range []map[string]yaml.Node{have.ProxyGroupMembers, have.ProxyGroupOptions} {
 		for group := range settings {
@@ -413,11 +573,9 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		}
 	}
 
-	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped)
-	result.AddedRules, result.RemovedRules = diffRuleLines(have.Content, next.Content)
-	if result.ReplacesEdited {
-		result.RemovedRuleLines = removedRuleLines(have.Content, next.Content, maxRemovedRuleLines)
-	}
+	order := mergeOfficialOrder(have, next.ProxyGroupOrder, stamped, ownTargets)
+	result.AddedRules, result.RemovedRules = diffRuleLines(installedRules, next.Content)
+	result.RemovedRules -= len(kept) // moved, not removed
 	for _, group := range order {
 		if !slices.Contains(have.ProxyGroupOrder, group) {
 			result.AddedGroups = append(result.AddedGroups, group)
@@ -432,7 +590,7 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		result.Outcome, result.Detail = OfficialRulesBlocked, err.Error()
 		return result, nil
 	}
-	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
+	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order, own)
 	if err != nil {
 		return blocked(err)
 	}
@@ -484,29 +642,6 @@ func diffRuleLines(old, new string) (added, removed int) {
 	return added, removed
 }
 
-// removedRuleLines lists, in their order, up to limit rule lines of old that
-// new does not have.
-func removedRuleLines(old, new string, limit int) []string {
-	left := map[string]int{}
-	rules := func(body string, each func(line string)) {
-		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-			if line = strings.TrimSpace(line); strings.HasPrefix(line, "- ") {
-				each(line)
-			}
-		}
-	}
-	rules(new, func(line string) { left[line]++ })
-	var out []string
-	rules(old, func(line string) {
-		if left[line] > 0 {
-			left[line]--
-		} else if len(out) < limit {
-			out = append(out, line)
-		}
-	})
-	return out
-}
-
 func skipOfficialRules(format string, args ...any) {
 	applog.Warn("seed: " + officialRulesFile + " was not upgraded to the new official rules: " + fmt.Sprintf(format, args...))
 }
@@ -514,8 +649,9 @@ func skipOfficialRules(format string, args ...any) {
 // rewriteOfficialRules returns the file to write: the release itself when the
 // installed file holds nothing of its own, otherwise the installed document
 // with the rules, the order and the stamp replaced.
-func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have, next officialRulesView, order []string) ([]byte, error) {
-	if slices.Equal(order, next.ProxyGroupOrder) && sameLocalFields(installed, release) {
+func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have, next officialRulesView, order []string, own string) ([]byte, error) {
+	content := own + next.Content
+	if own == "" && slices.Equal(order, next.ProxyGroupOrder) && sameLocalFields(installed, release) {
 		// Byte-identical to the release: its comments and layout are kept, as
 		// the whole-file upgrade always did for an untouched installation.
 		return release, nil
@@ -537,7 +673,7 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 		enc := yaml.NewEncoder(&out)
 		enc.SetIndent(2)
 		if !literal {
-			setMappingValue(doc, "content", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: next.Content})
+			setMappingValue(doc, "content", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: content})
 		}
 		if err := enc.Encode(root); err != nil {
 			return nil, fmt.Errorf("encode: %w", err)
@@ -546,7 +682,7 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 			return nil, fmt.Errorf("encode: %w", err)
 		}
 		if literal {
-			block, ok := literalBlock("content", next.Content)
+			block, ok := literalBlock("content", content)
 			if !ok {
 				continue
 			}
@@ -554,8 +690,12 @@ func rewriteOfficialRules(installed, release []byte, root, doc *yaml.Node, have,
 		}
 		// Never write a file that does not read back as the release it claims.
 		var check officialRulesView
-		if err := yaml.Unmarshal(out.Bytes(), &check); err == nil &&
-			officialContentSHA256(check.Content) == next.Official.ContentSHA256 &&
+		if yaml.Unmarshal(out.Bytes(), &check) != nil {
+			continue
+		}
+		checkOwn, checkRules := splitOwnRules(check.Content)
+		if checkOwn == own &&
+			officialContentSHA256(checkRules) == next.Official.ContentSHA256 &&
 			check.Official != nil && *check.Official == *next.Official &&
 			slices.Equal(check.ProxyGroupOrder, order) {
 			return out.Bytes(), nil
@@ -603,7 +743,7 @@ func literalBlock(key, text string) (string, bool) {
 // it, and each group the release adds goes right after the group it follows in
 // the release's order. A file with sub-rules or rematch outbounds may list
 // groups of its own, so nothing is taken out of its order.
-func mergeOfficialOrder(have officialRulesView, release []string, stamped bool) []string {
+func mergeOfficialOrder(have officialRulesView, release []string, stamped bool, ownTargets map[string]bool) []string {
 	digest := officialOrderSHA256(have.ProxyGroupOrder)
 	untouched := slices.Contains(historicalOfficialOrderSHA256s, digest)
 	if stamped && have.Official.OrderSHA256 == digest {
@@ -614,7 +754,7 @@ func mergeOfficialOrder(have officialRulesView, release []string, stamped bool) 
 	}
 	var order []string
 	for _, group := range have.ProxyGroupOrder {
-		if (slices.Contains(release, group) || have.ownsGroups()) && !slices.Contains(order, group) {
+		if (slices.Contains(release, group) || have.ownsGroups() || ownTargets[group]) && !slices.Contains(order, group) {
 			order = append(order, group)
 		}
 	}

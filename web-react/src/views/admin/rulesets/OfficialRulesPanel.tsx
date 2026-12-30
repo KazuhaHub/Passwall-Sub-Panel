@@ -115,25 +115,26 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
     } finally { setBusy(false) }
   }
 
-  /** Edited rules, put back to the official ones: the lines that go are shown before anything is written. */
+  /** Edited rules, put back to the official ones: what is kept, and what cannot be, is shown before anything is written. */
   async function replace() {
     setBusy(true)
     try {
       const plan = await previewOfficialRulesReplace()
       put(plan.status)
       if (plan.outcome !== 'update') { explain(plan); return }
-      const shown = plan.removed_rule_lines.slice(0, REPLACE_LINES_SHOWN)
+      const shown = plan.kept_rule_lines.slice(0, REPLACE_LINES_SHOWN)
       const ok = await confirm({
         title: t('admin:rules.official.replace_confirm_title'),
         message: [
-          t('admin:rules.official.replace_confirm_message', { removed: plan.removed_rules.toLocaleString(), added: plan.added_rules.toLocaleString(), to: plan.to }),
-          ...shown,
-          ...(plan.removed_rules > shown.length ? [t('admin:rules.official.replace_confirm_more', { count: plan.removed_rules - shown.length })] : []),
+          t('admin:rules.official.replace_confirm_message', { added: plan.added_rules.toLocaleString(), to: plan.to }),
+          ...(plan.kept_rules > 0 ? [t('admin:rules.official.replace_confirm_keeps', { count: plan.kept_rules }), ...shown] : [t('admin:rules.official.replace_confirm_keeps_none')]),
+          ...(plan.kept_rules > shown.length ? [t('admin:rules.official.replace_confirm_more', { count: plan.kept_rules - shown.length })] : []),
+          ...(plan.removed_rule_lines.length > 0 ? [t('admin:rules.official.replace_confirm_removes', { count: plan.removed_rules }), ...plan.removed_rule_lines.slice(0, REPLACE_LINES_SHOWN)] : []),
           ...(plan.removed_groups.length > 0 ? [t('admin:rules.official.confirm_groups_removed', { names: plan.removed_groups.join('、') })] : []),
           t('admin:rules.official.replace_confirm_kept'),
         ].join('\n'),
         confirmText: t('admin:rules.official.replace_confirm_action'),
-        // The removed lines do not come back: a stray Enter must not answer yes.
+        // The rules are reordered and nothing undoes it: a stray Enter must not answer yes.
         destructive: true, initialFocus: 'cancel',
       })
       if (!ok) return
@@ -160,6 +161,9 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
           : installed.serial > 0 ? t('admin:rules.official.installed_official', { serial: installed.serial })
             : t('admin:rules.official.installed_early')}
       </p>
+      {installed.official && installed.own_rules > 0 && (
+        <p className="text-muted-foreground">{t('admin:rules.official.own_rules', { count: installed.own_rules })}</p>
+      )}
       {latest && (
         <p className="text-muted-foreground">
           {status.update_available ? t('admin:rules.official.latest_available', { serial: latest.serial, rules: latest.rules.toLocaleString() })

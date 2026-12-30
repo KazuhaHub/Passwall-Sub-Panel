@@ -11,13 +11,13 @@ import { OfficialRulesPanel } from './OfficialRulesPanel'
 
 const STATUS = '/admin/rules/official/status'
 const status = (over: Record<string, unknown> = {}) => ({
-  installed: { official: true, serial: 6 }, embedded_serial: 6,
+  installed: { official: true, serial: 6, own_rules: 0 }, embedded_serial: 6,
   latest: { serial: 9, released_at: '2027-01-01T00:00:00Z', rules: 8500 },
   checked_at: '2027-01-02T03:04:05Z', update_available: true, last_error: '', mode: 'manual', auto_skipped: null, ...over,
 })
 const preview = (over: Record<string, unknown> = {}) => ({
   outcome: 'update', written: false, detail: '', from: 6, to: 9, added_rules: 12, removed_rules: 3,
-  added_groups: ['🧪 New'], removed_groups: [], replaces_edited: false, removed_rule_lines: [], installed_sha256: 'abc123', status: status(), ...over,
+  added_groups: ['🧪 New'], removed_groups: [], replaces_edited: false, kept_rules: 0, kept_rule_lines: [], removed_rule_lines: [], installed_sha256: 'abc123', status: status(), ...over,
 })
 
 function mount(props: Partial<Parameters<typeof OfficialRulesPanel>[0]> = {}) {
@@ -175,27 +175,33 @@ describe('the official rules panel', () => {
     expect(screen.queryByRole('switch')).toBeNull()
   })
 
-  it('edited rules can be put back: the lines that go are shown first, then it replaces and reloads', async () => {
-    const edited = status({ installed: { official: false, serial: 0 }, update_available: false })
+  it('edited rules can be put back: the lines that are kept are shown first, then it replaces and reloads', async () => {
+    const edited = status({ installed: { official: false, serial: 0, own_rules: 0 }, update_available: false })
     const lines = Array.from({ length: 14 }, (_, i) => `- DOMAIN,mine${i}.example,DIRECT`)
     installReads({
       [STATUS]: edited,
       '/admin/rules/official/replace-preview': preview({
-        from: 0, to: 6, added_rules: 3, removed_rules: 14, added_groups: [], removed_groups: ['🧩 Mine'], replaces_edited: true, removed_rule_lines: lines, status: edited,
+        from: 0, to: 6, added_rules: 3, removed_rules: 0, added_groups: [], removed_groups: [], replaces_edited: true, kept_rules: 14, kept_rule_lines: lines, status: edited,
       }),
     })
-    api.post.mockResolvedValue({ data: preview({ written: true, replaces_edited: true, to: 6, status: status({ update_available: false }) }) })
+    api.post.mockResolvedValue({ data: preview({ written: true, replaces_edited: true, to: 6, status: status({ installed: { official: true, serial: 6, own_rules: 14 }, update_available: false }) }) })
     const { onApplied } = mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Put back the official rules' }))
-    expect(await screen.findByText(/14 of your rule lines will be removed/)).toBeTruthy()
+    expect(await screen.findByText(/14 rule lines of your own are kept/)).toBeTruthy()
     expect(screen.getByText(/mine0\.example/)).toBeTruthy()
     expect(screen.getByText(/and 4 more/)).toBeTruthy()
     expect(screen.queryByText(/mine13\.example/)).toBeNull()
-    expect(screen.getByText(/Groups removed: 🧩 Mine/)).toBeTruthy()
     expect(api.post).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/replace', { expect: 'abc123' }))
     await waitFor(() => expect(onApplied).toHaveBeenCalled())
+  })
+
+  it('official rules with lines of your own above them say so', async () => {
+    installReads({ [STATUS]: status({ installed: { official: true, serial: 6, own_rules: 3 } }) })
+    mount()
+    expect(await screen.findByText('Release 6, as published')).toBeTruthy()
+    expect(screen.getByText(/3 rule lines of your own are kept above the official rules/)).toBeTruthy()
   })
 
   it('putting the rules back says why when it cannot, and writes nothing', async () => {
