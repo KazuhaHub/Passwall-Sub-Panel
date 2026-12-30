@@ -1,56 +1,59 @@
-import { useEffect, useId, useState } from 'react'
-import { Input } from '@/components/ui/input'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
 import { buildTzOptions, isKnownTz } from './tz'
 import { useAdminT } from './useAdminT'
 
 /**
- * The time zone the trend is bucketed in: free text with the browser's zone list as suggestions.
- * The URL (and so the chart request) only changes when the text is committed, on Enter, on leaving
- * the box or on picking a suggestion, never per keystroke. An unknown name is reported next to the
- * field and not committed, so the chart never asks the server for a zone it cannot resolve.
+ * The time zone the trend is bucketed in, picked from the browser's zone list by typing part of a name.
+ * Not a text box with a `<datalist>`: the browser filters those suggestions by the text in the box, and
+ * this box always holds a zone, so its list only ever offered the zone already chosen.
+ * The URL (and so the chart request) changes on a pick, never per keystroke; leaving the box without
+ * picking puts the current zone back.
  */
 export function TzField({ value, panelTz, onCommit }: { value: string; panelTz: string; onCommit: (tz: string) => void }) {
   const t = useAdminT()
   const id = useId()
-  const listId = `${id}-zones`
   const errorId = `${id}-error`
-  const [draft, setDraft] = useState(value)
-  const [invalid, setInvalid] = useState(false)
-  // The committed value moved from outside (the default realigning once the panel zone loads, Back, a link).
-  useEffect(() => { setDraft(value); setInvalid(false) }, [value])
-
-  const commit = (text: string) => {
-    const next = text.trim()
-    if (!isKnownTz(next)) { setInvalid(true); return }
-    setInvalid(false)
-    if (next !== value) onCommit(next)
-  }
+  // The text is held here because the combobox only puts the chosen zone back when an open list closes: text
+  // deleted with the list closed (or cleared with Escape) would stay blank over a chart still using the zone.
+  const [text, setText] = useState(value)
+  const [open, setOpen] = useState(false)
+  useEffect(() => { setText(value) }, [value])
+  // Kept stable while typing: the combobox puts the chosen zone back in the box whenever its items change.
+  const zones = useMemo(() => {
+    const list = buildTzOptions(panelTz)
+    // A link may carry a name the browser does not list (US/Pacific): keep it on offer rather than show an empty box.
+    return value === '' || list.includes(value) ? list : [value, ...list]
+  }, [panelTz, value])
+  const invalid = !isKnownTz(value)
 
   return (
     <div className="min-w-0">
       <Label htmlFor={id} className="mb-1.5">{t('traffic.trend.timezone')}</Label>
-      <Input
-        id={id}
-        className="w-full sm:w-56"
-        list={listId}
-        value={draft}
-        autoComplete="off"
-        spellCheck={false}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? errorId : undefined}
-        onChange={e => {
-          setDraft(e.target.value)
-          // A pick from the suggestion list arrives as a change to exactly one of the names: commit it now.
-          if (buildTzOptions(panelTz).includes(e.target.value)) commit(e.target.value)
-          else setInvalid(false)
-        }}
-        onBlur={() => commit(draft)}
-        onKeyDown={e => { if (e.key === 'Enter') commit(draft) }}
-      />
-      <datalist id={listId}>
-        {buildTzOptions(panelTz).map(z => <option key={z} value={z} />)}
-      </datalist>
+      <Combobox
+        items={zones}
+        value={value || null}
+        onValueChange={(z: string | null) => { if (z && z !== value) onCommit(z) }}
+        inputValue={text}
+        onInputValueChange={setText}
+        open={open}
+        onOpenChange={setOpen}
+        autoHighlight
+      >
+        <ComboboxInput
+          id={id}
+          className="w-full sm:w-56"
+          spellCheck={false}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          onBlur={() => { if (!open) setText(value) }}
+        />
+        <ComboboxContent>
+          <ComboboxEmpty>{t('traffic.trend.timezone_unknown')}</ComboboxEmpty>
+          <ComboboxList>{(z: string) => <ComboboxItem key={z} value={z}>{z}</ComboboxItem>}</ComboboxList>
+        </ComboboxContent>
+      </Combobox>
       {invalid && <p id={errorId} role="alert" className="mt-1 text-xs text-destructive">{t('traffic.trend.timezone_unknown')}</p>}
     </div>
   )
