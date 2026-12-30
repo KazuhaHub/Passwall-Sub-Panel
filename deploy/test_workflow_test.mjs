@@ -114,7 +114,8 @@ test('the deploy guard suites are all executed by go_static', () => {
     'deploy/compat/check-case-set.test.mjs',
     'deploy/compat/plan.test.mjs',
     'deploy/compat/evidence-index.test.mjs',
-    'deploy/compat/contract-source.test.mjs'
+    'deploy/compat/contract-source.test.mjs',
+    'deploy/sync_rules_test.mjs'
   ]) {
     assert(container.includes(suite), `${suite} is not run by any job`)
   }

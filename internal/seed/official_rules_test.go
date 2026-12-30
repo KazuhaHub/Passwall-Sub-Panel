@@ -2,6 +2,7 @@ package seed
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,8 +127,10 @@ func TestOfficialContentDigestIgnoresLineEndings(t *testing.T) {
 // and keeps everything it set.
 func TestOfficialRulesUpgradeKeepsLocalSettings(t *testing.T) {
 	newer, want := newerOfficialRules(t)
-	local := parseOfficialRules(t, embeddedOfficialRules(t))
-	local.Official = nil // as saved by a version that did not know the stamp
+	// The last rules from before stamps, as saved by a version that did not
+	// know the stamp: recognised by the closed list of historical digests.
+	local := parseOfficialRules(t, lastRulesMaintainedHere(t))
+	local.Official = nil
 	local.DirectSubscriptionDomain = true
 	local.ProxyGroupMembers = map[string]any{"💬 Ai平台": []any{map[string]any{"kind": "builtin", "value": "DIRECT"}}}
 	local.ProxyGroupOptions = map[string]any{"💬 Ai平台": map[string]any{"type": "url-test"}}
@@ -305,7 +308,7 @@ func TestOfficialRulesAreClaimedWhenTheStampIsMissing(t *testing.T) {
 func TestEnsureUpgradesResavedHistoricalRules(t *testing.T) {
 	current := embeddedOfficialRules(t)
 	want := parseOfficialRules(t, current)
-	withoutStamp := rulesBeforeOfficialStamp(t, current)
+	withoutStamp := rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))
 	for name, body := range map[string][]byte{
 		"before the stamp":         withoutStamp,
 		"before 🎬 葫芦视频 Hulu":       rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, withoutStamp)),
@@ -452,5 +455,36 @@ func TestOfficialRulesUpgradeMergeHandlesDroppedAndLeadingGroups(t *testing.T) {
 	want := []string{"New1", "New2", "C", "A", "B", "New3"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
+// The embedded rules are a release of the rules repository, taken as published
+// (deploy/sync-rules.mjs). rules.lock.json records which one. An edit made here
+// by hand would be lost at the next sync and would make this build's rules
+// differ from the release whose serial they carry, so it is rejected.
+func TestEmbeddedRulesAreThePublishedRelease(t *testing.T) {
+	raw, err := os.ReadFile("rules.lock.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock struct {
+		Repository string `json:"repository"`
+		Serial     int    `json:"serial"`
+		File       string `json:"file"`
+		SHA256     string `json:"sha256"`
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.Repository == "" || lock.File == "" || lock.Serial < 1 {
+		t.Fatalf("rules.lock.json is incomplete: %+v", lock)
+	}
+	embedded := embeddedOfficialRules(t)
+	if got := testSHA256(embedded); got != lock.SHA256 {
+		t.Fatalf("the embedded rules hash to %s, rules.lock.json says %s: change the rules in %s "+
+			"and take the new release with deploy/sync-rules.mjs", got, lock.SHA256, lock.Repository)
+	}
+	if doc := parseOfficialRules(t, embedded); doc.Official == nil || doc.Official.Serial != lock.Serial {
+		t.Fatalf("the embedded rules carry stamp %+v, rules.lock.json says serial %d", doc.Official, lock.Serial)
 	}
 }
