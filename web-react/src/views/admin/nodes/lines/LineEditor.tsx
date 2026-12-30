@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { frontErrorOf, suggestPort } from '@/api/fronts'
-import { switchLineMode, type LineVisibilityDraft } from '@/api/nodes'
+import { switchLineMode } from '@/api/nodes'
 import type { Server } from '@/api/servers'
 import { addRefusedSource, getNodeSourceGuard, type NodeSourceGuard } from '@/api/sourceGuard'
 import type { Node, RelayLine } from '@/api/types'
@@ -21,7 +21,6 @@ import { IconRandom } from '@/lib/icons'
 import { useAllNodes, useAllServers } from '@/query/nodes'
 import { useQueryScope } from '@/query/useQueryScope'
 import { milliToFactorText, factorTextToMilli } from '@/utils/trafficFactor'
-import { lineVisibilityHint, useLineVisibility } from '../../useLineVisibility'
 import { ServerSelect } from '../shared/ServerSelect'
 import { useNodesT } from '../shared/useNodesT'
 import { CdnFields } from './CdnFields'
@@ -122,17 +121,6 @@ function LineForm({ nodeId, lineId, node, servers, tagOptions, onDirtyChange, on
   const error = (f: LineField) => (attempted || touched.has(f) ? problems[f] : undefined)
   const blur = (f: LineField) => setTouched(s => (s.has(f) ? s : new Set(s).add(f)))
   const fields: FieldsProps | null = draft && { draft, patch, error, blur }
-
-  // Which groups would receive the line with the labels as typed (ADR 0041): this line among the node's saved ones.
-  const visibilityDraft = useMemo<LineVisibilityDraft | null>(() => {
-    if (!draft) return null
-    const labels = (l: { region?: string; tags?: string[] }) => ({ region: (l.region ?? '').trim(), tags: l.tags ?? [] })
-    const lines = (node.relays ?? []).map(r => ({ id: r.id, ...labels(r.id === draft.id ? draft : r) }))
-    if (!draft.id) lines.push({ id: undefined, ...labels(draft) })
-    return { server_address: node.server_address, region: node.region, tags: node.tags ?? [], relays: lines }
-  }, [draft?.id, draft?.region, draft?.tags, node.relays, node.server_address, node.region, node.tags]) // eslint-disable-line react-hooks/exhaustive-deps
-  const visibility = useLineVisibility(nodeId, visibilityDraft)
-  const visIndex = draft?.id ? (node.relays ?? []).findIndex(r => r.id === draft.id) : (node.relays ?? []).length
 
   function pickKind(next: LineKind) {
     setChoosing(false)
@@ -333,7 +321,7 @@ function LineForm({ nodeId, lineId, node, servers, tagOptions, onDirtyChange, on
 
             <FormSection title={t('nodes.line.section_display')}>
               <div className="flex flex-col gap-4">
-                <LabelsFields {...fields} tagOptions={tagOptions} visibility={lineVisibilityHint(visibility, 'relays', visIndex)} />
+                <LabelsFields {...fields} tagOptions={tagOptions} node={node} />
                 <Field orientation="horizontal" label={t('nodes.relay.only_line_name')} hint={labelPreview ? t('nodes.line.label_preview', { label: labelPreview }) : undefined}>
                   <Switch checked={!!draft.only_line_name} onCheckedChange={only_line_name => patch({ only_line_name })} />
                 </Field>

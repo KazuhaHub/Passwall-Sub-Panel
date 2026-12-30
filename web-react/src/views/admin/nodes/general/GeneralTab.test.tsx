@@ -61,15 +61,15 @@ describe('General tab', () => {
 
   it('previews the groups that would see the node, and the one it would leave', async () => {
     open()
-    await waitFor(() => expect(screen.getByTestId('node-groups').textContent).toContain('VIP'))
-    expect(screen.getByTestId('node-groups-removed').textContent).toContain('Staff')
+    await waitFor(() => expect(screen.getByTestId('node-groups-removed').textContent).toContain('Staff'))
+    expect(screen.getByTestId('group-access-summary').textContent).toContain('VIP')
     await pickRegion('Japan')
     await waitFor(() => expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ region: 'JP', relays: [{ id: 'F1', region: 'CN', tags: ['cmcc'] }] }))
   })
 
-  it('reminds that its region and tags do not reach existing lines, only when there are lines', async () => {
+  it('says how many lines change with it, only when there are lines', async () => {
     open()
-    expect(await screen.findByText(/does not change lines that already exist|existing lines/i)).toBeTruthy()
+    expect(await screen.findByText(/No line follows the node\. 1 line set separately stays as it is\./)).toBeTruthy()
   })
 })
 

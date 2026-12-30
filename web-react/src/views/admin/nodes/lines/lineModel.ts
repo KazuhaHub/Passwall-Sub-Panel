@@ -38,11 +38,11 @@ export function draftOf(line: RelayLine): LineDraft {
 }
 
 /**
- * The start of a new line of one kind. Region and tags are copied from the node, as a line made in the old editor
- * did; the entry server, name and address come from the person's choice of server.
+ * The start of a new line of one kind. It follows the node's region and tags; they are copied as well, so a line
+ * given its own starts from them; the entry server, name and address come from the person's choice of server.
  */
 export function blankDraft(kind: LineKind, node: { region: string; tags?: string[] }): LineDraft {
-  const base: LineDraft = { name: '', only_line_name: false, address: '', port: 0, sni: '', host: '', enabled: true, region: node.region.trim(), tags: [...(node.tags ?? [])], entry_panel_id: 0 }
+  const base: LineDraft = { name: '', only_line_name: false, address: '', port: 0, sni: '', host: '', enabled: true, follow_node: true, region: node.region.trim(), tags: [...(node.tags ?? [])], entry_panel_id: 0 }
   switch (kind) {
     case 'cdn': return { ...base, mode: 'cdn', domain: '', port: CDN_DEFAULT_PORT }
     case 'tunnel': return { ...base, mode: 'tunnel' }
@@ -70,7 +70,8 @@ export function wireLine(d: LineDraft): RelayLine {
     sni: r.sni?.trim() || undefined,
     host: r.host?.trim() || undefined,
     entry_panel_id: r.entry_panel_id || undefined,
-    ...lineLabelsInput(r),
+    // A following line's labels are the node's: the server fills them in.
+    ...(r.follow_node ? { region: undefined, tags: undefined } : lineLabelsInput(r)),
   }
 }
 
@@ -98,6 +99,6 @@ export function validateDraft(d: LineDraft, kind: LineKind = kindOf(d)): LinePro
   if (kind === 'forward' && !(Number(d.port) > 0)) out.port = 'line.err.port_required'
   if (Number(d.port) > 65535 || Number(d.port) < 0) out.port = 'line.err.port_range'
   if (d._factor_text !== undefined && factorTextToMilli(d._factor_text) === null) out.factor = 'validate.traffic_factor'
-  if ((d.region ?? '').trim().length > 64) out.region = 'line.err.region_long'
+  if (!d.follow_node && (d.region ?? '').trim().length > 64) out.region = 'line.err.region_long'
   return out
 }

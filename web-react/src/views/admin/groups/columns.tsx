@@ -58,19 +58,30 @@ function OverridesCell({ g }: { g: Group }) {
   return n === undefined || n === 0 ? DASH : <>{n}</>
 }
 
-/** The conditions of a filter as small badges: the first three, then "+n". */
+// tag: and region: are how a condition is stored, not something to read.
+const plain = (cond: string) => cond.replace(/^\s*(tag|region)\s*:\s*/, '')
+
+/** The conditions of a filter as one line of text: how they combine, when there are several, then each one. */
+export function conditionsText(g: Group, t: TFunction): string {
+  if (g.tag_filter.all) return t('admin:groups.tag.all')
+  const conds = g.tag_filter.tags ?? []
+  if (conds.length === 0) return t('admin:groups.tag.none')
+  const list = conds.map(plain).join(t('admin:nodes.line_labels.group_separator'))
+  return conds.length > 1 ? `${t(g.tag_filter.mode === 'any' ? 'admin:groups.mode.any_badge' : 'admin:groups.mode.all_badge')} ${list}` : list
+}
+
+/** The conditions of a filter as small badges: the first, then "+n". Two never fit the column whole. */
 function Conditions({ g, t }: { g: Group; t: TFunction }) {
   if (g.tag_filter.all) return <Badge variant="secondary">{t('admin:groups.tag.all')}</Badge>
   const tags = g.tag_filter.tags ?? []
-  if (tags.length === 0) return DASH
-  const isAny = g.tag_filter.mode === 'any'
-  const full = tags.join(isAny ? ' OR ' : ' AND ')
+  if (tags.length === 0) return <span className="text-muted-foreground">{t('admin:groups.tag.none')}</span>
+  const word = t(g.tag_filter.mode === 'any' ? 'admin:groups.mode.any_badge' : 'admin:groups.mode.all_badge')
   return (
-    <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden" title={full}>
+    <span className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden" title={conditionsText(g, t)}>
       {/* The conjunction first: whether the conditions all have to match or any one will is the whole meaning of the list. */}
-      <Badge variant="outline" className="shrink-0">{isAny ? t('admin:groups.mode.any_badge') : t('admin:groups.mode.all_badge')}</Badge>
-      {tags.slice(0, 2).map(tag => <Badge key={tag} variant="secondary" className="min-w-0 max-w-32 justify-start truncate">{tag}</Badge>)}
-      {tags.length > 2 && <span className="shrink-0 text-xs text-muted-foreground">{t('admin:groups.list.conditions_more', { count: tags.length - 2 })}</span>}
+      {tags.length > 1 && <span className="shrink-0 text-xs text-muted-foreground">{word}</span>}
+      {tags.slice(0, 1).map(tag => <Badge key={tag} variant="secondary" className="min-w-0 max-w-32 shrink justify-start"><span className="truncate">{plain(tag)}</span></Badge>)}
+      {tags.length > 1 && <span className="shrink-0 text-xs text-muted-foreground">{t('admin:groups.list.conditions_more', { count: tags.length - 1 })}</span>}
     </span>
   )
 }

@@ -95,6 +95,24 @@ export async function deleteGroup(id: number) {
   await client.delete(`/admin/groups/${id}`)
 }
 
+/** What decides which lines one group may use (ADR 0046): its condition and the servers closed to it. */
+export interface GroupAccessRule {
+  id: number
+  name: string
+  tag_filter: TagFilter
+  /** Servers that cannot enforce the group's allowlist, so their nodes are closed to it. Empty for a group without one. */
+  blocked_panel_ids: number[]
+}
+
+/** Every group's access rule. A malformed reply is a failed read, never "no group". */
+export async function listGroupAccess(signal?: AbortSignal): Promise<GroupAccessRule[]> {
+  const { data } = await client.get<{ groups: GroupAccessRule[] }>('/admin/groups/access', { signal, _skipErrorToast: true })
+  if (!Array.isArray(data?.groups) || !data.groups.every(g => g?.tag_filter && Array.isArray(g.blocked_panel_ids))) {
+    throw new Error('malformed group access rules')
+  }
+  return data.groups
+}
+
 /** What a draft tag_filter would include (ADR 0042 §1). */
 export interface GroupNodePreview {
   nodes: { id: number; name: string; region: string; visible_lines: number; total_lines: number }[]

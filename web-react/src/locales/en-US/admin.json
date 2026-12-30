@@ -3131,15 +3131,18 @@
     "line_labels": {
       "region": "Region",
       "tags": "Tags",
-      "node_change_hint": "Changing the node's region or tags does not change existing lines. Whether a group receives a line is decided by the line's own values; this only shapes subscriptions and is not access control.",
-      "visible_groups": "Visible to: {{groups}}",
       "group_separator": ", ",
-      "visible_none": "No group can see this line; it appears in no subscription",
-      "visibility_unknown": "Visible groups cannot be determined right now"
+      "follow": "Use the node's region and tags",
+      "follow_on": "When the node changes, this line changes with it.",
+      "follow_off": "This line has its own; changing the node does not affect it.",
+      "node_no_tags": "The node has no tags",
+      "node_followers_one": "Changing the region or tags also changes the 1 line that follows the node.",
+      "node_followers_other": "Changing the region or tags also changes the {{count}} lines that follow the node.",
+      "node_followers_none": "No line follows the node.",
+      "node_separate_one": "1 line set separately stays as it is.",
+      "node_separate_other": "{{count}} lines set separately stay as they are."
     },
     "node_groups": {
-      "visible": "In groups: {{groups}}",
-      "none": "This node is in no group: it appears in no subscription and is provisioned for no user",
       "removed": "Saving removes it from: {{groups}}"
     },
     "import": "Import",
@@ -3744,6 +3747,81 @@
       "toast": "Multiplier set on {{count}} lines",
       "partial": "{{ok}} servers done, {{fail}} failed",
       "failed": "Could not set the multiplier: {{message}}"
+    },
+    "access": {
+      "conditions": {
+        "all": "can use every line, including ones added later",
+        "empty": "has no condition, so it can use nothing",
+        "sentence": "can use lines {{parts}}",
+        "or": ", or ",
+        "and": ", and ",
+        "tag": "tagged {{names}}",
+        "tags_any": "tagged any of {{names}}",
+        "tags_all": "tagged all of {{names}}",
+        "region": "in region {{names}}",
+        "nodes_one": "of 1 chosen node",
+        "nodes_other": "of {{count}} chosen nodes",
+        "group": "This group {{sentence}}",
+        "never_regions": "asks for several regions at once, but a line has only one, so it can use nothing",
+        "never_nodes": "asks for several nodes at once, so it can use nothing",
+        "never_blank": "has a blank condition, so it can use nothing"
+      },
+      "names_more": "{{names}} and {{rest}} more",
+      "who": "Who can use it",
+      "groups_one": "1 group",
+      "groups_other": "{{count}} groups",
+      "nobody": "None",
+      "unknown": "Cannot tell right now which groups can use this",
+      "unknown_lines": "Cannot tell right now which lines this group can use",
+      "summary_one": "1 group can use this: {{names}}",
+      "summary_other": "{{count}} groups can use this: {{names}}",
+      "summary_none": "No group can use this",
+      "check_group": "Check a group",
+      "check_line": "Check a line",
+      "collapse": "Collapse",
+      "find_group": "Group name",
+      "find_line": "Line name",
+      "show": "Which to show",
+      "yes": "Can use",
+      "no": "Cannot use",
+      "yes_n": "Can use {{n}}",
+      "no_n": "Cannot use {{n}}",
+      "not_found": "Not found",
+      "none_yes": "None can use it",
+      "none_no": "None is refused",
+      "verdict": "{{verdict}}: {{reason}}",
+      "ok": {
+        "all": "this group can use every line",
+        "tags": "tagged {{names}}",
+        "met": "meets this group's conditions"
+      },
+      "why": {
+        "group": "this group has no condition, so it can use nothing",
+        "server": "this group has access control on, and this server cannot enforce its rules",
+        "node": "the node {{parts}}",
+        "line": "this line {{parts}}",
+        "tag_any": "is not tagged {{names}}",
+        "tags_any": "has none of the tags {{names}}",
+        "tags_all": "is missing the tags {{names}}",
+        "region": "is not in region {{names}}",
+        "node_address": "is not a chosen node",
+        "blank": "faces a blank condition nothing can meet",
+        "sep": ", "
+      },
+      "fix": {
+        "group": "Set this group's conditions",
+        "server": "Open access control",
+        "node_first": "A line cannot reach more groups than its node. Change the node's tags first.",
+        "node": "Change the node's tags",
+        "line": "Change this line",
+        "not_tags": "This is not about tags; adding one will not help.",
+        "tag": "Tag to add",
+        "add_node": "Add {{names}} to the node",
+        "add_line": "Add {{names}} to this line",
+        "others_one": "1 other group would also gain it: {{names}}. Takes effect after saving.",
+        "others_other": "{{count}} other groups would also gain it: {{names}}. Takes effect after saving.",
+        "others_none": "No other group is affected. Takes effect after saving."
+      }
     }
   },
   "users": {
@@ -4282,15 +4360,15 @@
       "pick": "Pick or type a value"
     },
     "hint": {
-      "mode": "AND = every condition must match; OR = at least one matches",
+      "mode": "Whether a line has to meet every condition or just one",
       "tags": "Pick existing regions/tags from the dropdown, or type a custom condition (e.g. server:foo).",
       "custom_conditions": "Comma-separated. For conditions the three boxes above don't cover, e.g. vendor:gcp."
     },
     "mode": {
-      "all": "AND (every condition matches)",
-      "any": "OR (any condition matches)",
-      "all_badge": "AND",
-      "any_badge": "OR"
+      "all": "All of them",
+      "any": "Any one of them",
+      "all_badge": "All of",
+      "any_badge": "Any of"
     },
     "table": {
       "name": "Name",
@@ -4304,7 +4382,8 @@
       "overrides": "Overrides"
     },
     "tag": {
-      "all": "All nodes"
+      "all": "All nodes",
+      "none": "Nothing"
     },
     "action": {
       "delete": "Delete",

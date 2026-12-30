@@ -6,7 +6,7 @@ import { FormValidityProvider } from '@/components/form/FormValidity'
 import { SaveBar } from '@/components/form/SaveBar'
 import { useAllNodes, useAllServers } from '@/query/nodes'
 import { useQueryScope } from '@/query/useQueryScope'
-import { nodeGroupsHint, useLineVisibility } from '../../useLineVisibility'
+import { removedGroups, useLineVisibility } from '../../useLineVisibility'
 import { useApplyNode } from '../lines/useNodeDetail'
 import { useNodesT } from '../shared/useNodesT'
 import { GENERAL_ID, GeneralFields, generalProblems, regionOptionsOf, type GeneralDraft, type GeneralField } from './GeneralFields'
@@ -67,12 +67,15 @@ export function GeneralTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
   const regions = useMemo(() => regionOptionsOf(nodes.data ?? NONE), [nodes.data])
   const tags = useMemo(() => [...new Set((nodes.data ?? NONE).flatMap(n => n.tags ?? []))].sort((a, b) => a.localeCompare(b)), [nodes.data])
 
-  // Which groups would receive the node with the unsaved values; its own lines are sent as saved (they are not edited here).
+  // Which groups this save would take the node from; its own lines are sent as saved (they are not edited here).
   const visibilityDraft = useMemo<LineVisibilityDraft>(() => ({
     server_address: draft.server_address, region: draft.region, tags: draft.tags,
-    relays: (node.relays ?? []).map(r => ({ id: r.id, region: (r.region ?? '').trim(), tags: r.tags ?? [] })),
+    relays: (node.relays ?? []).map(r => ({ id: r.id, region: (r.follow_node ? draft.region : r.region ?? '').trim(), tags: r.follow_node ? draft.tags : r.tags ?? [] })),
   }), [draft.server_address, draft.region, draft.tags, node.relays])
-  const groups = nodeGroupsHint(useLineVisibility(node.id, visibilityDraft))
+  const removed = removedGroups(useLineVisibility(node.id, visibilityDraft))
+
+  const followers = (node.relays ?? []).filter(r => r.follow_node).length
+  const own = (node.relays ?? []).length - followers
 
   async function save() {
     const bad = Object.keys(problems) as GeneralField[]
@@ -100,7 +103,7 @@ export function GeneralTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
     <FormValidityProvider>
       <form className="flex max-w-2xl flex-col gap-5" onSubmit={e => { e.preventDefault(); void save() }} noValidate>
         <GeneralFields draft={draft} patch={p => setEdit({ ...draft, ...p })} error={error} blur={f => setTouched(s => (s.has(f) ? s : new Set(s).add(f)))}
-          tagOptions={tags} regionOptions={regions} visible={groups.now} removed={groups.removed}
+          tagOptions={tags} regionOptions={regions} saved={node} removed={removed}
           family={{
             draft: family,
             patch: p => {
@@ -116,7 +119,7 @@ export function GeneralTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
             blur: f => setFamilyTouched(s => (s.has(f) ? s : new Set(s).add(f))),
             candidates,
           }} />
-        {(node.relays ?? []).length > 0 && <p className="text-xs text-muted-foreground">{t('nodes.line_labels.node_change_hint')}</p>}
+        {(node.relays ?? []).length > 0 && <p className="text-xs text-muted-foreground">{followers > 0 ? t('nodes.line_labels.node_followers', { count: followers }) : t('nodes.line_labels.node_followers_none')}{own > 0 && <> {t('nodes.line_labels.node_separate', { count: own })}</>}</p>}
         <SaveBar dirty={dirty} pending={pending} onSave={() => void save()} onDiscard={() => { setEdit(null); setTouched(new Set()); setAttempted(false); setFamilyEdit(null); setFamilyStart(null); setRefused({}); setFamilyTouched(new Set()) }} />
       </form>
     </FormValidityProvider>

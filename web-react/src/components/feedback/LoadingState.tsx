@@ -71,10 +71,12 @@ export function TableSkeleton({ rows = 6, cols = 5, className }: { rows?: number
 /** A card's body: a few lines of text. */
 export function CardSkeleton({ lines = 3, className }: { lines?: number; className?: string }) {
   return (
-    <Region className={cn('space-y-2', className)}>
-      {Array.from({ length: lines }, (_, i) => (
-        <Skeleton key={i} className={cn('h-4', i === lines - 1 ? 'w-2/3' : 'w-full')} />
-      ))}
+    <Region className={className}>
+      <div className="space-y-2">
+        {Array.from({ length: lines }, (_, i) => (
+          <Skeleton key={i} className={cn('h-4', i === lines - 1 ? 'w-2/3' : 'w-full')} />
+        ))}
+      </div>
     </Region>
   )
 }

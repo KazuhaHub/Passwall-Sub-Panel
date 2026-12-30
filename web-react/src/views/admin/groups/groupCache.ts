@@ -29,6 +29,7 @@ export function useGroupCache() {
     refreshLists() {
       void qc.invalidateQueries({ queryKey: groupKeys.lists(scope) })
       void qc.invalidateQueries({ queryKey: groupKeys.catalogue(scope) })
+      void qc.invalidateQueries({ queryKey: groupKeys.access(scope) })
     },
   }), [qc, scope])
 }

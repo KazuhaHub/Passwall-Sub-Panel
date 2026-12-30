@@ -3120,15 +3120,16 @@
     "line_labels": {
       "region": "Region",
       "tags": "Tags",
-      "node_change_hint": "修改节点的 Region 或 Tags 不会改变已有线路。线路是否下发给某分组按线路自己的值判断，只决定订阅内容，不是访问控制。",
-      "visible_groups": "可见分组：{{groups}}",
       "group_separator": "、",
-      "visible_none": "没有分组能看到这条线路，它不会出现在任何订阅中",
-      "visibility_unknown": "可见分组暂时无法计算"
+      "follow": "跟随节点的地区和标签",
+      "follow_on": "节点改了，这条线路一起变。",
+      "follow_off": "这条线路单独设置，节点改了不影响它。",
+      "node_no_tags": "节点没有标签",
+      "node_followers_other": "改了地区或标签，跟随节点的 {{count}} 条线路会一起变。",
+      "node_followers_none": "没有线路跟随节点。",
+      "node_separate_other": "{{count}} 条单独设置的线路不变。"
     },
     "node_groups": {
-      "visible": "可见分组：{{groups}}",
-      "none": "该节点不属于任何分组：不会出现在任何订阅中，也不会为任何用户开通",
       "removed": "保存后将从这些分组移出：{{groups}}"
     },
     "import": "纳管",
@@ -3724,6 +3725,77 @@
       "toast": "已设置 {{count}} 条线路的倍率",
       "partial": "{{ok}} 台服务器已完成，{{fail}} 台失败",
       "failed": "无法设置倍率：{{message}}"
+    },
+    "access": {
+      "conditions": {
+        "all": "能用全部线路，包括以后新增的",
+        "empty": "没有设置条件，什么都不能用",
+        "sentence": "能用{{parts}}的线路",
+        "or": "，或者",
+        "and": "，并且",
+        "tag": "带有{{names}}标签",
+        "tags_any": "带有{{names}}其中任意一个标签",
+        "tags_all": "带有{{names}}全部标签",
+        "region": "位于{{names}}地区",
+        "nodes_other": "属于指定的 {{count}} 个节点",
+        "group": "这个组{{sentence}}",
+        "never_regions": "要求线路同时位于几个地区，但一条线路只有一个地区，所以什么都不能用",
+        "never_nodes": "要求线路同时属于几个节点，所以什么都不能用",
+        "never_blank": "有一条空白条件，所以什么都不能用"
+      },
+      "names_more": "{{names}} 等 {{total}} 个",
+      "who": "谁能用",
+      "groups_other": "{{count}} 个组",
+      "nobody": "没有",
+      "unknown": "暂时查不到哪些组能用",
+      "unknown_lines": "暂时查不到这个组能用哪些线路",
+      "summary_other": "{{count}} 个组能用：{{names}}",
+      "summary_none": "没有组能用",
+      "check_group": "检查某个组",
+      "check_line": "检查某条线路",
+      "collapse": "收起",
+      "find_group": "输入用户组名称",
+      "find_line": "输入线路名称",
+      "show": "显示哪些",
+      "yes": "能用",
+      "no": "不能用",
+      "yes_n": "能用 {{n}}",
+      "no_n": "不能用 {{n}}",
+      "not_found": "没有找到",
+      "none_yes": "没有能用的",
+      "none_no": "没有不能用的",
+      "verdict": "{{verdict}}：{{reason}}",
+      "ok": {
+        "all": "这个组可以用全部线路",
+        "tags": "有 {{names}} 标签",
+        "met": "满足这个组的条件"
+      },
+      "why": {
+        "group": "这个组没有设置条件，什么都不能用",
+        "server": "这个组启用了访问控制，这台服务器无法执行它的规则",
+        "node": "节点{{parts}}",
+        "line": "这条线路{{parts}}",
+        "tag_any": "没有 {{names}} 标签",
+        "tags_any": "没有 {{names}} 中的任何一个标签",
+        "tags_all": "缺少 {{names}} 标签",
+        "region": "不在 {{names}} 地区",
+        "node_address": "不是指定的节点",
+        "blank": "有一条空白条件，无法满足",
+        "sep": "，"
+      },
+      "fix": {
+        "group": "去设置这个组的条件",
+        "server": "去看访问控制",
+        "node_first": "线路能给谁用不能超出它的节点，要先改节点的标签。",
+        "node": "去改节点的标签",
+        "line": "去改这条线路",
+        "not_tags": "不是标签的问题，加标签解决不了。",
+        "tag": "要加的标签",
+        "add_node": "给节点加上 {{names}} 标签",
+        "add_line": "给这条线路加上 {{names}} 标签",
+        "others_other": "另外还有 {{count}} 个组也会因此能用：{{names}}。保存后才生效。",
+        "others_none": "不影响其他组。保存后才生效。"
+      }
     }
   },
   "users": {
@@ -4262,15 +4334,15 @@
       "pick": "选择或输入"
     },
     "hint": {
-      "mode": "AND = 每条都要满足；OR = 任一满足即可",
+      "mode": "条件要全部满足，还是满足任意一个就行",
       "tags": "从下拉选已有 region / tag，或输入自定义条件（如 server:foo）。",
       "custom_conditions": "逗号分隔。用于上面三个框覆盖不到的条件，例如 vendor:gcp。"
     },
     "mode": {
-      "all": "AND（每条都要满足）",
-      "any": "OR（任一满足即可）",
-      "all_badge": "AND",
-      "any_badge": "OR"
+      "all": "全部满足",
+      "any": "任意一个",
+      "all_badge": "全部满足",
+      "any_badge": "任意一个"
     },
     "table": {
       "name": "名称",
@@ -4284,7 +4356,8 @@
       "overrides": "覆盖项"
     },
     "tag": {
-      "all": "所有节点"
+      "all": "所有节点",
+      "none": "什么都不能用"
     },
     "action": {
       "delete": "删除",

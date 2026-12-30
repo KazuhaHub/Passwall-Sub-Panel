@@ -2,6 +2,7 @@
 
 - 状态：已接受，已实现（2026-11-16，所有者批准实现）；自动化验证通过，已同步手测环境，见文末“实现与验证”
 - 修订：[ADR 0040](0040-line-region-and-tags.md) 决策第 2 条中“线路值不参与分组 `tag_filter`”及不变量 1；其余决策不变
+- 修订：“修改节点后已有线路不会随之可见”只适用于单独设置的线路，且没有条件的分组不再匹配任何节点，见 [ADR 0046](0046-line-access-clarity.md)（2026-12-30）
 - 4.3 更新：[ADR 0039](0039-vless-route-lines-v2.md) 的 VLESS 路由线路已删除（所有者从未使用，不迁移数据）。下文凡涉及 VLESS 路由线路（`VlessRouteLine`、`route_state`、`vlessroute` 包、路由线路编辑器等）之处均为历史记录，现行规则只适用于中转线路。
 - 关联：[ADR 0039](0039-vless-route-lines-v2.md)（已取代）、[VLESS 路由线路（V2）](../vlessroute-v2.md)（已取代）、[ARCHITECTURE §6.3、§7.6](../ARCHITECTURE.md)
 

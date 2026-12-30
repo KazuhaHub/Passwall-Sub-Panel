@@ -26,7 +26,7 @@ import { useCan } from '@/utils/permissions'
 import { allSettledLimited } from '@/utils/promises'
 import { RowActions } from '../subscription/RowActions'
 import { RowCard } from '../subscription/RowCard'
-import { groupColumns, quotaSummary } from './columns'
+import { conditionsText, groupColumns, quotaSummary } from './columns'
 import { confirmDeleteGroup } from './groupActions'
 import { groupPath, legacyGroupTarget, NEW_GROUP_PATH } from './groupRoutes'
 import { useGroupsT } from './useGroupsT'
@@ -170,7 +170,7 @@ function GroupsList() {
             status={g.require_2fa ? <StatusDot tone="info" label={t('admin:groups.list.two_factor_required')} /> : undefined}
             detail={[
               `${t('admin:groups.table.members')}: ${g.members}`,
-              g.tag_filter.all ? t('admin:groups.tag.all') : (g.tag_filter.tags ?? []).join(' · '),
+              conditionsText(g, t),
               quotaSummary(t, g),
             ].filter(Boolean).join(' · ')}
             actions={canConfig ? <RowActions name={g.name} editLabel={t('admin:groups.edit_title')} menuLabel={t('admin:groups.row_menu', { name: g.name })} busy={busy.has(g.id)} onEdit={() => open(g)} menu={menuOf(g)} /> : undefined} />

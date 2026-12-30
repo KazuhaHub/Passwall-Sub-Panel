@@ -217,6 +217,12 @@ func TestV392Beta20SchemaUpgradePreservesNodeAndClientData(t *testing.T) {
 				t.Fatal("historical relay did not receive a stable ID")
 			}
 			afterNodes[i].Relays[j].ID = expectedNodes[i].Relays[j].ID
+			// Whether the line follows its node is settled the same way: the
+			// fixture's line carries the node's labels (ADR 0046).
+			if f := afterNodes[i].Relays[j].FollowNode; f == nil {
+				t.Fatal("historical relay was not settled as following or separate")
+			}
+			afterNodes[i].Relays[j].FollowNode = nil
 		}
 	}
 	if !reflect.DeepEqual(afterNodes, expectedNodes) {

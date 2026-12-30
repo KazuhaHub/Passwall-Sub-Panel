@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
-import { api, empty, everyKey, mountWithLinks, PATH, previewOf, reads, scopeReply, team, toast } from './testHarness'
+import { api, empty, everyKey, list, mountWithLinks, nodeRow, PATH, previewOf, reads, scopeReply, team, toast } from './testHarness'
 import GroupsPage from './GroupsPage'
 
 // A group is a page now: `sheet` is kept as the name of "where the page's controls are" so the bodies below read as before.
@@ -120,7 +120,7 @@ describe('what a save sends', () => {
     save(sheet)
     await waitFor(() => expect(api.post.mock.calls.some(([url]) => url === '/admin/groups')).toBe(true))
     expect(api.post).toHaveBeenCalledWith('/admin/groups', {
-      slug: 'fresh', name: 'Fresh', tag_filter: { all: false, mode: 'all', tags: [] }, remark: '', require_2fa: false,
+      slug: 'fresh', name: 'Fresh', tag_filter: { all: false, mode: 'any', tags: [] }, remark: '', require_2fa: false,
     })
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ message: 'Created', severity: 'success' }))
     // The new group's own page opens, with no "discard your changes?" for the form that was just saved.
@@ -397,7 +397,32 @@ describe('the nodes and lines tab', () => {
     fireEvent.focus(region)
     fireEvent.change(region, { target: { value: 'JP' } })
     fireEvent.keyDown(region, { key: 'Enter' })
-    expect(within(sheet).getByText('JP')).toBeTruthy()
+    // Once as the picker's chip, once in the sentence that says the condition.
+    expect(within(sheet).getAllByText('JP')).toHaveLength(2)
+    expect(within(sheet).getByTestId('group-condition').textContent).toBe('This group can use lines in region JP')
+  })
+
+  it('says a drafted condition in words and why one line is out of reach, only when asked', async () => {
+    reads(undefined, {
+      '/admin/groups/access': { groups: [{ id: 5, name: 'Team', tag_filter: team.tag_filter, blocked_panel_ids: [9] }, { id: 6, name: 'Spare', tag_filter: empty.tag_filter, blocked_panel_ids: [] }] },
+      '/admin/nodes': list([
+        { ...nodeRow, panel_id: 1, enabled: true, relays: [{ id: 'r', name: 'CDN', address: 'c', port: 1, enabled: true, region: 'US', tags: ['x'], follow_node: false }] },
+        { ...nodeRow, id: 2, panel_id: 9, enabled: true, display_name: 'Old server' },
+      ]),
+    })
+    const { sheet } = await open()
+    tab(sheet, 'Nodes and lines')
+    // `server:` is read into the node picker, as a save would write it.
+    expect((await within(sheet).findByTestId('group-condition')).textContent).toBe('This group can use lines tagged any of Premiumvendor:gcp, or in region HK, or of 1 chosen node')
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Check a line' }))
+    const find = within(sheet).getByLabelText('Line name')
+    fireEvent.change(find, { target: { value: 'cdn' } })
+    expect(within(sheet).getByTestId('access-reason').textContent).toBe('Cannot use: this line has none of the tags Premium, vendor:gcp, is not in region HK, is not a chosen node')
+    fireEvent.change(find, { target: { value: 'old' } })
+    expect(within(sheet).getByTestId('access-reason').textContent).toBe('Cannot use: this group has access control on, and this server cannot enforce its rules')
+    fireEvent.click(within(sheet).getByRole('switch', { name: 'Match all nodes' }))
+    fireEvent.change(find, { target: { value: 'cdn' } })
+    expect(within(sheet).getByTestId('access-reason').textContent).toBe('Can use: this group can use every line')
   })
 })
 

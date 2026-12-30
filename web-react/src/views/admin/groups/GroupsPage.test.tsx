@@ -26,10 +26,10 @@ describe('the group list', () => {
     const row = await rowOf('Team')
     expect(within(row).getByText('Core')).toBeTruthy()
     expect(within(row).getByText('team')).toBeTruthy()
-    // Conditions: the conjunction first, then the first two tags and how many more.
-    expect(within(row).getByText('OR')).toBeTruthy()
-    expect(within(row).getByText('region:HK')).toBeTruthy()
-    expect(within(row).getByText('+2')).toBeTruthy()
+    // Conditions: the conjunction first, then the first and how many more.
+    expect(within(row).getByText('Any of')).toBeTruthy()
+    expect(within(row).getByText('HK')).toBeTruthy()
+    expect(within(row).getByText('+3')).toBeTruthy()
     expect(await within(row).findByText('2 nodes · 3 lines')).toBeTruthy()
     expect(within(row).getByText('Traffic 100 GB · IP unlimited')).toBeTruthy()
     expect(within(row).getByText('Required')).toBeTruthy()

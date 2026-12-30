@@ -59,7 +59,7 @@ func (r explainUsers) GetByID(_ context.Context, id int64) (*domain.User, error)
 type explainGroups struct{ referenceGroupRepo }
 
 func (explainGroups) List(context.Context) ([]*domain.Group, error) {
-	return []*domain.Group{{ID: 1}}, nil
+	return []*domain.Group{{ID: 1, TagFilter: domain.TagFilter{All: true}}}, nil
 }
 
 func direct(name string) map[string][]domain.ProxyGroupMember {

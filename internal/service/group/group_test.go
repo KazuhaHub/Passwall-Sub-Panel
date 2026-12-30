@@ -48,9 +48,9 @@ func TestMatches_AND_RequiresEveryCondition(t *testing.T) {
 			want: map[string]bool{"tw": true, "jp": false, "twWs": false},
 		},
 		{
-			name: "empty Tags under AND is vacuously true",
+			name: "no condition is nobody, not everybody",
 			f:    domain.TagFilter{Tags: nil},
-			want: map[string]bool{"tw": true, "jp": true, "twWs": true},
+			want: map[string]bool{"tw": false, "jp": false, "twWs": false},
 		},
 	}
 	for _, tc := range cases {
@@ -80,10 +80,8 @@ func TestMatches_OR_AnyConditionSuffices(t *testing.T) {
 }
 
 func TestMatches_OR_EmptyTagsMatchesNothing(t *testing.T) {
-	// Vacuous OR over an empty list should be false — opposite of vacuous
-	// AND. Otherwise an admin saving an empty OR filter would silently
-	// match every enabled node, which is the AND-all semantics and would
-	// surprise the admin who explicitly picked OR.
+	// Rows an older version wrote rely on this too: it is what keeps an empty
+	// condition stored as "any" closed after a rollback (ADR 0046).
 	f := domain.TagFilter{Mode: "any", Tags: nil}
 	if Matches(n("TW", "reality"), f) {
 		t.Fatal("empty OR filter should match nothing")
@@ -161,6 +159,8 @@ func TestSameFilter(t *testing.T) {
 		{"trimmed like matchOne", and("tag:a", "server:x", "plain"), and("  tag : a ", "server: x", " plain "), true},
 		{"order ignored", and("tag:a", "region:JP"), and("region:JP", "tag:a"), true},
 		{"repetition ignored", withMode("any", "tag:a"), withMode("any", "tag:a", " tag:a"), true},
+		{"no condition is nothing in any mode", withMode("any"), withMode("all"), true},
+		{"no condition to one", and(), and("tag:a"), false},
 		{"nil and empty tags", and(), domain.TagFilter{Tags: []string{}}, true},
 		{"all ignores leftover tags", domain.TagFilter{All: true, Tags: []string{"tag:a"}}, domain.TagFilter{All: true, Mode: "any"}, true},
 

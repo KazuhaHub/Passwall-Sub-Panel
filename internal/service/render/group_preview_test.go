@@ -170,7 +170,7 @@ func (previewLayoutGroups) GetByID(_ context.Context, id int64) (*domain.Group, 
 	if id != 1 && id != 2 {
 		return nil, domain.ErrNotFound
 	}
-	return &domain.Group{ID: id, Layout: domain.Layout{Sort: []domain.SortEntry{{NodeID: 8, Weight: 0}, {NodeID: 7, Weight: 1}}, Separators: []domain.Separator{{Position: 0, Name: "Divider"}}}}, nil
+	return &domain.Group{ID: id, TagFilter: domain.TagFilter{All: true}, Layout: domain.Layout{Sort: []domain.SortEntry{{NodeID: 8, Weight: 0}, {NodeID: 7, Weight: 1}}, Separators: []domain.Separator{{Position: 0, Name: "Divider"}}}}, nil
 }
 
 type noPreviewCredentials struct{ ports.PSPClientRepo }

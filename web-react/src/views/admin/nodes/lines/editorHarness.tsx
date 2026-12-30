@@ -20,10 +20,14 @@ export const landing = (relays: RelayLine[] = [], over: Partial<Node> = {}) => (
   enabled: true, flow: 'xtls-rprx-vision', hide_direct: false, traffic_factor_milli: 1000, relays, ...over,
 } as Node)
 
+/** One group, that a line tagged cmcc or premium reaches. */
+export const access = { groups: [{ id: 1, name: 'VIP', tag_filter: { all: false, mode: 'any', tags: ['cmcc', 'premium'] }, blocked_panel_ids: [] }] }
+
 /** Serves the node, its servers and the answers the editor asks for; PUT echoes the request onto the node. */
 export function serve(node: Node, svs: unknown[] = servers) {
   installReads({
     '/admin/nodes/1': { node, clients: [] }, '/admin/nodes': list([node]), '/admin/servers': list(svs),
+    '/admin/groups/access': access,
     '/admin/nodes/1/source-guard': { can_guard: true, lines: [], cloudflare: { cidrs: [], source: 'builtin', builtin_date: '2026-11-18', auto_fetch: true } },
   })
   api.post.mockResolvedValue({ data: { groups: [{ id: 1, name: 'VIP' }], node_groups: [1], saved_node_groups: [1], relays: node.relays?.map(() => [1]).concat([[1]]) } })

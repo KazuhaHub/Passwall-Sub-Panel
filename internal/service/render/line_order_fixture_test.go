@@ -73,7 +73,7 @@ func newLineOrderRender(t *testing.T, seps []*domain.SeparatorEntry, specs ...fu
 	rule := &domain.RuleSet{Slug: "test", Enabled: true, Content: "- MATCH,国外媒体", ProxyGroupMembers: map[string][]domain.ProxyGroupMember{
 		"国外媒体": {{Kind: "node_set", Value: "remaining"}},
 	}}
-	groups := &orderGroupRepo{group: domain.Group{ID: 1}}
+	groups := &orderGroupRepo{group: domain.Group{ID: 1, TagFilter: domain.TagFilter{All: true}}}
 	s := &Service{repos: ports.Repos{
 		Settings:  fakeSettings{},
 		PSPClient: lineCredentialRepo{clients: clients, attachments: attachments},

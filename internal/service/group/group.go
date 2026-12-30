@@ -155,10 +155,13 @@ func Matches(n *domain.Node, filter domain.TagFilter) bool {
 }
 
 // matchFilter dispatches on TagFilter.Mode. Empty / "all" → AND; "any" → OR.
-// An empty Tags list under AND matches everything (vacuous truth, same as
-// the original behavior); under OR it matches nothing (no condition can be
-// satisfied) — explicit, less surprising than the AND default.
+// No condition at all matches nothing under either (ADR 0046 §2): a group
+// nobody has configured must not hand out every node. All is how a group is
+// given everything.
 func matchFilter(n *domain.Node, f domain.TagFilter) bool {
+	if f.Empty() {
+		return false
+	}
 	switch filterMode(f.Mode) {
 	case "any":
 		return matchAny(n, f.Tags)
@@ -181,9 +184,6 @@ func matchAll(n *domain.Node, conds []string) bool {
 
 // matchAny returns true when at least one condition matches.
 func matchAny(n *domain.Node, conds []string) bool {
-	if len(conds) == 0 {
-		return false
-	}
 	for _, c := range conds {
 		if matchOne(n, c) {
 			return true
@@ -269,12 +269,15 @@ func canonicalConds(conds []string) []string {
 //
 // It is deliberately syntactic beyond that and errs towards "changed": case
 // is kept (tag: is case-sensitive), "tag:x" and "x" stay distinct although
-// both test the tag x, and All is never folded into an AND filter with no
-// conditions although both select every node. A false "changed" costs one
-// redundant member resync; a false "same" would leave memberships stale.
+// both test the tag x. A false "changed" costs one redundant member resync; a
+// false "same" would leave memberships stale. Two filters with no condition
+// are the same under any mode: neither selects anything.
 func SameFilter(a, b domain.TagFilter) bool {
 	if a.All || b.All {
 		return a.All == b.All
+	}
+	if a.Empty() || b.Empty() {
+		return a.Empty() == b.Empty()
 	}
 	return filterMode(a.Mode) == filterMode(b.Mode) &&
 		slices.Equal(canonicalConds(a.Tags), canonicalConds(b.Tags))

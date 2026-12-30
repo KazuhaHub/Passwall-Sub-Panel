@@ -78,3 +78,11 @@ describe('loading skeletons', () => {
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(12)
   })
 })
+
+it('the lines of a card skeleton are spaced apart, whatever class the caller adds', () => {
+  const { container } = render(<CardSkeleton lines={3} className="mt-2" />)
+  const line = container.querySelector('[data-slot="skeleton"]')!
+  // The spacing has to be on the lines' own parent: on the region around it, it separates nothing.
+  expect(line.parentElement!.className).toContain('space-y-2')
+  expect(line.parentElement!.children).toHaveLength(3)
+})
