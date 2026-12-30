@@ -186,7 +186,10 @@ async function main() {
   // The releases this run skips over: a rule that came and went among them
   // is in neither file here. Archive copies never change or disappear.
   for (let serial = (lock ? lock.serial : index.serial) + 1; serial < index.serial; serial++) {
-    bodies.push(await read(opt.from, `v1/archive/default-rules-${serial}.yaml`))
+    const between = await read(opt.from, `v1/archive/default-rules-${serial}.yaml`)
+    const stamp = /^official:\n(?:  .*\n)*?  serial: (\d+)\n/m.exec(between.toString('utf8'))
+    if (!stamp || Number(stamp[1]) !== serial) throw new Unusable(`archive/default-rules-${serial}.yaml carries serial ${stamp?.[1] ?? 'none'}`)
+    bodies.push(between)
   }
   const withdrawn = recordWithdrawn(opt.withdrawn, [...bodies, body])
   // Both through a rename, the lock last: a lock never names rules that are

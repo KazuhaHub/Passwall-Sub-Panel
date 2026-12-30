@@ -783,6 +783,52 @@ func TestReplaceEditedRulesKnowsItsOwnBase(t *testing.T) {
 	}
 }
 
+// A block the administrator emptied, or left with only a note, is still a
+// block: updates go on.
+func TestOfficialRulesUpdateWithAnEmptyBlock(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	newer, want := newerOfficialRules(t)
+	for name, block := range map[string]string{
+		"empty": ownRulesBegin + "\n" + ownRulesEnd + "\n",
+		"note":  ownRulesBegin + "\n# my note\n\n" + ownRulesEnd + "\n",
+	} {
+		have := embedded
+		have.Content = block + embedded.Content
+		dir := writeOfficialRules(t, resaved(t, have))
+		if got := InspectOfficialRules(dir); !got.Official || got.OwnRules != 0 {
+			t.Fatalf("%s: inspect = %+v", name, got)
+		}
+		got, err := ApplyOfficialRules(dir, newer, false)
+		_, after := readOfficialRules(t, dir)
+		if err != nil || !got.Written || after.Content != block+want.Content {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// The stamp beside edited rules can be wrong: a draft opened on one release
+// and saved over the next carries the newer stamp on the older body. Lines the
+// newer release dropped must not pass for the administrator's own then.
+func TestReplaceEditedRulesDoesNotTrustAStampTheBodyContradicts(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	var old string
+	for rule := range withdrawnOfficialRules() {
+		if !embeddedOfficialRuleValues()[rule] && !isCatchAllRule(rule) {
+			old = "- " + rule
+			break
+		}
+	}
+	items, _ := ruleItems(embedded.Content)
+	lacking := strings.Replace(embedded.Content, items[len(items)/2].raw+"\n", "", 1)
+	edited := embedded // stamped as the embedded release
+	edited.Content = "- DOMAIN,mine.example,DIRECT\n" + old + "\n" + lacking
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || !slices.Equal(got.KeptRuleLines, []string{"- DOMAIN,mine.example,DIRECT"}) || got.RemovedRules != 1 {
+		t.Fatalf("replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+}
+
 // What is written must read as the block's rules followed by the release's.
 // A block indented unlike the release would make one list item of them all.
 func TestOfficialRulesRefuseABlockThatDoesNotJoinTheRelease(t *testing.T) {

@@ -267,8 +267,17 @@ func ruleItems(body string) (items []ruleItem, ok bool) {
 		return nil, true
 	}
 	var root yaml.Node
-	if yaml.Unmarshal([]byte(body), &root) != nil || len(root.Content) != 1 {
+	if yaml.Unmarshal([]byte(body), &root) != nil || len(root.Content) > 1 {
 		return nil, false
+	}
+	if len(root.Content) == 0 {
+		// Nothing but comments: no rules, which is fine.
+		for _, line := range strings.Split(body, "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				return nil, false
+			}
+		}
+		return nil, true
 	}
 	seq := root.Content[0]
 	if seq.Kind != yaml.SequenceNode || seq.Style&yaml.FlowStyle != 0 {
@@ -396,6 +405,25 @@ func ownLinesOf(edited, release string, exact bool) (out ownLines, ok bool) {
 	for _, line := range strings.Split(strings.ReplaceAll(release, "\r\n", "\n"), "\n") {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
 			releaseComments[line] = true
+		}
+	}
+	if exact {
+		// The stamp says the body was edited from this release. A body that
+		// both lacks lines of the release and holds lines older releases
+		// had says otherwise: it is an older release under a newer stamp (a
+		// draft saved over an update), and its old lines are not own lines.
+		seen, leftover := map[string]int{}, false
+		for _, item := range items {
+			seen[item.value]++
+			leftover = leftover || (left[item.value] == 0 && withdrawnOfficialRules()[item.value])
+		}
+		if leftover {
+			for value, n := range left {
+				if seen[value] < n {
+					exact = false
+					break
+				}
+			}
 		}
 	}
 	lines := strings.Split(strings.ReplaceAll(edited, "\r\n", "\n"), "\n")
