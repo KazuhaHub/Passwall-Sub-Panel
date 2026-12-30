@@ -39,6 +39,7 @@ import { ChangesDialog } from './ChangesDialog'
 import { readDoc, SETTLE_MS, useSettled } from './docCache'
 import { cloneProxyGroupMembers, cloneProxyGroupOptions, cloneRuleSet, EMPTY, sameRuleSet } from './model'
 import { ConflictDialog } from './ConflictDialog'
+import { OfficialRulesPanel } from './OfficialRulesPanel'
 import { RenameGroupDialog } from './RenameGroupDialog'
 import { RulesTab } from './RulesTab'
 import { mb, tooLargeText } from './saveFailures'
@@ -504,7 +505,8 @@ export function RuleSetPage({ mode, seed, metaSource, existingSlugs, templates, 
               <MihomoAdvancedRulesEditor part="rematches" value={form} onChange={setForm} revealRematchIssues={rematchSeen} />
             </TabsContent>
             <TabsContent value="basics" keepMounted>
-              <BasicsTab active={tab === 'basics'} form={form} setForm={setForm} editing={editing} readOnly={readOnly || pending} slugError={slugError} nameError={nameError} usedBy={usedBy} />
+              <BasicsTab active={tab === 'basics'} form={form} setForm={setForm} editing={editing} readOnly={readOnly || pending} slugError={slugError} nameError={nameError} usedBy={usedBy}
+                footer={editing && isSeeded(seed) ? <OfficialRulesPanel dirty={dirty} readOnly={readOnly} onApplied={async () => { listsChanged(); await onReseed() }} /> : undefined} />
             </TabsContent>
           </Tabs>
           </fieldset>

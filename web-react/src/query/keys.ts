@@ -152,6 +152,8 @@ export const ruleKeys = {
   list: (s: QueryScope, params: RuleSetListParams) => [...ruleKeys.lists(s), params] as const,
   /** One whole rule set (its text included), by slug: what the editor opens. */
   detail: (s: QueryScope, slug: string) => [...ruleKeys.all(s), 'detail', slug] as const,
+  /** Which release of the official rules is installed and which is the latest. */
+  official: (s: QueryScope) => [...ruleKeys.all(s), 'official'] as const,
 }
 
 /** YAML-backed subscription templates (`<ConfigDir>/templates/`). */

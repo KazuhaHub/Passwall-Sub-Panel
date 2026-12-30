@@ -2004,6 +2004,35 @@
     }
   },
   "rules": {
+    "official": {
+      "title": "官方规则",
+      "installed_official": "第 {{serial}} 版，官方原样",
+      "installed_early": "编号之前的官方版本",
+      "installed_edited": "这里的规则已被修改，不会随官方更新。恢复内置默认后可重新接收更新。",
+      "latest_available": "有新版本：第 {{serial}} 版（{{rules}} 条规则）",
+      "up_to_date": "已是最新版本。",
+      "latest_known": "最新的官方版本：第 {{serial}} 版",
+      "checked_at": "上次检查：{{time}}",
+      "never_checked": "尚未检查过更新",
+      "last_error": "上次检查失败：{{error}}",
+      "check": "检查更新",
+      "update": "更新到第 {{serial}} 版",
+      "save_first": "请先保存或放弃当前修改，再更新。",
+      "confirm_title": "更新官方规则？",
+      "confirm_message": "第 {{from}} 版 → 第 {{to}} 版：新增 {{added}} 条规则，删除 {{removed}} 条。{{groups}}本规则集的分组成员、选项和开关保持不变。",
+      "confirm_from_early": "早期版本 → 第 {{to}} 版：新增 {{added}} 条规则，删除 {{removed}} 条。{{groups}}本规则集的分组成员、选项和开关保持不变。",
+      "confirm_groups_added": "新增分组：{{names}}。",
+      "confirm_groups_removed": "移除分组：{{names}}。",
+      "confirm_action": "更新",
+      "toast": {
+        "updated": "官方规则已更新到第 {{serial}} 版",
+        "current": "规则已经是最新版本",
+        "edited": "规则已被修改，未更新",
+        "not_applied": "未能更新：{{detail}}",
+        "checked_new": "发现新版本：第 {{serial}} 版",
+        "checked_none": "没有更新的版本"
+      }
+    },
     "title": "规则库",
     "load_failed": "暂时无法加载规则集",
     "retry": "重试",

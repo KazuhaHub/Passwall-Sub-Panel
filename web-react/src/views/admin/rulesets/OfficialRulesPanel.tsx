@@ -1,0 +1,113 @@
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+
+import { checkOfficialRules, getOfficialRulesStatus, previewOfficialRulesUpdate, updateOfficialRules, type OfficialRulesStatus, type OfficialRulesUpdate } from '@/api/rules'
+import { confirm } from '@/components/ConfirmHost'
+import { pushToast } from '@/components/feedback/toasts'
+import { Button } from '@/components/ui/button'
+import { ruleKeys } from '@/query/keys'
+import { useQueryScope } from '@/query/useQueryScope'
+
+/**
+ * The official rule set's release, on the page of the rule set that carries it: which release is installed, whether the
+ * rules repository has a newer one, and the button that takes it. Taking a release replaces the rules and keeps everything
+ * else of the rule set (members, options, switches); rules that were edited are outside it altogether, and the panel
+ * says so instead of offering an update.
+ *
+ * It is an addition to the page: when its status cannot be read it shows nothing.
+ */
+export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
+  /** The page holds unsaved changes. An update rewrites the file under them, so it waits. */
+  dirty: boolean
+  readOnly: boolean
+  /** The rule set on disk changed: read it again. */
+  onApplied: () => Promise<void>
+}) {
+  const { t } = useTranslation(['admin'])
+  const scope = useQueryScope()
+  const queryClient = useQueryClient()
+  const key = ruleKeys.official(scope)
+  const { data: status } = useQuery({ queryKey: key, queryFn: ({ signal }) => getOfficialRulesStatus(signal), retry: false })
+  const [busy, setBusy] = useState(false)
+  if (!status) return null
+
+  const put = (next: OfficialRulesStatus) => queryClient.setQueryData(key, next)
+  const { installed, latest } = status
+
+  async function check() {
+    setBusy(true)
+    try {
+      const next = await checkOfficialRules()
+      put(next)
+      if (!next.last_error) {
+        pushToast({
+          message: next.update_available && next.latest ? t('admin:rules.official.toast.checked_new', { serial: next.latest.serial }) : t('admin:rules.official.toast.checked_none'),
+          severity: 'info',
+        })
+      }
+    } catch { /* The request layer already surfaced the failure. */ } finally { setBusy(false) }
+  }
+
+  /** Says why nothing was, or would be, updated. */
+  function explain(r: OfficialRulesUpdate) {
+    const message = r.outcome === 'current' || r.outcome === 'newer' ? t('admin:rules.official.toast.current')
+      : r.outcome === 'edited' ? t('admin:rules.official.toast.edited')
+        : t('admin:rules.official.toast.not_applied', { detail: r.detail || r.outcome })
+    pushToast({ message, severity: r.outcome === 'current' || r.outcome === 'newer' ? 'info' : 'warning' })
+  }
+
+  async function update() {
+    setBusy(true)
+    try {
+      const plan = await previewOfficialRulesUpdate()
+      put(plan.status)
+      if (plan.outcome !== 'update') { explain(plan); return }
+      const groups = (plan.added_groups.length > 0 ? t('admin:rules.official.confirm_groups_added', { names: plan.added_groups.join('、') }) : '')
+        + (plan.removed_groups.length > 0 ? t('admin:rules.official.confirm_groups_removed', { names: plan.removed_groups.join('、') }) : '')
+      const ok = await confirm({
+        title: t('admin:rules.official.confirm_title'),
+        message: t(plan.from > 0 ? 'admin:rules.official.confirm_message' : 'admin:rules.official.confirm_from_early',
+          { from: plan.from, to: plan.to, added: plan.added_rules.toLocaleString(), removed: plan.removed_rules.toLocaleString(), groups }),
+        confirmText: t('admin:rules.official.confirm_action'),
+      })
+      if (!ok) return
+      const done = await updateOfficialRules()
+      put(done.status)
+      if (!done.written) { explain(done); return }
+      pushToast({ message: t('admin:rules.official.toast.updated', { serial: done.to }), severity: 'success' })
+      await onApplied()
+    } catch { /* The request layer already surfaced the failure. */ } finally { setBusy(false) }
+  }
+
+  return (
+    <section className="flex max-w-xl flex-col gap-2 rounded-md border p-4 text-sm" aria-label={t('admin:rules.official.title')}>
+      <h3 className="font-medium">{t('admin:rules.official.title')}</h3>
+      <p>
+        {!installed.official ? t('admin:rules.official.installed_edited')
+          : installed.serial > 0 ? t('admin:rules.official.installed_official', { serial: installed.serial })
+            : t('admin:rules.official.installed_early')}
+      </p>
+      {latest && (
+        <p className="text-muted-foreground">
+          {status.update_available ? t('admin:rules.official.latest_available', { serial: latest.serial, rules: latest.rules.toLocaleString() })
+            : installed.official ? t('admin:rules.official.up_to_date')
+              : t('admin:rules.official.latest_known', { serial: latest.serial })}
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        {status.checked_at ? t('admin:rules.official.checked_at', { time: new Date(status.checked_at).toLocaleString() }) : t('admin:rules.official.never_checked')}
+      </p>
+      {status.last_error && <p className="text-destructive">{t('admin:rules.official.last_error', { error: status.last_error })}</p>}
+      {!readOnly && (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {status.update_available && latest && (
+            <Button size="sm" disabled={busy || dirty} onClick={() => void update()}>{t('admin:rules.official.update', { serial: latest.serial })}</Button>
+          )}
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void check()}>{t('admin:rules.official.check')}</Button>
+          {status.update_available && dirty && <span className="text-muted-foreground">{t('admin:rules.official.save_first')}</span>}
+        </div>
+      )}
+    </section>
+  )
+}

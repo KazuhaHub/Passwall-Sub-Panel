@@ -2014,6 +2014,35 @@
     }
   },
   "rules": {
+    "official": {
+      "title": "Official rules",
+      "installed_official": "Release {{serial}}, as published",
+      "installed_early": "An official release from before releases were numbered",
+      "installed_edited": "The rules here were edited, so official updates are not applied to them. Restoring the seeded default brings them back.",
+      "latest_available": "Release {{serial}} is available ({{rules}} rules)",
+      "up_to_date": "This is the latest release.",
+      "latest_known": "Latest official release: {{serial}}",
+      "checked_at": "Last checked {{time}}",
+      "never_checked": "Not checked for updates yet",
+      "last_error": "The last check failed: {{error}}",
+      "check": "Check for updates",
+      "update": "Update to release {{serial}}",
+      "save_first": "Save or discard your changes before updating.",
+      "confirm_title": "Update the official rules?",
+      "confirm_message": "Release {{from}} → {{to}}: {{added}} rules added, {{removed}} removed. {{groups}}Group members, options and switches of this rule set stay as they are.",
+      "confirm_from_early": "An early release → {{to}}: {{added}} rules added, {{removed}} removed. {{groups}}Group members, options and switches of this rule set stay as they are.",
+      "confirm_groups_added": "New groups: {{names}}. ",
+      "confirm_groups_removed": "Groups removed: {{names}}. ",
+      "confirm_action": "Update",
+      "toast": {
+        "updated": "Official rules updated to release {{serial}}",
+        "current": "The rules are already the latest release",
+        "edited": "The rules were edited and were not updated",
+        "not_applied": "Not updated: {{detail}}",
+        "checked_new": "Release {{serial}} is available",
+        "checked_none": "No newer release"
+      }
+    },
     "title": "Rule sets",
     "load_failed": "Rule sets are temporarily unavailable",
     "retry": "Retry",

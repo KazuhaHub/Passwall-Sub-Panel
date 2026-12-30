@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { api, installReads, toast } from './testHarness'
+import ConfirmHost from '@/components/ConfirmHost'
+import { makeTestQueryClient } from '@/test/queryTestUtils'
+import { OfficialRulesPanel } from './OfficialRulesPanel'
+
+const STATUS = '/admin/rules/official/status'
+const status = (over: Record<string, unknown> = {}) => ({
+  installed: { official: true, serial: 6 }, embedded_serial: 6,
+  latest: { serial: 9, released_at: '2027-01-01T00:00:00Z', rules: 8500 },
+  checked_at: '2027-01-02T03:04:05Z', update_available: true, last_error: '', ...over,
+})
+const preview = (over: Record<string, unknown> = {}) => ({
+  outcome: 'update', written: false, detail: '', from: 6, to: 9, added_rules: 12, removed_rules: 3,
+  added_groups: ['🧪 New'], removed_groups: [], status: status(), ...over,
+})
+
+function mount(props: Partial<Parameters<typeof OfficialRulesPanel>[0]> = {}) {
+  const onApplied = vi.fn(async () => {})
+  const view = render(
+    <QueryClientProvider client={makeTestQueryClient()}><ConfirmHost />
+      <OfficialRulesPanel dirty={false} readOnly={false} onApplied={onApplied} {...props} />
+    </QueryClientProvider>)
+  return { onApplied, ...view }
+}
+
+describe('the official rules panel', () => {
+  it('opening it checks passively, and shows the release installed and the one available', async () => {
+    installReads({ [STATUS]: status() })
+    mount()
+    expect(await screen.findByText('Release 6, as published')).toBeTruthy()
+    expect(screen.getByText(/Release 9 is available/)).toBeTruthy()
+    expect(api.get.mock.calls[0][0]).toBe(STATUS)
+    expect(api.get.mock.calls[0][1]).toMatchObject({ params: { check: 1 } })
+  })
+
+  it('updating previews first, asks with what will change, then applies and reloads the page', async () => {
+    installReads({ [STATUS]: status(), '/admin/rules/official/preview': preview() })
+    api.post.mockResolvedValue({ data: preview({ written: true, status: status({ installed: { official: true, serial: 9 }, update_available: false }) }) })
+    const { onApplied } = mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to release 9' }))
+    expect(await screen.findByText(/12 rules added, 3 removed/)).toBeTruthy()
+    expect(screen.getByText(/New groups: 🧪 New/)).toBeTruthy()
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/update'))
+    await waitFor(() => expect(onApplied).toHaveBeenCalled())
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }))
+  })
+
+  it('a preview that would not update says why and asks nothing', async () => {
+    installReads({ [STATUS]: status(), '/admin/rules/official/preview': preview({ outcome: 'blocked', detail: 'it keeps members for "X"' }) })
+    const { onApplied } = mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Update to release 9' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warning' })))
+    expect(String(toast.mock.calls[0][0].message)).toContain('it keeps members for "X"')
+    expect(api.post).not.toHaveBeenCalled()
+    expect(onApplied).not.toHaveBeenCalled()
+  })
+
+  it('edited rules are said to be outside official updates, with no way to update', async () => {
+    installReads({ [STATUS]: status({ installed: { official: false, serial: 0 }, update_available: false }) })
+    mount()
+    expect(await screen.findByText(/were edited/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Update to release/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeTruthy()
+  })
+
+  it('unsaved changes hold the update back', async () => {
+    installReads({ [STATUS]: status() })
+    mount({ dirty: true })
+    const button = await screen.findByRole('button', { name: 'Update to release 9' })
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/Save or discard your changes/)).toBeTruthy()
+  })
+
+  it('someone who cannot change rule sets sees the state and no buttons', async () => {
+    installReads({ [STATUS]: status() })
+    mount({ readOnly: true })
+    expect(await screen.findByText('Release 6, as published')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('checking on request asks the index and shows a failure of the last check', async () => {
+    installReads({ [STATUS]: status({ update_available: false, latest: { serial: 6, released_at: '', rules: 8424 } }) })
+    api.post.mockResolvedValue({ data: status({ last_error: 'fetch: timeout', update_available: false }) })
+    mount()
+    expect(await screen.findByText('This is the latest release.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/check'))
+    expect(await screen.findByText(/The last check failed: fetch: timeout/)).toBeTruthy()
+  })
+
+  it('shows nothing when the status cannot be read', async () => {
+    installReads({ [STATUS]: new Error('boom') })
+    const { container } = mount()
+    await waitFor(() => expect(api.get).toHaveBeenCalled())
+    expect(container.textContent).toBe('')
+  })
+})

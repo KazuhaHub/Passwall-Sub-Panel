@@ -335,3 +335,55 @@ export async function resetRuleSet(slug: string) {
 // SEEDED_RULESET_SLUGS mirrors internal/seed/files/rulesets/. Keep in
 // sync with the Go side.
 export const SEEDED_RULESET_SLUGS = ['default_rules']
+
+/** Which release of the official rules is installed, and which is the latest the rules repository has published. */
+export interface OfficialRulesStatus {
+  /** `official` is false once the rules themselves were edited: they are then outside official updates. `serial` 0 is a release from before releases were numbered. */
+  installed: { official: boolean; serial: number }
+  embedded_serial: number
+  /** The latest release an index has named; null before any check reached it. */
+  latest: { serial: number; released_at: string; rules: number } | null
+  checked_at: string | null
+  update_available: boolean
+  /** Why the last check or update failed; empty after a success. */
+  last_error: string
+}
+
+/** What taking the latest release did, or (for a preview) would do. */
+export interface OfficialRulesUpdate {
+  outcome: 'update' | 'current' | 'newer' | 'edited' | 'blocked' | 'unreadable'
+  written: boolean
+  detail: string
+  from: number
+  to: number
+  added_rules: number
+  removed_rules: number
+  added_groups: string[]
+  removed_groups: string[]
+  status: OfficialRulesStatus
+}
+
+/**
+ * The status as the panel knows it. `check` lets the server look for a newer release first, at most once in a while; a
+ * check that fails is only a line on the status. Quiet: the panel that shows it is an addition to the page, never a
+ * reason for the page to report a failure.
+ */
+export async function getOfficialRulesStatus(signal?: AbortSignal) {
+  const { data } = await client.get<OfficialRulesStatus>('/admin/rules/official/status', { params: { check: 1 }, signal, _skipErrorToast: true })
+  return data
+}
+
+export async function checkOfficialRules() {
+  const { data } = await client.post<OfficialRulesStatus>('/admin/rules/official/check')
+  return data
+}
+
+export async function previewOfficialRulesUpdate() {
+  const { data } = await client.get<OfficialRulesUpdate>('/admin/rules/official/preview')
+  return data
+}
+
+export async function updateOfficialRules() {
+  const { data } = await client.post<OfficialRulesUpdate>('/admin/rules/official/update')
+  return data
+}
