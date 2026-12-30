@@ -29,7 +29,7 @@ export function serverColumns(t: TFunction): ColumnDef<Server, any>[] {
     { id: 'counts', header: t('admin:servers.table.counts'), enableSorting: false, meta: { label: t('admin:servers.table.counts'), align: 'right', className: 'w-24' },
       cell: ctx => <CountsColumn s={ctx.row.original} /> },
     { id: 'traffic', header: t('admin:servers.table.traffic'), enableSorting: false, meta: { label: t('admin:servers.table.traffic'), align: 'right', className: 'w-40' },
-      cell: ctx => <TrafficColumn s={ctx.row.original} /> },
+      cell: ctx => <TrafficColumn s={ctx.row.original} aligned /> },
     { id: 'url', header: t('admin:servers.table.url'), enableSorting: true, meta: { label: t('admin:servers.table.url'), defaultHidden: true, className: 'font-mono text-xs' },
       cell: ctx => <span className="truncate" title={ctx.row.original.url}>{ctx.row.original.url}</span> },
     { id: 'remark', header: t('admin:servers.table.remark'), enableSorting: false, meta: { label: t('admin:servers.table.remark'), defaultHidden: true },
@@ -54,8 +54,8 @@ export function CountsColumn({ s }: { s: Server }) {
   return <CountsCell counts={useServersCtx().countsOf(s)} />
 }
 
-export function TrafficColumn({ s }: { s: Server }) {
-  return <TrafficCell traffic={useServersCtx().trafficOf(s)} />
+export function TrafficColumn({ s, aligned }: { s: Server; aligned?: boolean }) {
+  return <TrafficCell traffic={useServersCtx().trafficOf(s)} aligned={aligned} />
 }
 
 /** ONE visible action: the connection test, the one an operator repeats. It shows its own wait for the whole request. */

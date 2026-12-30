@@ -1072,3 +1072,18 @@ describe('handlers that arrive after the first render (item 2)', () => {
     expect(pinned.className).not.toMatch(/\bbg-card\b|group-hover\/row:bg-/)
   })
 })
+
+// The sticky columns after the select column are offset by its fixed 2.5rem, so
+// it must not grow. On a coarse pointer the checkbox is a 32px touch box, and
+// with the table's 16px edge inset that would be 48px.
+describe('edge inset', () => {
+  it('drops the select column back to the 8px pad on a coarse pointer, in the header and in rows', () => {
+    render(<DataTable data={mk(2)} columns={columns} getRowId={r => r.id} selectable selection={{}} onSelectionChange={() => {}} />)
+    const cells = screen.getAllByRole('checkbox').map(box => box.closest('th,td'))
+    expect(cells.length).toBe(3)
+    for (const cell of cells) {
+      expect(cell?.className).toContain('pointer-coarse:first:pl-2')
+      expect(cell?.className).toContain('w-10')
+    }
+  })
+})
