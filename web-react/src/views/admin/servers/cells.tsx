@@ -65,13 +65,20 @@ export function CountsCell({ counts }: { counts: { nodes: number; lines: number 
  * The server's recent traffic: the shape of the last days and their sum. A dash when it is not known (never a zero: a
  * failed read is not an idle server).
  */
-export function TrafficCell({ traffic }: { traffic: { values: number[]; total: number } | undefined }) {
+export function TrafficCell({ traffic, aligned = false }: {
+  traffic: { values: number[]; total: number } | undefined
+  /** Set where the cell is one of a column of them; a card has nothing to line up with and keeps the total next to the chart. */
+  aligned?: boolean
+}) {
   const { t } = useTranslation('admin')
   if (!traffic) return <span data-testid="server-traffic" className="text-muted-foreground">—</span>
   return (
     <span data-testid="server-traffic" className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
       <Sparkline width={56} values={traffic.values} label={t('admin:servers.traffic.spark_label', { total: bytesToHuman(traffic.total) })} />
-      <span className="tabular-nums">{bytesToHuman(traffic.total)}</span>
+      {/* In the table the cell hugs the column's right edge and the chart is a fixed width, so the chart's left edge
+          would move with the length of this text from row to row. A minimum slot, right-aligned, lines both up; 9ch
+          is wider than any realistic total, and a longer one would only shift its own row. */}
+      <span data-testid="server-traffic-total" className={cn('tabular-nums', aligned && 'min-w-[9ch] text-right')}>{bytesToHuman(traffic.total)}</span>
     </span>
   )
 }
