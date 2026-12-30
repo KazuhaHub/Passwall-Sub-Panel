@@ -10,6 +10,7 @@ import (
 
 	"github.com/KazuhaHub/passwall-sub-panel/internal/adapters/sqlstore"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/config"
+	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/seed"
 )
@@ -78,3 +79,25 @@ func TestBuildWiresTheOfficialRulesUpdate(t *testing.T) {
 		t.Fatalf("the loop ticked %d times", ticks.Load())
 	}
 }
+
+// The check the update is wired with: a member left pointing at a group the
+// new rules do not have stops the write, and what was already so does not.
+func TestOfficialRulesCompatible(t *testing.T) {
+	const head = "slug: default_rules\nname: Default\nenabled: true\nproxy_group_members:\n  \"🎥 Video\":\n    - kind: proxy_group\n      value: \"🧩 Mine\"\n"
+	with := []byte(head + "content: |\n  - DOMAIN,x.example,🧩 Mine\n  - DOMAIN,v.example,🎥 Video\n  - MATCH,🚀 Proxy\n")
+	without := []byte(head + "content: |\n  - DOMAIN,v.example,🎥 Video\n  - MATCH,🚀 Proxy\n")
+	nodes := noNodes{}
+	if err := officialRulesCompatible(nodes, with, without); err == nil || !strings.Contains(err.Error(), "🎥 Video") {
+		t.Fatalf("a member left without its group = %v", err)
+	}
+	if err := officialRulesCompatible(nodes, without, without); err != nil {
+		t.Fatalf("an unchanged rule set = %v", err)
+	}
+	if err := officialRulesCompatible(nodes, without, with); err != nil {
+		t.Fatalf("a rule set that gets better = %v", err)
+	}
+}
+
+type noNodes struct{ ports.NodeRepo }
+
+func (noNodes) List(context.Context) ([]*domain.Node, error) { return nil, nil }

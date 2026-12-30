@@ -24,6 +24,7 @@ type fakeOfficialRules struct {
 	checks   []bool // passive?
 	updates  []bool // dry run?
 	replaces []bool // dry run?
+	expects  []string
 	// onStatus runs inside Status.
 	onStatus func()
 }
@@ -43,8 +44,8 @@ func (f *fakeOfficialRules) Update(_ context.Context, dryRun bool) (officialrule
 	return f.result, f.err
 }
 
-func (f *fakeOfficialRules) Replace(_ context.Context, dryRun bool) (officialrules.UpdateResult, error) {
-	f.replaces = append(f.replaces, dryRun)
+func (f *fakeOfficialRules) Replace(_ context.Context, dryRun bool, expect string) (officialrules.UpdateResult, error) {
+	f.replaces, f.expects = append(f.replaces, dryRun), append(f.expects, expect)
 	return f.result, f.err
 }
 
@@ -249,20 +250,33 @@ func TestSetModeAnswersOutsideTheSettingsLock(t *testing.T) {
 func TestOfficialRulesReplaceIsPreviewedThenDone(t *testing.T) {
 	f := &fakeOfficialRules{result: officialrules.UpdateResult{OfficialRulesResult: seed.OfficialRulesResult{
 		Outcome: seed.OfficialRulesUpdate, To: 6, RemovedRules: 2, ReplacesEdited: true,
-		RemovedRuleLines: []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN,other.example,DIRECT"},
+		RemovedRuleLines: []string{"- DOMAIN,mine.example,DIRECT", "- DOMAIN,other.example,DIRECT"}, InstalledSHA256: "abc",
 	}}}
 	r := officialRulesRouter(f)
 	code, out := callOfficialRules(t, r, http.MethodGet, "/replace-preview")
 	lines, _ := out["removed_rule_lines"].([]any)
-	if code != http.StatusOK || out["replaces_edited"] != true || len(lines) != 2 || lines[0] != "- DOMAIN,mine.example,DIRECT" {
+	if code != http.StatusOK || out["replaces_edited"] != true || out["installed_sha256"] != "abc" || len(lines) != 2 || lines[0] != "- DOMAIN,mine.example,DIRECT" {
 		t.Fatalf("preview = %d %v", code, out)
 	}
-	if code, _ = callOfficialRules(t, r, http.MethodPost, "/replace"); code != http.StatusOK {
-		t.Fatalf("replace = %d", code)
+	// The write names the file that was previewed; without it nothing is written.
+	if code, _ = callOfficialRules(t, r, http.MethodPost, "/replace"); code != http.StatusBadRequest {
+		t.Fatalf("replace without the previewed file = %d", code)
 	}
-	if len(f.replaces) != 2 || !f.replaces[0] || f.replaces[1] || len(f.updates) != 0 {
-		t.Fatalf("replaces %v, updates %v", f.replaces, f.updates)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/replace", bytes.NewBufferString(`{"expect":"abc"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("replace = %d", w.Code)
 	}
+	if len(f.replaces) != 2 || !f.replaces[0] || f.replaces[1] || f.expects[1] != "abc" || len(f.updates) != 0 {
+		t.Fatalf("replaces %v %v, updates %v", f.replaces, f.expects, f.updates)
+	}
+	f.err = officialrules.ErrBusy
+	if code, _ = callOfficialRules(t, r, http.MethodGet, "/replace-preview"); code != http.StatusConflict {
+		t.Fatalf("busy = %d", code)
+	}
+	f.err = nil
 	// An ordinary update answers with the same shape: an empty list, not null.
 	if _, out = callOfficialRules(t, officialRulesRouter(&fakeOfficialRules{}), http.MethodGet, "/preview"); out["removed_rule_lines"] == nil || out["replaces_edited"] != false {
 		t.Fatalf("update preview = %v", out)

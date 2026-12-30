@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -598,11 +599,11 @@ func TestReplacePutsEditedRulesBackWithoutTheNetwork(t *testing.T) {
 	s := New(Config{ConfigDir: f.configDir, DataDir: f.dataDir, IndexURL: f.origin.server.URL + "/v1/index.json", Client: f.origin.server.Client(),
 		Invalidate: func() { f.invalidated++ }, Exclusive: func(fn func()) { held++; fn() }})
 
-	dry, err := s.Replace(context.Background(), true)
+	dry, err := s.Replace(context.Background(), true, "")
 	if err != nil || dry.Written || !dry.ReplacesEdited || dry.RemovedRules != 1 || len(dry.RemovedRuleLines) != 1 || held != 0 || f.invalidated != 0 {
 		t.Fatalf("dry run = %+v, %v (lock %d, invalidated %d)", dry, err, held, f.invalidated)
 	}
-	got, err := s.Replace(context.Background(), false)
+	got, err := s.Replace(context.Background(), false, dry.InstalledSHA256)
 	if err != nil || !got.Written || got.To != seed.EmbeddedOfficialRulesSerial() || held != 1 || f.invalidated != 1 {
 		t.Fatalf("replace = %+v, %v (lock %d, invalidated %d)", got, err, held, f.invalidated)
 	}
@@ -614,5 +615,44 @@ func TestReplacePutsEditedRulesBackWithoutTheNetwork(t *testing.T) {
 	}
 	if strings.Contains(f.installedContent(t), "mine.example") {
 		t.Fatal("the edited rules are still there")
+	}
+}
+
+// The panel's own check (no group setting may come to point at nothing) is
+// asked by the update, the automatic update and the replacement alike.
+func TestCompatibleIsAskedBeforeEveryWrite(t *testing.T) {
+	f := newFixture(t)
+	asked := 0
+	s := New(Config{ConfigDir: f.configDir, DataDir: f.dataDir, IndexURL: f.origin.server.URL + "/v1/index.json", Client: f.origin.server.Client(),
+		Compatible: func(before, after []byte) error {
+			asked++
+			if len(before) == 0 || len(after) == 0 {
+				t.Error("the check did not get both files")
+			}
+			return errors.New("🎥 would lose its only member")
+		}})
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	got, err := s.Update(context.Background(), false)
+	if err != nil || got.Written || got.Outcome != seed.OfficialRulesBlocked || !strings.Contains(got.Detail, "only member") || asked != 1 {
+		t.Fatalf("update = %+v, %v (asked %d)", got, err, asked)
+	}
+	path := filepath.Join(f.configDir, "rulesets", "default-rules.yaml")
+	raw, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), "content: |\n", "content: |\n  - DOMAIN,mine.example,DIRECT\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Replace(context.Background(), false, ""); err != nil || got.Written || got.Outcome != seed.OfficialRulesBlocked || asked != 2 {
+		t.Fatalf("replace = %+v, %v (asked %d)", got, err, asked)
+	}
+}
+
+// A replacement does not queue behind a fetch: the click is answered at once.
+func TestReplaceDoesNotWaitForAFetchInProgress(t *testing.T) {
+	f := newFixture(t)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.Replace(context.Background(), false, ""); !errors.Is(err, ErrBusy) {
+		t.Fatalf("replace while busy = %v", err)
 	}
 }

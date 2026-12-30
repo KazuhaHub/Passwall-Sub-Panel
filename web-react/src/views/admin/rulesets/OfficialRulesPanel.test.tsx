@@ -17,7 +17,7 @@ const status = (over: Record<string, unknown> = {}) => ({
 })
 const preview = (over: Record<string, unknown> = {}) => ({
   outcome: 'update', written: false, detail: '', from: 6, to: 9, added_rules: 12, removed_rules: 3,
-  added_groups: ['🧪 New'], removed_groups: [], replaces_edited: false, removed_rule_lines: [], status: status(), ...over,
+  added_groups: ['🧪 New'], removed_groups: [], replaces_edited: false, removed_rule_lines: [], installed_sha256: 'abc123', status: status(), ...over,
 })
 
 function mount(props: Partial<Parameters<typeof OfficialRulesPanel>[0]> = {}) {
@@ -194,7 +194,7 @@ describe('the official rules panel', () => {
     expect(screen.getByText(/Groups removed: 🧩 Mine/)).toBeTruthy()
     expect(api.post).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/replace'))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/rules/official/replace', { expect: 'abc123' }))
     await waitFor(() => expect(onApplied).toHaveBeenCalled())
   })
 

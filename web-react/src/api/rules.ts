@@ -367,6 +367,8 @@ export interface OfficialRulesUpdate {
   /** The installed rules were edited and are being replaced on request; `removed_rule_lines` are then the first of the lines that go. */
   replaces_edited: boolean
   removed_rule_lines: string[]
+  /** Names the rule set file this answer is about. A replacement sends its preview's value back, so what is replaced is what was shown. */
+  installed_sha256: string
   status: OfficialRulesStatus
 }
 
@@ -402,8 +404,8 @@ export async function previewOfficialRulesReplace() {
 }
 
 /** Replaces edited rules with the official ones this panel carries. Members, options and switches stay. */
-export async function replaceOfficialRules() {
-  const { data } = await client.post<OfficialRulesUpdate>('/admin/rules/official/replace')
+export async function replaceOfficialRules(expect: string) {
+  const { data } = await client.post<OfficialRulesUpdate>('/admin/rules/official/replace', { expect })
   return data
 }
 

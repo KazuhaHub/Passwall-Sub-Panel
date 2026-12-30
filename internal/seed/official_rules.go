@@ -3,6 +3,7 @@ package seed
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -176,6 +177,27 @@ type OfficialRulesResult struct {
 	// administrator's own, and RemovedRuleLines lists the first of them.
 	ReplacesEdited   bool
 	RemovedRuleLines []string
+	// InstalledSHA256 is the digest of the rule set file this result is
+	// about. A preview hands it to the write that follows
+	// (OfficialRulesOptions.ExpectSHA256).
+	InstalledSHA256 string
+}
+
+// OfficialRulesOptions says how ApplyOfficialRulesWith takes a release.
+type OfficialRulesOptions struct {
+	// DryRun reports what would happen and writes nothing.
+	DryRun bool
+	// ReplaceEdited replaces an edited rule body too. Only on an
+	// administrator's request; see ReplaceWithOfficialRules.
+	ReplaceEdited bool
+	// ExpectSHA256, when set, is the file the caller previewed. A rule set
+	// that changed since is left alone.
+	ExpectSHA256 string
+	// Check sees the installed file and the file about to be written, and
+	// stops the write by returning an error (the outcome is then blocked,
+	// with the error as its detail). The panel checks there that no group
+	// setting comes to point at nothing. A dry run asks it too.
+	Check func(before, after []byte) error
 }
 
 // maxRemovedRuleLines bounds RemovedRuleLines: enough to recognise what goes,
@@ -281,7 +303,7 @@ func upgradeOfficialRulesTo(configDir string, release []byte) error {
 // own stamp) or about reading the installed file at all. Everything that is a
 // state of the installation is an outcome.
 func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
-	return applyOfficialRules(configDir, release, dryRun, false)
+	return ApplyOfficialRulesWith(configDir, release, OfficialRulesOptions{DryRun: dryRun})
 }
 
 // ReplaceWithOfficialRules is ApplyOfficialRules for an administrator who
@@ -294,10 +316,12 @@ func ApplyOfficialRules(configDir string, release []byte, dryRun bool) (Official
 // belong with rules of its own, and replacing the rules under them would
 // leave them pointing at nothing.
 func ReplaceWithOfficialRules(configDir string, release []byte, dryRun bool) (OfficialRulesResult, error) {
-	return applyOfficialRules(configDir, release, dryRun, true)
+	return ApplyOfficialRulesWith(configDir, release, OfficialRulesOptions{DryRun: dryRun, ReplaceEdited: true})
 }
 
-func applyOfficialRules(configDir string, release []byte, dryRun, replaceEdited bool) (OfficialRulesResult, error) {
+// ApplyOfficialRulesWith is ApplyOfficialRules with every choice spelled out.
+func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRulesOptions) (OfficialRulesResult, error) {
+	dryRun, replaceEdited := opts.DryRun, opts.ReplaceEdited
 	next, err := parseOfficialRelease(release)
 	if err != nil {
 		return OfficialRulesResult{}, err
@@ -308,6 +332,13 @@ func applyOfficialRules(configDir string, release []byte, dryRun, replaceEdited 
 	installed, err := os.ReadFile(target)
 	if err != nil {
 		return result, fmt.Errorf("read managed default %s: %w", officialRulesFile, err)
+	}
+	installedSum := sha256.Sum256(installed)
+	result.InstalledSHA256 = hex.EncodeToString(installedSum[:])
+	if opts.ExpectSHA256 != "" && opts.ExpectSHA256 != result.InstalledSHA256 {
+		result.Outcome = OfficialRulesBlocked
+		result.Detail = "the rule set changed since it was previewed"
+		return result, nil
 	}
 	if bytes.Equal(installed, release) {
 		result.Outcome, result.From = OfficialRulesCurrent, next.Official.Serial
@@ -404,6 +435,11 @@ func applyOfficialRules(configDir string, release []byte, dryRun, replaceEdited 
 	body, err := rewriteOfficialRules(installed, release, &root, doc, have, next, order)
 	if err != nil {
 		return blocked(err)
+	}
+	if opts.Check != nil {
+		if err := opts.Check(installed, body); err != nil {
+			return blocked(err)
+		}
 	}
 	result.Outcome = OfficialRulesUpdate
 	if dryRun {

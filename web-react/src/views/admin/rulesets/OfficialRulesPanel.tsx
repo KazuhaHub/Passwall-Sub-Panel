@@ -133,10 +133,12 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
           t('admin:rules.official.replace_confirm_kept'),
         ].join('\n'),
         confirmText: t('admin:rules.official.replace_confirm_action'),
+        // The removed lines do not come back: a stray Enter must not answer yes.
+        destructive: true, initialFocus: 'cancel',
       })
       if (!ok) return
       if (dirtyNow.current) { pushToast({ message: t('admin:rules.official.save_first'), severity: 'warning' }); return }
-      const done = await replaceOfficialRules()
+      const done = await replaceOfficialRules(plan.installed_sha256)
       put(done.status)
       if (!done.written) { explain(done); return }
       if (dirtyNow.current) {
