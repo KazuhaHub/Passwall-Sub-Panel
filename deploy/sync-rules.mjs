@@ -126,9 +126,10 @@ function ruleValues(text) {
 
 // Records the rules the release being taken drops (see the header of the
 // file). Lines are only ever added.
-function recordWithdrawn(path, before, after) {
-  const now = ruleValues(after)
-  const dropped = [...ruleValues(before)].filter(rule => !now.has(rule))
+function recordWithdrawn(path, bodies) {
+  // Everything any of the bodies had and the last one lacks.
+  const now = ruleValues(bodies[bodies.length - 1])
+  const dropped = [...new Set(bodies.slice(0, -1).flatMap(body => [...ruleValues(body)]))].filter(rule => !now.has(rule))
   if (dropped.length === 0) return 0
   let header = []
   const listed = new Set()
@@ -178,11 +179,16 @@ async function main() {
   const next = { repository: REPOSITORY, serial: index.serial, file: index.file, sha256: index.sha256, released_at: index.released_at }
   // What this release drops is recorded first: a run that stops after it has
   // listed a line too early, which is harmless, never one too few.
-  let before = ''
+  const bodies = []
   try {
-    before = readFileSync(opt.rules, 'utf8')
+    bodies.push(readFileSync(opt.rules, 'utf8'))
   } catch {}
-  const withdrawn = recordWithdrawn(opt.withdrawn, before, body)
+  // The releases this run skips over: a rule that came and went among them
+  // is in neither file here. Archive copies never change or disappear.
+  for (let serial = (lock ? lock.serial : index.serial) + 1; serial < index.serial; serial++) {
+    bodies.push(await read(opt.from, `v1/archive/default-rules-${serial}.yaml`))
+  }
+  const withdrawn = recordWithdrawn(opt.withdrawn, [...bodies, body])
   // Both through a rename, the lock last: a lock never names rules that are
   // not there.
   writeFileSync(opt.rules + '.tmp', body)

@@ -149,3 +149,28 @@ test('taking a release records the rule lines it drops', t => {
   assert.equal(w.run().status, 0)
   assert.equal(readFileSync(w.withdrawn, 'utf8'), '# header\nDOMAIN,a.example,X\nDOMAIN,a.example,Y\nDOMAIN,b.example,X\nDOMAIN,c.example,X\nDOMAIN,old.example,X\n')
 })
+
+// A build can skip releases. A rule that came and went between two builds is
+// in neither embedded file, so the releases in between are read as well.
+test('records what the releases in between dropped', t => {
+  const w = workspace(t)
+  const rules = (serial, lines) => `official:\n  serial: ${serial}\ncontent: |\n${lines.map(l => `  - ${l}\n`).join('')}`
+  release(w.from, 3, rules(3, ['DOMAIN,a.example,X', 'MATCH,DIRECT']))
+  assert.equal(w.run().status, 0)
+  release(w.from, 4, rules(4, ['DOMAIN,a.example,X', 'DOMAIN,brief.example,X', 'MATCH,DIRECT']))
+  release(w.from, 5, rules(5, ['DOMAIN,a.example,X', 'MATCH,DIRECT']))
+  const out = w.run()
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(readFileSync(w.withdrawn, 'utf8'), 'DOMAIN,brief.example,X\n')
+})
+
+test('a release in between that cannot be read stops the run before anything is written', t => {
+  const w = workspace(t)
+  release(w.from, 3, body(3))
+  assert.equal(w.run().status, 0)
+  release(w.from, 5, body(5))
+  const out = w.run()
+  assert.equal(out.status, 2)
+  assert.match(out.stderr, /default-rules-4\.yaml/)
+  assert.match(readFileSync(w.rules, 'utf8'), /serial: 3/)
+})

@@ -210,7 +210,7 @@ describe('the official rules panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Put back the official rules' }))
     expect(await screen.findByText(/1 line cannot be kept/)).toBeTruthy()
     expect(screen.getByText(/MATCH,DIRECT/)).toBeTruthy()
-    expect(screen.getByText(/40 lines from older official releases/)).toBeTruthy()
+    expect(screen.getByText(/40 lines that official releases have or had/)).toBeTruthy()
     expect(screen.queryByText(/No rule line of your own/)).toBeNull()
   })
 

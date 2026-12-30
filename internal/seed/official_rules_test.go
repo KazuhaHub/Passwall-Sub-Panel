@@ -750,6 +750,60 @@ func TestReplaceEditedRulesDoesNotKeepOldOfficialLines(t *testing.T) {
 	}
 }
 
+// Rules edited from the very release being put back are compared with it line
+// for line: a line of the administrator's own is kept even when it reads like
+// one an older release had, and so is a second copy of an official line.
+func TestReplaceEditedRulesKnowsItsOwnBase(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	var once string
+	for rule := range withdrawnOfficialRules() {
+		if !embeddedOfficialRuleValues()[rule] && !isCatchAllRule(rule) {
+			once = "- " + rule
+			break
+		}
+	}
+	items, _ := ruleItems(embedded.Content)
+	copied := items[len(items)/2].raw
+	edited := embedded // the stamp stays: the panel carries it through a save
+	edited.Content = once + "\n" + copied + "\n" + embedded.Content
+	dir := writeOfficialRules(t, resaved(t, edited))
+	got, err := ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || !slices.Equal(got.KeptRuleLines, []string{once, copied}) || got.RemovedRules != 0 {
+		t.Fatalf("replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+
+	// Without the stamp the base is unknown: a line that reads like an
+	// official one, old or current, counts as official, and the result says
+	// how many such lines went.
+	edited.Official = nil
+	dir = writeOfficialRules(t, resaved(t, edited))
+	got, err = ReplaceWithOfficialRules(dir, embeddedOfficialRules(t), false)
+	if err != nil || !got.Written || got.KeptRules != 0 || got.RemovedRules != 2 {
+		t.Fatalf("unstamped replace = %s kept %q removed %d, %v", got.Outcome, got.KeptRuleLines, got.RemovedRules, err)
+	}
+}
+
+// What is written must read as the block's rules followed by the release's.
+// A block indented unlike the release would make one list item of them all.
+func TestOfficialRulesRefuseABlockThatDoesNotJoinTheRelease(t *testing.T) {
+	embedded := parseOfficialRules(t, embeddedOfficialRules(t))
+	_, newer := newerOfficialRules(t)
+	for name, block := range map[string]string{
+		"indented": "  " + ownRulesBegin + "\n  - DOMAIN,mine.example,DIRECT\n  " + ownRulesEnd + "\n",
+		"folded":   ownRulesBegin + "\n- >-\n  DOMAIN,mine.example,DIRECT\n" + ownRulesEnd + "\n",
+	} {
+		have := embedded
+		have.Content = block + embedded.Content
+		dir := writeOfficialRules(t, resaved(t, have))
+		before, _ := readOfficialRules(t, dir)
+		got, err := ApplyOfficialRules(dir, resaved(t, newer), false)
+		after, _ := readOfficialRules(t, dir)
+		if err != nil || got.Written || got.Outcome == OfficialRulesUpdate || !bytes.Equal(before, after) {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
 // Rules are YAML list items: what a line says is its value, however it is
 // quoted or commented.
 func TestReplaceEditedRulesReadsRulesAsYAML(t *testing.T) {

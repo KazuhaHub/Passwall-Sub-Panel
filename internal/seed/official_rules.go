@@ -375,12 +375,14 @@ type ownLines struct {
 }
 
 // ownLinesOf sorts the rules of an edited body that the release does not
-// have. A line past releases had is an old official line and goes. Anything
-// else is the administrator's own and is kept, with the comment directly above
-// it when that is not the release's; a catch-all among them is dropped, since
-// above the official rules it would take every connection. ok is false when
-// the body cannot be taken apart line by line.
-func ownLinesOf(edited, release string) (out ownLines, ok bool) {
+// have. A line past releases had is an old official line and goes; with
+// exact set, the body was edited from this very release, so no line of it can
+// be a leftover and that test is not made. Anything else is the
+// administrator's own and is kept, with the comment directly above it when
+// that is not the release's; a catch-all among them is dropped, since above
+// the official rules it would take every connection. ok is false when the
+// body cannot be taken apart line by line.
+func ownLinesOf(edited, release string, exact bool) (out ownLines, ok bool) {
 	items, ok := ruleItems(edited)
 	if !ok {
 		return out, false
@@ -402,7 +404,7 @@ func ownLinesOf(edited, release string) (out ownLines, ok bool) {
 		switch {
 		case left[item.value] > 0:
 			left[item.value]--
-		case embeddedOfficialRuleValues()[item.value] || withdrawnOfficialRules()[item.value]:
+		case !exact && (embeddedOfficialRuleValues()[item.value] || withdrawnOfficialRules()[item.value]):
 			out.old++
 		case isCatchAllRule(item.value):
 			out.dropped = append(out.dropped, item.raw)
@@ -666,7 +668,10 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		// The administrator's own lines go on being matched first, from the
 		// block.
 		var ok bool
-		if sorted, ok = ownLinesOf(installedRules, next.Content); !ok {
+		// The panel carries the stamp through a save, so edited rules can
+		// still name the release they were edited from.
+		exact := have.Official != nil && have.Official.ContentSHA256 == next.Official.ContentSHA256
+		if sorted, ok = ownLinesOf(installedRules, next.Content, exact); !ok {
 			result.Outcome = OfficialRulesBlocked
 			result.Detail = "its rules are not written one to a line, so the lines of your own cannot be told apart and kept"
 			return result, nil
@@ -675,6 +680,19 @@ func ApplyOfficialRulesWith(configDir string, release []byte, opts OfficialRules
 		result.KeptRules = len(sorted.kept)
 		result.KeptRuleLines = sorted.kept[:min(len(sorted.kept), maxKeptRuleLines)]
 		result.RemovedRuleLines = sorted.dropped[:min(len(sorted.dropped), maxKeptRuleLines)]
+	}
+	if own != "" {
+		// The block and the release must read as one list, the block's rules
+		// and then the release's: a block indented unlike the release, or
+		// with a rule over several lines, would not.
+		mine, okMine := ruleItems(own)
+		theirs, okTheirs := ruleItems(next.Content)
+		joined, okJoined := ruleItems(strings.TrimRight(own, "\r\n") + "\n" + next.Content)
+		if !okMine || !okTheirs || !okJoined || len(joined) != len(mine)+len(theirs) {
+			result.Outcome = OfficialRulesBlocked
+			result.Detail = "its own-rules block and the official rules do not read as one list (check the block's indentation, one rule to a line)"
+			return result, nil
+		}
 	}
 	ownTargets := ownRuleTargets(own)
 	known := slices.Clone(next.ProxyGroupOrder)
