@@ -197,6 +197,23 @@ describe('the official rules panel', () => {
     await waitFor(() => expect(onApplied).toHaveBeenCalled())
   })
 
+  it('the confirmation also names what cannot be kept, and the old official lines that go', async () => {
+    const edited = status({ installed: { official: false, serial: 0, own_rules: 0 }, update_available: false })
+    installReads({
+      [STATUS]: edited,
+      '/admin/rules/official/replace-preview': preview({
+        from: 0, to: 6, added_rules: 3, removed_rules: 41, replaces_edited: true, kept_rules: 0, kept_rule_lines: [],
+        removed_rule_lines: ["- 'MATCH,DIRECT'"], status: edited,
+      }),
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Put back the official rules' }))
+    expect(await screen.findByText(/1 line cannot be kept/)).toBeTruthy()
+    expect(screen.getByText(/MATCH,DIRECT/)).toBeTruthy()
+    expect(screen.getByText(/40 lines from older official releases/)).toBeTruthy()
+    expect(screen.queryByText(/No rule line of your own/)).toBeNull()
+  })
+
   it('official rules with lines of your own above them say so', async () => {
     installReads({ [STATUS]: status({ installed: { official: true, serial: 6, own_rules: 3 } }) })
     mount()

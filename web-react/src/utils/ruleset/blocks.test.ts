@@ -51,4 +51,24 @@ describe('groups', () => {
     expect(blockAt(blocks, 2)?.index).toBe(1)
     expect(blockAt(blocks, 3)).toBeNull()
   })
+
+  it('keeps the line that opens the own-rules block out of the first group: it is nobody\'s note', () => {
+    const text = [
+      '# >>> 自有规则 own rules：kept across official updates',
+      '# why',
+      '- DOMAIN,mine.example,Mine',
+      '# <<< 自有规则 own rules',
+      '# official note',
+      '- DOMAIN,a.example,DIRECT',
+      '',
+    ].join('\n')
+    const doc = parseDoc(text)
+    const blocks = buildBlocks(doc)
+    // The first group starts below the opening line, so deleting or moving it leaves the line where it is, and a group
+    // added before the first official one lands above the closing line, inside the block.
+    expect(blocks[0]).toMatchObject({ target: 'Mine', start: 1, ruleStart: 2, end: 3 })
+    expect(noteOf(doc, blocks[0])).toBe('why')
+    expect(blocks[1]).toMatchObject({ target: 'DIRECT', start: 3, ruleStart: 5 })
+    expect(blockAt(blocks, 0)).toBeNull()
+  })
 })

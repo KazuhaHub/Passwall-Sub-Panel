@@ -30,8 +30,9 @@ function workspace(t) {
   const rules = join(dir, 'default-rules.yaml')
   const lock = join(dir, 'rules.lock.json')
   const from = join(dir, 'release')
-  const run = (...args) => spawnSync(process.execPath, [script, '--from', from, '--rules', rules, '--lock', lock, ...args], { encoding: 'utf8', timeout: 20_000 })
-  return { from, rules, lock, run }
+  const withdrawn = join(dir, 'withdrawn.txt')
+  const run = (...args) => spawnSync(process.execPath, [script, '--from', from, '--rules', rules, '--lock', lock, '--withdrawn', withdrawn, ...args], { encoding: 'utf8', timeout: 20_000 })
+  return { from, rules, lock, withdrawn, run }
 }
 
 const body = serial => `official:\n  serial: ${serial}\ncontent: |\n  - MATCH,DIRECT\n`
@@ -128,4 +129,23 @@ test('rules edited by hand are not "current": --check says so, a run restores th
   assert.equal(w.run('--check').status, 2)
   assert.equal(w.run().status, 0)
   assert.equal(readFileSync(w.rules, 'utf8'), body(7))
+})
+
+// Putting official rules back over edited ones must tell an old official line
+// from one of the administrator's own, so every line a release drops is
+// recorded when the release is taken.
+test('taking a release records the rule lines it drops', t => {
+  const w = workspace(t)
+  const rules = (serial, lines) => `official:\n  serial: ${serial}\ncontent: |\n  # note\n${lines.map(l => `  - ${l}\n`).join('')}`
+  release(w.from, 3, rules(3, ['DOMAIN,a.example,X', 'DOMAIN,b.example,X', 'MATCH,DIRECT']))
+  assert.equal(w.run().status, 0)
+  writeFileSync(w.withdrawn, '# header\nDOMAIN,old.example,X\n')
+  release(w.from, 4, rules(4, ['DOMAIN,a.example,Y', 'DOMAIN,c.example,X', 'MATCH,DIRECT']))
+  const out = w.run()
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(readFileSync(w.withdrawn, 'utf8'), '# header\nDOMAIN,a.example,X\nDOMAIN,b.example,X\nDOMAIN,old.example,X\n')
+  // A line that comes back stays listed: nothing is ever taken out.
+  release(w.from, 5, rules(5, ['DOMAIN,old.example,X', 'MATCH,DIRECT']))
+  assert.equal(w.run().status, 0)
+  assert.equal(readFileSync(w.withdrawn, 'utf8'), '# header\nDOMAIN,a.example,X\nDOMAIN,a.example,Y\nDOMAIN,b.example,X\nDOMAIN,c.example,X\nDOMAIN,old.example,X\n')
 })

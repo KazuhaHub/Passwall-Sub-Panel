@@ -27,6 +27,9 @@ export interface Block {
   fallback: boolean
 }
 
+/** The comment that opens the block of the administrator's own rules above the official ones. */
+const OWN_RULES_OPEN = /^\s*# >>> 自有规则 own rules/
+
 export function buildBlocks(doc: Doc): Block[] {
   const { lines } = doc
   const blocks: Block[] = []
@@ -41,9 +44,11 @@ export function buildBlocks(doc: Doc): Block[] {
         if (lines[j].rule!.type.toUpperCase() === 'MATCH') fallback = true
         j++
       }
-      // The note: comment lines directly above, with nothing between them and the first rule.
+      // The note: comment lines directly above, with nothing between them and the first rule. The line that opens the
+      // own-rules block (internal/seed) is not a note: it stays the first line whatever happens to the group below.
       let start = i
-      while (start > 0 && lines[start - 1].kind === 'comment' && (blocks.length === 0 || start - 1 >= blocks[blocks.length - 1].end)) start--
+      while (start > 0 && lines[start - 1].kind === 'comment' && !OWN_RULES_OPEN.test(lines[start - 1].raw)
+        && (blocks.length === 0 || start - 1 >= blocks[blocks.length - 1].end)) start--
       blocks.push({ kind: target === '' ? 'notarget' : 'rules', index: blocks.length, target, start, ruleStart: i, end: j, count: j - i, fallback })
       i = j
     } else if (line.kind === 'text') {

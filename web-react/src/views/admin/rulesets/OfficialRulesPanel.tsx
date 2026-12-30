@@ -127,9 +127,11 @@ export function OfficialRulesPanel({ dirty, readOnly, onApplied }: {
         title: t('admin:rules.official.replace_confirm_title'),
         message: [
           t('admin:rules.official.replace_confirm_message', { added: plan.added_rules.toLocaleString(), to: plan.to }),
-          ...(plan.kept_rules > 0 ? [t('admin:rules.official.replace_confirm_keeps', { count: plan.kept_rules }), ...shown] : [t('admin:rules.official.replace_confirm_keeps_none')]),
+          ...(plan.kept_rules > 0 ? [t('admin:rules.official.replace_confirm_keeps', { count: plan.kept_rules }), ...shown]
+            : plan.removed_rule_lines.length === 0 ? [t('admin:rules.official.replace_confirm_keeps_none')] : []),
           ...(plan.kept_rules > shown.length ? [t('admin:rules.official.replace_confirm_more', { count: plan.kept_rules - shown.length })] : []),
-          ...(plan.removed_rule_lines.length > 0 ? [t('admin:rules.official.replace_confirm_removes', { count: plan.removed_rules }), ...plan.removed_rule_lines.slice(0, REPLACE_LINES_SHOWN)] : []),
+          ...(plan.removed_rule_lines.length > 0 ? [t('admin:rules.official.replace_confirm_removes', { count: plan.removed_rule_lines.length }), ...plan.removed_rule_lines.slice(0, REPLACE_LINES_SHOWN)] : []),
+          ...(plan.removed_rules > plan.removed_rule_lines.length ? [t('admin:rules.official.replace_confirm_old', { count: plan.removed_rules - plan.removed_rule_lines.length })] : []),
           ...(plan.removed_groups.length > 0 ? [t('admin:rules.official.confirm_groups_removed', { names: plan.removed_groups.join('、') })] : []),
           t('admin:rules.official.replace_confirm_kept'),
         ].join('\n'),

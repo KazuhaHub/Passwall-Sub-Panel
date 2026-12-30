@@ -39,10 +39,11 @@ function options(argv) {
     from: `https://raw.githubusercontent.com/${REPOSITORY}/release`,
     rules: join(root, 'internal/seed/files/rulesets/default-rules.yaml'),
     lock: join(root, 'internal/seed/rules.lock.json'),
+    withdrawn: join(root, 'internal/seed/official_rules_withdrawn.txt'),
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--check') opt.check = true
-    else if (['--from', '--rules', '--lock'].includes(argv[i]) && argv[i + 1]) opt[argv[i].slice(2)] = argv[++i]
+    else if (['--from', '--rules', '--lock', '--withdrawn'].includes(argv[i]) && argv[i + 1]) opt[argv[i].slice(2)] = argv[++i]
     else throw new Unusable(`unknown argument ${argv[i]}`)
   }
   return opt
@@ -108,6 +109,44 @@ function locked(path) {
   return lock
 }
 
+// The rules of a release file, as written: the list items of its `content`.
+function ruleValues(text) {
+  const out = new Set()
+  let inside = false
+  for (const line of String(text).split(/\r?\n/)) {
+    if (/^content:/.test(line)) inside = true
+    else if (inside && /^\S/.test(line)) inside = false
+    else if (inside) {
+      const m = /^\s+- (.+)$/.exec(line)
+      if (m) out.add(m[1].trim())
+    }
+  }
+  return out
+}
+
+// Records the rules the release being taken drops (see the header of the
+// file). Lines are only ever added.
+function recordWithdrawn(path, before, after) {
+  const now = ruleValues(after)
+  const dropped = [...ruleValues(before)].filter(rule => !now.has(rule))
+  if (dropped.length === 0) return 0
+  let header = []
+  const listed = new Set()
+  try {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      if (line.startsWith('#')) header.push(line)
+      else if (line.trim() !== '') listed.add(line.trim())
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Unusable(`cannot read ${path}: ${err.message}`)
+  }
+  const added = dropped.filter(rule => !listed.has(rule))
+  for (const rule of added) listed.add(rule)
+  writeFileSync(path + '.tmp', [...header, ...[...listed].sort()].join('\n') + '\n')
+  renameSync(path + '.tmp', path)
+  return added.length
+}
+
 async function main() {
   const opt = options(process.argv.slice(2))
   const lock = locked(opt.lock)
@@ -137,13 +176,20 @@ async function main() {
     return 1
   }
   const next = { repository: REPOSITORY, serial: index.serial, file: index.file, sha256: index.sha256, released_at: index.released_at }
+  // What this release drops is recorded first: a run that stops after it has
+  // listed a line too early, which is harmless, never one too few.
+  let before = ''
+  try {
+    before = readFileSync(opt.rules, 'utf8')
+  } catch {}
+  const withdrawn = recordWithdrawn(opt.withdrawn, before, body)
   // Both through a rename, the lock last: a lock never names rules that are
   // not there.
   writeFileSync(opt.rules + '.tmp', body)
   renameSync(opt.rules + '.tmp', opt.rules)
   writeFileSync(opt.lock + '.tmp', JSON.stringify(next, null, 2) + '\n')
   renameSync(opt.lock + '.tmp', opt.lock)
-  console.log(`took rules ${index.serial} (${lock ? `from ${lock.serial}` : 'first'}), sha256 ${index.sha256}`)
+  console.log(`took rules ${index.serial} (${lock ? `from ${lock.serial}` : 'first'}), sha256 ${index.sha256}; ${withdrawn} dropped rule lines recorded`)
   return 0
 }
 
