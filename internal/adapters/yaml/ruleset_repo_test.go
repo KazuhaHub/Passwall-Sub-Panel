@@ -525,3 +525,27 @@ func TestSeededRuleSetKeepsItsStampThroughASave(t *testing.T) {
 		t.Fatal("a start rewrote a rule set that is already the embedded release")
 	}
 }
+
+// Exclusive lets a writer that does not go through Save (the official rules
+// update) hold the same lock, so it cannot land inside a save.
+func TestRuleSetRepoExclusiveHoldsTheWriteLock(t *testing.T) {
+	repo, err := NewRuleSetRepo(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	repo.Exclusive(func() {
+		ran = true
+		if repo.mu.TryRLock() {
+			repo.mu.RUnlock()
+			t.Error("the lock is not held")
+		}
+	})
+	if !ran {
+		t.Fatal("fn did not run")
+	}
+	if !repo.mu.TryLock() {
+		t.Fatal("the lock was not released")
+	}
+	repo.mu.Unlock()
+}

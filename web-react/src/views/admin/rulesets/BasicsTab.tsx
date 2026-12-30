@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { RuleSet } from '@/api/rules'
@@ -12,7 +12,7 @@ import { countLines } from './model'
  * The rule set's own fields: what used to sit above the rules in the side sheet. The slug is the rule set's address and
  * file name, so it is set once, when the rule set is created.
  */
-export function BasicsTab({ active, form, setForm, editing, readOnly, slugError, nameError, usedBy }: {
+export function BasicsTab({ active, form, setForm, editing, readOnly, slugError, nameError, usedBy, footer }: {
   /** This tab is the one shown. A hidden tab stays built, and must not count the lines of the whole text on every keystroke made elsewhere. */
   active: boolean
   form: RuleSet
@@ -23,6 +23,8 @@ export function BasicsTab({ active, form, setForm, editing, readOnly, slugError,
   nameError?: string
   /** Names of the templates that bind this rule set. */
   usedBy: readonly string[]
+  /** Shown under the fields: the official rule set's release, on the rule set that carries it. */
+  footer?: ReactNode
 }) {
   const { t } = useTranslation(['admin'])
   const content = useSettled(form.content, active ? 0 : SETTLE_MS)
@@ -55,6 +57,7 @@ export function BasicsTab({ active, form, setForm, editing, readOnly, slugError,
         <dt className="text-muted-foreground">{t('admin:rules.table.lines')}</dt>
         <dd className="tabular-nums">{lines.toLocaleString()}</dd>
       </dl>
+      {footer}
     </div>
   )
 }
