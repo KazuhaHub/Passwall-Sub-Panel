@@ -147,6 +147,12 @@ func TestDefaultRulesRouteSpecificHostsToTheirGroup(t *testing.T) {
 		"ios.ngp.prod.cloud.netflix.com": "REJECT",
 		"www.bing.com":                   "Ⓜ️ 微软Bing",
 		"www.netflix.com":                "🎥 奈飞视频",
+		// Hulu (United States only) has its own selector; Hulu Japan is a
+		// separate service and stays with the other foreign media.
+		"www.hulu.com":        "🎬 葫芦视频 Hulu",
+		"play.hulustream.com": "🎬 葫芦视频 Hulu",
+		"hulu.hb.omtrdc.net":  "🎬 葫芦视频 Hulu",
+		"www.hulu.jp":         "🌍 国外媒体",
 	} {
 		if got := routeDomain(rules, host); got != want {
 			t.Errorf("%s routes to %q, want %q", host, got, want)

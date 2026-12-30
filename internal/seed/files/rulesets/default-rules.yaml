@@ -5,6 +5,9 @@ enabled: true
 direct_node_addresses: true
 proxy_group_order:
   - '🚀 节点选择'
+  # Right under the main selector: of the service groups it is the one
+  # most often pinned to an exit of its own.
+  - '💬 Ai平台'
   - '🎮 UDP控制'
   - '⚡ QUIC控制'
   - '📡 STUN控制'
@@ -14,9 +17,9 @@ proxy_group_order:
   - '🇨🇳 中国大陆'
   - '🐧 腾讯'
   # Default: 🚀 节点选择
-  - '💬 Ai平台'
   - '📹 油管视频'
   - '🎥 奈飞视频'
+  - '🎬 葫芦视频 Hulu'
   - '📺 巴哈姆特'
   - '🌍 国外媒体'
   - '🎮 游戏平台'
@@ -2308,13 +2311,17 @@ content: |
   - DOMAIN-SUFFIX,hboasia.com,🌍 国外媒体
   - DOMAIN-SUFFIX,5itv.tv,🌍 国外媒体
   - DOMAIN-SUFFIX,ocnttv.com,🌍 国外媒体
-  - DOMAIN-SUFFIX,cws-hulu.conviva.com,🌍 国外媒体
-  - DOMAIN-SUFFIX,hulu.com,🌍 国外媒体
-  - DOMAIN-SUFFIX,hulu.hb.omtrdc.net,🌍 国外媒体
-  - DOMAIN-SUFFIX,hulu.sc.omtrdc.net,🌍 国外媒体
-  - DOMAIN-SUFFIX,huluad.com,🌍 国外媒体
-  - DOMAIN-SUFFIX,huluim.com,🌍 国外媒体
-  - DOMAIN-SUFFIX,hulustream.com,🌍 国外媒体
+  # Hulu goes to 🎬 葫芦视频 Hulu. It serves only the United States and checks
+  # the region on every playback request, so it can be pinned to a US exit
+  # apart from the other foreign media; the group defaults to 🚀 节点选择.
+  # hulu.jp (Hulu Japan) is a separate service and stays with 🌍 国外媒体.
+  - DOMAIN-SUFFIX,cws-hulu.conviva.com,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,hulu.com,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,hulu.hb.omtrdc.net,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,hulu.sc.omtrdc.net,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,huluad.com,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,huluim.com,🎬 葫芦视频 Hulu
+  - DOMAIN-SUFFIX,hulustream.com,🎬 葫芦视频 Hulu
   - DOMAIN-SUFFIX,happyon.jp,🌍 国外媒体
   - DOMAIN-SUFFIX,hjholdings.jp,🌍 国外媒体
   - DOMAIN-SUFFIX,hulu.jp,🌍 国外媒体

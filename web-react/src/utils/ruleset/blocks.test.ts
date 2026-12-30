@@ -6,9 +6,9 @@ import { parseDoc } from './parse'
 const blocksOf = (s: string) => buildBlocks(parseDoc(s))
 
 describe('groups', () => {
-  it('splits the default rule set into its 35 groups', () => {
+  it('splits the default rule set into its 37 groups', () => {
     const blocks = blocksOf(defaultRulesContent())
-    expect(blocks).toHaveLength(35)
+    expect(blocks).toHaveLength(37)
     expect(blocks.reduce((n, b) => n + b.count, 0)).toBe(8010)
     expect(blocks[0]).toMatchObject({ target: '🎯 全球直连', start: 0, end: 17, count: 17 })
     expect(blocks[1]).toMatchObject({ target: '⚡ QUIC控制', count: 1 })

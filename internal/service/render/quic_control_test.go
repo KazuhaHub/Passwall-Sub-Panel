@@ -66,25 +66,26 @@ func TestSeedControlsDefaultToDirectUDPAndRejectedQUIC(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(raw), &groups); err != nil {
 				t.Fatal(err)
 			}
-			if len(groups) < 3 {
+			if len(groups) < 4 {
 				t.Fatalf("missing control groups: %#v", groups)
 			}
-			assertMemberStrings(t, []string{groups[0].Name, groups[1].Name, groups[2].Name}, []string{"🚀 节点选择", "🎮 UDP控制", "⚡ QUIC控制"})
-			assertMemberStrings(t, groups[1].Proxies, []string{"DIRECT", "PASS", "🚀 节点选择", "REJECT"})
-			assertMemberStrings(t, groups[2].Proxies, []string{"REJECT", "🎮 UDP控制", "🚀 节点选择", "DIRECT"})
+			// 💬 Ai平台 sits between the main selector and the controls.
+			assertMemberStrings(t, []string{groups[0].Name, groups[1].Name, groups[2].Name, groups[3].Name}, []string{"🚀 节点选择", "💬 Ai平台", "🎮 UDP控制", "⚡ QUIC控制"})
+			assertMemberStrings(t, groups[2].Proxies, []string{"DIRECT", "PASS", "🚀 节点选择", "REJECT"})
+			assertMemberStrings(t, groups[3].Proxies, []string{"REJECT", "🎮 UDP控制", "🚀 节点选择", "DIRECT"})
 
 			outbounds := buildSingBoxSelectorOutboundsWithMembers(defaults.Content, items, tc.order, nil)
-			if len(outbounds) < 3 {
+			if len(outbounds) < 4 {
 				t.Fatalf("missing sing-box control groups: %#v", outbounds)
 			}
-			for i, name := range []string{"🚀 节点选择", "🎮 UDP控制", "⚡ QUIC控制"} {
+			for i, name := range []string{"🚀 节点选择", "💬 Ai平台", "🎮 UDP控制", "⚡ QUIC控制"} {
 				if outbounds[i]["tag"] != name {
 					t.Fatalf("sing-box group[%d] = %#v, want %s", i, outbounds[i], name)
 				}
 			}
-			assertMemberStrings(t, outbounds[1]["outbounds"].([]string), []string{"direct", "🚀 节点选择", "block"})
-			if outbounds[1]["default"] != "direct" || outbounds[2]["default"] != "block" {
-				t.Fatalf("sing-box must reject QUIC and keep general UDP direct: %#v", outbounds[:3])
+			assertMemberStrings(t, outbounds[2]["outbounds"].([]string), []string{"direct", "🚀 节点选择", "block"})
+			if outbounds[2]["default"] != "direct" || outbounds[3]["default"] != "block" {
+				t.Fatalf("sing-box must reject QUIC and keep general UDP direct: %#v", outbounds[:4])
 			}
 		})
 	}

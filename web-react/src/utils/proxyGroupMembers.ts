@@ -7,14 +7,15 @@ export const DEFAULT_PROXY_GROUP_TOLERANCE = 50
 export const DEFAULT_LOAD_BALANCE_STRATEGY: LoadBalanceStrategy = 'consistent-hashing'
 export const DEFAULT_PROXY_GROUP_ORDER = [
   '🚀 节点选择',
+  '💬 Ai平台',
   '🎮 UDP控制',
   '⚡ QUIC控制',
   '📡 STUN控制',
   '🇨🇳 中国大陆',
   '🐧 腾讯',
-  '💬 Ai平台',
   '📹 油管视频',
   '🎥 奈飞视频',
+  '🎬 葫芦视频 Hulu',
   '📺 巴哈姆特',
   '🌍 国外媒体',
   '🎮 游戏平台',

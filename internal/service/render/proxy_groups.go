@@ -15,19 +15,20 @@ var builtInRuleTargets = map[string]bool{
 	"PASS":        true,
 }
 
-// defaultProxyGroupOrder preserves the original project ordering when a rule
-// set does not declare a custom proxy_group_order. Groups that are not listed
-// here are prepended in their first-occurrence order from the main rules.
+// defaultProxyGroupOrder is the project's ordering for a rule set that does
+// not declare a custom proxy_group_order. Groups that are not listed
+// here are appended in their first-occurrence order from the main rules.
 var defaultProxyGroupOrder = []string{
 	"🚀 节点选择",
+	"💬 Ai平台",
 	"🎮 UDP控制",
 	"⚡ QUIC控制",
 	"📡 STUN控制",
 	"🇨🇳 中国大陆",
 	"🐧 腾讯",
-	"💬 Ai平台",
 	"📹 油管视频",
 	"🎥 奈飞视频",
+	"🎬 葫芦视频 Hulu",
 	"📺 巴哈姆特",
 	"🌍 国外媒体",
 	"🎮 游戏平台",
@@ -417,6 +418,7 @@ func proxyGroupChoices(name string) []string {
 		return []string{"DIRECT", "🚀 节点选择", "@all"}
 	case strings.Contains(name, "国外媒体") ||
 		strings.Contains(name, "奈飞视频") ||
+		strings.Contains(name, "葫芦视频") ||
 		strings.Contains(name, "油管视频") ||
 		strings.Contains(name, "巴哈姆特") ||
 		strings.Contains(name, "游戏平台") ||
