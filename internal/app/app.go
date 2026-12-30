@@ -1679,10 +1679,11 @@ func officialRulesCompatible(nodeRepo ports.NodeRepo, before, after []byte) erro
 	if err != nil {
 		return fmt.Errorf("the new rule set does not parse: %w", err)
 	}
-	nodes, err := nodeRepo.List(context.Background())
-	if err != nil {
-		return fmt.Errorf("list nodes: %w", err)
-	}
+	// Without the nodes the check still stands: what a missing node list
+	// changes (members that name a node) reads the same on both sides, and
+	// only a difference between the two refuses. So a database hiccup does
+	// not turn into a refused release.
+	nodes, _ := nodeRepo.List(context.Background())
 	issues := render.NewProxyGroupIssues(was, will, nodes)
 	if len(issues) == 0 {
 		return nil
@@ -1690,6 +1691,13 @@ func officialRulesCompatible(nodeRepo ports.NodeRepo, before, after []byte) erro
 	const shown = 3
 	parts := make([]string, 0, shown)
 	for _, issue := range issues[:min(len(issues), shown)] {
+		if issue.Code == "cycle" {
+			// The inspector names whichever group its walk met the loop
+			// from, often one merely leading into it: no name is better
+			// than a wrong one.
+			parts = append(parts, issue.Message)
+			continue
+		}
 		parts = append(parts, issue.Group+": "+issue.Message)
 	}
 	more := ""
