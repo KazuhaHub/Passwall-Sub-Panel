@@ -167,7 +167,47 @@ func Ensure(configDir string) error {
 	if err := upgradeUnmodifiedTencentCIDRs(configDir); err != nil {
 		return err
 	}
-	return upgradeUnmodifiedDNSTransportDirect(configDir)
+	if err := upgradeUnmodifiedGoogleProxy(configDir); err != nil {
+		return err
+	}
+	if err := upgradeUnmodifiedHuluGroup(configDir); err != nil {
+		return err
+	}
+	if err := upgradeUnmodifiedAIGroupOrder(configDir); err != nil {
+		return err
+	}
+	if err := upgradeUnmodifiedOfficialStamp(configDir); err != nil {
+		return err
+	}
+	if err := upgradeUnmodifiedDNSTransportDirect(configDir); err != nil {
+		return err
+	}
+	// Last, and from here on the only way the rule set is upgraded: by its
+	// rules rather than by its file, so a rule set whose settings were changed
+	// in the panel still follows the official rules. See official_rules.go.
+	return upgradeOfficialRules(configDir)
+}
+
+// upgradeUnmodifiedOfficialStamp adds the `official` stamp to an untouched
+// official ruleset, keeping the file byte-identical to the embedded one. It is
+// the last whole-file step for the rule set: this chain is frozen, and later
+// releases reach an installation through upgradeOfficialRules, which needs no
+// entry per release.
+func upgradeUnmodifiedOfficialStamp(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 💬 Ai平台 moved up, before the stamp.
+			"92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77",
+			"16ed864aa13b4a6aaf7f779a476f459132988cdc7ef3d0d2d67b183478d3b4cc",
+		},
+		newBody: body,
+	}})
 }
 
 // upgradeUnmodifiedDNSTransportDirect adds the "Resolver transport stays
@@ -191,6 +231,76 @@ func upgradeUnmodifiedDNSTransportDirect(configDir string) error {
 			// Official LF and CRLF templates before the DNS transport block.
 			"08859558f96483afad643fd9d0816a1cf9cffad24a7a342db16f8b4aebcf0938",
 			"9b0c84df4231a56eb9664e6dd8e28d564519825cc5efbb9ecfbd8c275bc549a2",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedAIGroupOrder moves 💬 Ai平台 up to sit right under
+// 🚀 节点选择 in the proxy_group_order of an untouched official ruleset. Of the
+// service groups it is the one most often pinned to an exit of its own, so it
+// is listed where a subscriber finds it first. Only the display order changes:
+// no rule, member or default moves.
+func upgradeUnmodifiedAIGroupOrder(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with 🎬 葫芦视频 Hulu, before 💬 Ai平台 moved up.
+			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
+			"55c9a4e262a583537579b3deb05f971615339493aa814b2e7bd4c78f430d6f5e",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedHuluGroup adds the 🎬 葫芦视频 Hulu selector (default
+// 🚀 节点选择) and moves the Hulu (United States) domains to it from 🌍 国外媒体 in
+// an untouched official ruleset. Hulu checks the region on every playback
+// request, so an administrator needs to pin it to a US exit apart from other
+// foreign media. Hulu no longer follows a choice made in 🌍 国外媒体: where that
+// group was left on its default nothing changes, otherwise Hulu goes back to
+// 🚀 节点选择 until it is pinned in its own group.
+// hulu.jp is a separate service and stays where it was.
+func upgradeUnmodifiedHuluGroup(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with the Google names proxied, before 🎬 葫芦视频 Hulu.
+			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
+			"f3d2655ab401fcb7dd91587febef272eb8b7d6504efadce8b4736ae92a18a2d6",
+		},
+		newBody: body,
+	}})
+}
+
+// upgradeUnmodifiedGoogleProxy moves the Google names that have servers in
+// mainland China (dl.google.com, crl.pki.goog, ...) from 🎯 全球直连 to the proxy
+// in an untouched official ruleset. The template resolves them abroad, so from
+// mainland China the direct connection went to a foreign address and timed out.
+// Most of them then match DOMAIN-KEYWORD google or DOMAIN-SUFFIX pki.goog; the
+// two that match neither get proxy rules of their own.
+func upgradeUnmodifiedGoogleProxy(configDir string) error {
+	const relPath = "rulesets/default-rules.yaml"
+	body, err := defaultsFS.ReadFile("files/" + relPath)
+	if err != nil {
+		return fmt.Errorf("read managed default files/%s: %w", relPath, err)
+	}
+	return upgradeManagedDefaults(configDir, []managedDefaultUpdate{{
+		relPath: relPath,
+		oldSHA256s: []string{
+			// Official LF and CRLF rules with the Tencent CIDRs and these names DIRECT.
+			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
+			"ac6ba59b0de418a977565fd872a2f21721a469e8bdd2b5909f81ce301fb181b8",
 		},
 		newBody: body,
 	}})
@@ -397,6 +507,19 @@ func upgradeUnmodifiedRoutingDefaults(configDir string) error {
 			"0eb94e7bd5590e65d9f7378cd6c89a7a640e37d793bb8432bdd8c20d1c89bbc7",
 			// 📢 苹果推送, before the Tencent CIDRs; same reason.
 			"339f22f1fefaac26988874e6a002bf461cb7b0ed948e15424769de89040a1dc8",
+			// Tencent CIDRs, before the Google names left DIRECT; same reason.
+			"a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2",
+			// Google names proxied, before the 🎬 葫芦视频 Hulu group; same reason.
+			"a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c",
+			// 🎬 葫芦视频 Hulu, before 💬 Ai平台 moved up; same reason.
+			"960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d",
+			// 💬 Ai平台 moved up, before the official stamp; same reason.
+			"92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77",
+			// The official stamp, serial 0: the last rules maintained in this
+			// repository, before they came from the rules repository; same reason.
+			// Closed here: later rules are recognised by their content, and the
+			// template beside them catches up one start later at worst.
+			"91f2337bdefc77d800e42473f71d3afc6f9b085ab9f220f4d95b2c41381e18d4",
 		}},
 	}
 	for i := range updates {

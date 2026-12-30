@@ -205,10 +205,12 @@ type userDTO struct {
 	// second round-trip to settings.
 	EmergencyQuotaBytes int64     `json:"emergency_quota_bytes"`
 	CreatedAt           time.Time `json:"created_at"`
-	// LastOnlineAt is the most recent moment any owned 3X-UI client
-	// reported activity, written by the traffic poll (v3.6.0-beta.4).
-	// nil = never seen / panel still on 3X-UI < 3.1.0; UI renders that as
-	// "—" rather than a literal "1970-01-01".
+	// LastOnlineAt is the most recent moment the user was seen using the
+	// proxy, written by the traffic poll: a panel-reported instant, or —
+	// on a panel that reports none (Passwall Node) — the time of the poll
+	// that found the user's counters advanced, which is an estimate.
+	// nil = never seen; UI renders that as "—" rather than a literal
+	// "1970-01-01".
 	LastOnlineAt *time.Time `json:"last_online_at,omitempty"`
 	// TOTPEnabled lets the admin table show a 2FA badge and surface the
 	// break-glass "reset 2FA" action only for accounts that actually have it on.

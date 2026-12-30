@@ -204,6 +204,60 @@ func (r *nodeTrafficRepo) SumHourlyAllNodes(ctx context.Context, since, until ti
 	return out, nil
 }
 
+// SumHourlyForNodes is SumHourlyAllNodes for a set of nodes. The empty set
+// returns before the query: GORM renders an empty IN list as "IN (NULL)" on
+// some dialects and drops the clause on others, and the second would answer
+// with every node's traffic.
+func (r *nodeTrafficRepo) SumHourlyForNodes(ctx context.Context, nodeIDs []int64, since, until time.Time) ([]domain.HourlyTraffic, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	var rows []nodeTrafficHourlyRow
+	err := r.db.WithContext(ctx).
+		Model(&nodeTrafficHourlyRow{}).
+		Select("bucket_start, SUM(up_bytes) AS up_bytes, SUM(down_bytes) AS down_bytes, SUM(total_bytes) AS total_bytes").
+		Where("node_id IN ? AND bucket_start >= ? AND bucket_start < ?", nodeIDs, since.UTC(), until.UTC()).
+		Group("bucket_start").
+		Order("bucket_start ASC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.HourlyTraffic, len(rows))
+	for i := range rows {
+		out[i] = domain.HourlyTraffic{
+			BucketStart: rows[i].BucketStart,
+			UpBytes:     rows[i].UpBytes,
+			DownBytes:   rows[i].DownBytes,
+			TotalBytes:  rows[i].TotalBytes,
+		}
+	}
+	return out, nil
+}
+
+// SumTotalsByNode totals each node's hourly rows over [since, until) in one
+// GROUP BY node_id. UTC bounds for the same reason as ListHourlyByNode.
+func (r *nodeTrafficRepo) SumTotalsByNode(ctx context.Context, since, until time.Time) (map[int64]int64, error) {
+	var rows []struct {
+		NodeID     int64
+		TotalBytes int64
+	}
+	err := r.db.WithContext(ctx).
+		Model(&nodeTrafficHourlyRow{}).
+		Select("node_id, SUM(total_bytes) AS total_bytes").
+		Where("bucket_start >= ? AND bucket_start < ?", since.UTC(), until.UTC()).
+		Group("node_id").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int64, len(rows))
+	for _, row := range rows {
+		out[row.NodeID] = row.TotalBytes
+	}
+	return out, nil
+}
+
 // PruneBefore deletes node_traffic_snapshots rows captured strictly before
 // cutoff. Idx_node_time supports the range delete. See trafficRepo.PruneBefore
 // for the retention rationale.

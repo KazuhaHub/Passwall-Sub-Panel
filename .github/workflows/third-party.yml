@@ -39,8 +39,8 @@ jobs:
     # repository variables still override both, and the drive step records the
     # digest that actually ran, so an override is never anonymous.
     env:
-      PSP_LIVE_3XUI_IMAGE: ${{ vars.PSP_LIVE_3XUI_IMAGE || 'ghcr.io/mhsanaei/3x-ui:v3.12.0@sha256:5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5' }}
-      PSP_LIVE_SUI_IMAGE: ${{ vars.PSP_LIVE_SUI_IMAGE || 'ghcr.io/alireza0/s-ui:v1.6.11@sha256:471d10ced4600a158cac86c057ef108410137219939b59838303744008e6db74' }}
+      PSP_LIVE_3XUI_IMAGE: ${{ vars.PSP_LIVE_3XUI_IMAGE || 'ghcr.io/mhsanaei/3x-ui:v3.13.0@sha256:d67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2' }}
+      PSP_LIVE_SUI_IMAGE: ${{ vars.PSP_LIVE_SUI_IMAGE || 'ghcr.io/alireza0/s-ui:v1.7.2@sha256:f3a4991275c662da7c8964cc421c375e236dd12da4d64e210fcc4c2f67e99356' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

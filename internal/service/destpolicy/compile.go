@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,7 +213,7 @@ func (s *Service) Compile(ctx context.Context, in CompileInput) (Result, error) 
 // exits. Compile and PlanPolicy read the same view.
 func (s *Service) viewFor(ctx context.Context, in CompileInput, cb *cachedBase) (nodeView, []*domain.Node, error) {
 	var err error
-	view := nodeView{panelID: in.PanelID, nodeIDs: map[int64]bool{}, groupOf: nil, groupCap: slices.Contains(in.Capabilities, capabilityDestinationGroups), egress: in.Egress, routes: in.RouteExits}
+	view := nodeView{panelID: in.PanelID, nodeIDs: map[int64]bool{}, groupOf: nil, groupCap: slices.Contains(in.Capabilities, capabilityDestinationGroups), egress: in.Egress, routes: in.RouteExits, countries: slices.Contains(in.Capabilities, protocol.CapabilitySourceCountries)}
 	var nodes []*domain.Node
 	if in.Snapshot != nil {
 		for _, n := range in.Snapshot.Nodes {
@@ -683,6 +684,17 @@ func (s *Service) compileFresh(ctx context.Context, in CompileInput, meta *domai
 		// against THIS number, not whichever is published when it arrives.
 		patch.MintedGeneration = &mintGen
 	}
+	if overLimit != nil {
+		if names := unrestrictedInbounds(desired, output, nodes); len(names) > 0 {
+			overLimit.Unrestricted = names
+			b, _ := json.Marshal(overLimit)
+			if overJSON = string(b); overJSON != meta.OverLimit {
+				patch.OverLimit = &overJSON
+			} else {
+				patch.OverLimit = nil
+			}
+		}
+	}
 	if err := s.patchMeta(ctx, in.AgentID, patch); err != nil {
 		return Result{}, nil, err
 	}
@@ -734,7 +746,11 @@ func (s *Service) issuesFor(reason domain.DestFallbackReason, meta *domain.DestA
 		// No live count in the detail: an issue is identified by its detail, and a
 		// number that moves with every roster change would open a new issue each
 		// time. The figures are in the status.
-		return []domain.NodeAgentIssue{{Code: IssueOverLimit, Detail: over.Kind + " over limit"}}
+		detail := over.Kind + " over limit"
+		if len(over.Unrestricted) > 0 {
+			detail += "; unrestricted meanwhile: " + strings.Join(over.Unrestricted, ", ")
+		}
+		return []domain.NodeAgentIssue{{Code: IssueOverLimit, Detail: detail}}
 	case domain.DestFallbackRejected:
 		if meta.ReportedIssue == IssueSniffInsufficient && meta.ReportedListeners != "" {
 			var keys []string
@@ -879,6 +895,7 @@ func enforcedOnly(p *protocol.DestinationPolicy) *protocol.DestinationPolicy {
 	// Without its observe rules the policy may have no IP rule left to resolve for.
 	withResolve(out, p.Resolve)
 	withAuditEgress(out, p.AuditEgress)
+	withCountries(out, countryTable(p))
 	return out
 }
 
@@ -995,7 +1012,9 @@ func compileKey(gen int64, caps []string, engine string, collect protocol.Collec
 //   - a rule of a policy that has since been deleted, switched off, or scoped
 //     away from this panel goes;
 //   - a source rule keeps only the inbounds that still have one in force, and for
-//     each only the ranges its rule still refuses (see trimSourceRule);
+//     each only the ranges its rule still refuses (see trimSourceRule); a
+//     country rule whose definition did not change keeps its names and its own
+//     table, for a node that still takes one;
 //   - subjects that are no longer on this node's roster go, and a rule whose
 //     subjects were all removed goes with them;
 //   - a group's rules stay only for a node that runs group rules, while the
@@ -1046,6 +1065,7 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 	}
 
 	names, spare := newRuleNames(lkg.Rules), spareSourceCIDRs(&lkg, len(body))
+	tables := countryTable(&lkg)
 	out := &protocol.DestinationPolicy{Rules: []protocol.DestinationRule{}}
 	for _, r := range lkg.Rules {
 		kind, n, ok := ruleOrigin(r.ID)
@@ -1125,7 +1145,7 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 			}
 			r.Subjects = keep
 		case 's':
-			out.Rules = append(out.Rules, cb.base.trimSourceRule(v, r, n, names, &spare)...)
+			out.Rules = append(out.Rules, cb.base.trimSourceRule(v, r, tables, n, names, &spare)...)
 			continue
 		default:
 			continue
@@ -1174,6 +1194,8 @@ func (s *Service) fallbackPolicy(ctx context.Context, agentID string, meta *doma
 	// Like the others, only downwards: the flag the node never applied is not
 	// minted into its last known good.
 	withAuditEgress(out, lkg.AuditEgress && auditEgress)
+	// The kept rules' countries, as they were: never the current database's.
+	withCountries(out, tables)
 	if err := protocol.ValidateDestinationPolicy(out); err != nil {
 		log.Warn("destpolicy: the trimmed last-known-good policy does not validate; sending none", "agent_id", agentID, "err", err)
 		return nil, nil
@@ -1212,7 +1234,7 @@ func spareSourceCIDRs(p *protocol.DestinationPolicy, bodyBytes int) int {
 	const cidrBytes = 46
 	spare := protocol.MaxPolicySourceCIDRs
 	for _, r := range p.Rules {
-		spare -= len(r.SourceCIDRs)
+		spare -= len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
 	}
 	return max(0, min(spare, (protocol.MaxPolicyBytes-bodyBytes)/cidrBytes))
 }
@@ -1234,7 +1256,27 @@ func spareSourceCIDRs(p *protocol.DestinationPolicy, bodyBytes int) int {
 // nothing, the smaller is left out. Either only loosens, and only until the node
 // takes the new policy; going over the limit would cost the node its whole
 // fallback.
-func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int64, names ruleNames, spare *int) []protocol.DestinationRule {
+//
+// A rule that names countries or is negated (tables is the table it named them
+// from) stays as it is for the inbounds whose definition is still the same, on
+// a node that takes it. For the others, and on a node that does not, it is
+// turned into the plain ranges it refused and treated as above.
+func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, tables map[string]string, named int64, names ruleNames, spare *int) []protocol.DestinationRule {
+	byName := usesSourceSet(r)
+	// The addresses r itself carries, in whichever field its form puts them.
+	held := len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
+	// What r refused, worked out once and only if an inbound's rule changed.
+	var was []netip.Prefix
+	refused := func() []netip.Prefix {
+		if was == nil {
+			if byName {
+				was = refusedByName(r, tables)
+			} else {
+				was = parsePrefixes(r.SourceCIDRs)
+			}
+		}
+		return was
+	}
 	ruleOf := func(node int64) int {
 		return slices.IndexFunc(b.sources, func(g baseSource) bool {
 			return g.report == (r.Action == protocol.RuleObserve) && slices.Contains(g.nodes, node)
@@ -1247,6 +1289,9 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int6
 		// given its name to another rule).
 		owners, listeners []int64
 		cidrs             []string
+		// asNamed: r stays in its named form; cidrs are then only its extra
+		// ranges, which no other part's may be intersected with.
+		asNamed bool
 	}
 	parts := map[int]*part{}
 	for _, k := range r.Inbounds {
@@ -1265,28 +1310,46 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int6
 		p := parts[at]
 		if p == nil {
 			p = &part{cidrs: r.SourceCIDRs}
-			if now := b.sources[at].cidrs; !slices.Equal(now, r.SourceCIDRs) {
-				p.cidrs = prefixStrings(destlist.IntersectPrefixes(parsePrefixes(r.SourceCIDRs), parsePrefixes(now)))
+			switch g := b.sources[at]; {
+			case byName && g.sameByName(r):
+				if v.countries {
+					p.asNamed, p.cidrs = true, r.SourceExtraCIDRs
+				} else {
+					// Unchanged, so what it refuses is what this node would be
+					// sent for it.
+					p.cidrs = g.cidrs
+				}
+			case byName || !slices.Equal(g.cidrs, r.SourceCIDRs):
+				p.cidrs = prefixStrings(destlist.IntersectPrefixes(refused(), parsePrefixes(g.cidrs)))
 			}
 			parts[at] = p
 		}
 		p.inbounds = append(p.inbounds, k)
 		p.owners, p.listeners = append(p.owners, owner), append(p.listeners, id)
 	}
-	maps.DeleteFunc(parts, func(_ int, p *part) bool { return len(p.cidrs) == 0 })
+	maps.DeleteFunc(parts, func(_ int, p *part) bool { return !p.asNamed && len(p.cidrs) == 0 })
 	if len(parts) == 0 {
-		*spare += len(r.SourceCIDRs)
+		*spare += held
 		return nil
 	}
 	leftOut := func(p *part) {
 		log.Warn("destpolicy: a source rule does not fit the last-known-good policy; its inbounds are open until the node takes the new one", "rule", r.ID, "inbounds", len(p.inbounds))
 	}
-	room, need := len(r.SourceCIDRs)+*spare, 0
+	room, need := held+*spare, 0
 	for _, p := range parts {
 		need += len(p.cidrs)
 	}
-	for need > room && len(parts) > 1 {
-		bySize := slices.SortedFunc(maps.Keys(parts), func(x, y int) int {
+	mergeable := func() []int {
+		var at []int
+		for k, p := range parts {
+			if !p.asNamed {
+				at = append(at, k)
+			}
+		}
+		return at
+	}
+	for need > room && len(mergeable()) > 1 {
+		bySize := slices.SortedFunc(slices.Values(mergeable()), func(x, y int) int {
 			return cmp.Or(len(parts[y].cidrs)-len(parts[x].cidrs), x-y)
 		})
 		large, small := parts[bySize[0]], parts[bySize[1]]
@@ -1313,7 +1376,9 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int6
 		p := parts[at]
 		kept := r
 		kept.Inbounds = slices.DeleteFunc(slices.Clone(r.Inbounds), func(k protocol.ListenerKey) bool { return !slices.Contains(p.inbounds, k) })
-		kept.SourceCIDRs = p.cidrs
+		if !p.asNamed {
+			kept.SourceCIDRs, kept.SourceCountries, kept.SourceExtraCIDRs, kept.SourceNot = p.cidrs, nil, nil, false
+		}
 		if i > 0 {
 			slices.Sort(p.owners)
 			slices.Sort(p.listeners)
@@ -1328,6 +1393,65 @@ func (b *base) trimSourceRule(v nodeView, r protocol.DestinationRule, named int6
 	}
 	*spare = room
 	return out
+}
+
+// sameByName reports whether r is this group's rule by name, unchanged.
+func (g baseSource) sameByName(r protocol.DestinationRule) bool {
+	return g.compact && g.not == r.SourceNot && slices.Equal(g.codes, r.SourceCountries) && slices.Equal(g.plain, r.SourceExtraCIDRs)
+}
+
+// refusedByName is the ranges a named source rule refused, read from the table
+// it was sent with. A negated rule's are rounded the loose way (DenyOutside):
+// the node judged exact addresses, and the ranges this is turned into must not
+// refuse one it let in. A rule whose table cannot be read refuses nothing,
+// which leaves it out.
+func refusedByName(r protocol.DestinationRule, tables map[string]string) []netip.Prefix {
+	var countries []netip.Prefix
+	for _, code := range r.SourceCountries {
+		ps, err := protocol.UnpackCountryRanges(tables[code])
+		if err != nil {
+			return []netip.Prefix{}
+		}
+		countries = append(countries, ps...)
+	}
+	if r.SourceNot {
+		return destlist.DenyOutside(countries, parsePrefixes(r.SourceExtraCIDRs))
+	}
+	return append(countries, parsePrefixes(r.SourceExtraCIDRs)...)
+}
+
+// usesSourceSet reports whether a rule uses any of the source fields only a node
+// with protocol.CapabilitySourceCountries knows.
+func usesSourceSet(r protocol.DestinationRule) bool {
+	return len(r.SourceCountries) > 0 || len(r.SourceExtraCIDRs) > 0 || r.SourceNot
+}
+
+// unrestrictedInbounds names the inbounds the desired policy has an enforced
+// source rule for and sent has none: what runs meanwhile lets every source in.
+func unrestrictedInbounds(desired, sent *protocol.DestinationPolicy, nodes []*domain.Node) []string {
+	ruled := func(p *protocol.DestinationPolicy) map[protocol.ListenerKey]bool {
+		out := map[protocol.ListenerKey]bool{}
+		if p == nil {
+			return out
+		}
+		for _, r := range p.Rules {
+			if kind, _, ok := ruleOrigin(r.ID); ok && kind == 's' && r.Action == protocol.RuleBlock {
+				for _, k := range r.Inbounds {
+					out[k] = true
+				}
+			}
+		}
+		return out
+	}
+	want, have := ruled(desired), ruled(sent)
+	var names []string
+	for _, n := range nodes {
+		if key := protocol.NewListenerKey(n.ID); want[key] && !have[key] {
+			names = append(names, cmp.Or(n.DisplayName, string(key)))
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // wireAction is the action a policy's rule has on the wire: a report-only block

@@ -33,6 +33,11 @@ const OWN_CLICK = 'a,button,input,select,textarea,label,[role="checkbox"],[role=
 
 // Widths of the leading columns, so the first data column can stick right after them.
 const DRAG_W = 2 // rem
+// The select column must render at exactly this width: the sticky columns after
+// it are offset by it. On a coarse pointer its checkbox grows to a 32px touch
+// box, which with the table's 16px edge inset would make 48px, so the select
+// cells drop back to 8px there (`pointer-coarse:first:pl-2`); the box centres
+// the 16px mark, which still sits 16px from the border.
 const SELECT_W = 2.5 // rem
 
 // A pinned cell must be opaque (scrolled content passes behind it) AND look exactly like the rest of its row. So the
@@ -695,9 +700,9 @@ export function DataTable<T>(props: DataTableProps<T>) {
                 style={windowed && !ownScroller && win.kind === 'window' ? { top: 'var(--shell-bar-h, 0px)' } : undefined}
               >
                 <tr ref={headRowRef} className="h-(--row-h)" aria-rowindex={windowed ? 1 : undefined}>
-                  {reorderCol && <TableHead className={cn('sticky left-0 z-20 w-8 min-w-8 px-0', HEAD_BG)}><span className="sr-only">{t('ui.data.reorder_column')}</span></TableHead>}
+                  {reorderCol && <TableHead className={cn('sticky left-0 z-20 w-8 min-w-8 px-0 first:pl-0', HEAD_BG)}><span className="sr-only">{t('ui.data.reorder_column')}</span></TableHead>}
                   {selectable && (
-                    <TableHead className={cn('sticky z-20 w-10 min-w-10', HEAD_BG)} style={{ left: `${reorderCol ? DRAG_W : 0}rem` }}>
+                    <TableHead className={cn('sticky z-20 w-10 min-w-10 pointer-coarse:first:pl-2', HEAD_BG)} style={{ left: `${reorderCol ? DRAG_W : 0}rem` }}>
                       <CheckBox
                         checked={allOnPage}
                         indeterminate={!allOnPage && someOnPage}
@@ -771,7 +776,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
                       </TableHead>
                     )
                   })}
-                  {fillerCell && <TableHead aria-hidden="true" className="p-0" />}
+                  {fillerCell && <TableHead aria-hidden="true" className="p-0 last:pr-0" />}
                 </tr>
               </TableHeader>
               <TableBody
@@ -971,7 +976,7 @@ function DataRowInner<T>(p: DataRowProps<T>) {
       )}
     >
       {reorderCol && (
-        <TableCell data-no-row-click="" className={cn(lead, 'left-0 w-8 min-w-8 px-0 text-center')}>
+        <TableCell data-no-row-click="" className={cn(lead, 'left-0 w-8 min-w-8 px-0 first:pl-0 text-center')}>
           <DragHandle
             blockedText={ctx.blockedText}
             reasonId={ctx.reasonId}
@@ -984,7 +989,7 @@ function DataRowInner<T>(p: DataRowProps<T>) {
         </TableCell>
       )}
       {selectable && (
-        <TableCell data-no-row-click="" className={cn(lead, 'w-10 min-w-10 pr-0')} style={{ left: `${reorderCol ? DRAG_W : 0}rem` }}>
+        <TableCell data-no-row-click="" className={cn(lead, 'w-10 min-w-10 pr-0 pointer-coarse:first:pl-2')} style={{ left: `${reorderCol ? DRAG_W : 0}rem` }}>
           {p.canSelect && <CheckBox checked={selected} onCheckedChange={v => row.toggleSelected(v === true)} aria-label={p.checkLabel} />}
         </TableCell>
       )}
@@ -1024,7 +1029,7 @@ function DataRowInner<T>(p: DataRowProps<T>) {
           </TableCell>
         )
       })}
-      {ctx.filler && p.fullWidth === undefined && <TableCell aria-hidden="true" className="p-0" />}
+      {ctx.filler && p.fullWidth === undefined && <TableCell aria-hidden="true" className="p-0 last:pr-0" />}
     </TableRow>
   )
 }

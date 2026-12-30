@@ -16,6 +16,7 @@ name: Watch
 #   govulncheck    reachable vulnerabilities on main and the V3 maintenance line.
 #   third-party    the adapters against real 3X-UI and S-UI containers (the job
 #                  lives in third-party.yml, which release.yml also runs).
+#   rules          a release of the official rules newer than the one embedded.
 
 on:
   schedule:
@@ -235,3 +236,22 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/third-party.yml
+
+  # THE OFFICIAL RULES. They are maintained in KazuhaHub/Passwall-Rules, which
+  # publishes on its own schedule, and embedded here as published; nothing in
+  # this repository changes when a release comes out there. Red means a newer
+  # release exists: take it with `node deploy/sync-rules.mjs` and open the pull
+  # request. Exit 2 means the release could not be read or does not hold
+  # together, which is not green either.
+  #
+  # It reports rather than opens the pull request itself: the organization does
+  # not let a workflow create one.
+  rules:
+    name: official rules (newer release)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: compare the embedded rules with the latest release
+        run: node deploy/sync-rules.mjs --check

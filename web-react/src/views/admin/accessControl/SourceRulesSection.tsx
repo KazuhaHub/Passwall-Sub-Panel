@@ -242,6 +242,11 @@ export default function SourceRulesSection({ nodeId, dirtyRef, onDirtyChange }: 
       {rule?.note === 'allows_all' && (
         <div className="text-sm"><FieldHint tone="muted" summary={t(`${S}allow.note.allows_all.summary`)} detail={t(`${S}allow.note.allows_all.detail`)} /></div>
       )}
+      {(['spoofable', 'cdn'] as const).map(k => rule?.[k]?.length ? (
+        <div key={k} className="text-sm">
+          <FieldHint summary={t(`${S}warn.${k}.summary`, { inbounds: rule[k]?.join(t(`${S}warn.separator`)) })} detail={t(`${S}warn.${k}.detail`)} />
+        </div>
+      ) : null)}
       {/* Any other field is not one of this card's, such as a limit of the whole policy (source_cidrs). */}
       {fieldError && fieldError.field !== 'countries' && fieldError.field !== 'cidrs' && <p role="alert" className="text-sm text-destructive">{fieldError.text}</p>}
       <div className="grid gap-1.5">

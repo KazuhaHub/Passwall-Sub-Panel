@@ -23,6 +23,9 @@ i18n.addResourceBundle('en-US', 'admin', {
 const xui = (over: Partial<Server> = {}): Server => ({ id: 1, name: 'Tokyo', url: 'https://tokyo.example.test:2053', panel_type: '3xui', region: 'JP', capabilities: [], ...over } as Server)
 const sui = (over: Partial<Server> = {}): Server => ({ id: 2, name: 'Osaka', url: 'https://osaka.example.test:2095', panel_type: 'sui', region: 'JP', capabilities: [], ...over } as Server)
 
+const psp = (engine: 'xray' | 'sing-box', over: Partial<Server> = {}): Server => ({ id: 3, name: 'Taipei', url: 'psp://agent', panel_type: 'psp', address: 'tpe.example.test', region: 'TW', capabilities: [], core_engine: engine, desired_core_engine: engine, ...over } as Server)
+const optionsOf = (label: string) => within(screen.getByLabelText(label)).getAllByRole('option').map(o => (o as HTMLOptionElement).value)
+
 let state: InboundFormState
 function Host({ initial, ...props }: { initial?: Partial<InboundFormState> } & Partial<InboundFormProps>) {
   const [form, setForm] = useState<InboundFormState>({ ...EMPTY_INBOUND, panel_id: 1, ...initial })
@@ -468,6 +471,112 @@ describe('advanced section', () => {
       sockopt_enabled: true, sockopt_mark: 255, sockopt_tcp_keep_alive_interval: 30, sockopt_tcp_keep_alive_idle: 60, sockopt_tcp_user_timeout: 10000,
       sockopt_tproxy: 'tproxy', sockopt_accept_proxy_protocol: true, sockopt_tcp_fast_open: true,
     })
+  })
+})
+
+describe('a Passwall Node server', () => {
+  it('on Xray offers what Xray runs: XHTTP and not the removed HTTP transport, and the four protocols', async () => {
+    await mountForm({ panel_id: 3 }, { server: psp('xray') })
+    expect(optionsOf('Transport (network)')).toEqual(['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'])
+    expect(optionsOf('Protocol')).toEqual(['vless', 'vmess', 'trojan', 'ss2022'])
+    // The panel provisions no other flow than Vision.
+    expect(optionsOf('VLESS Flow')).toEqual(['', 'xtls-rprx-vision'])
+  })
+
+  it('on sing-box offers what sing-box runs: HTTP and not XHTTP, and no Hysteria 2 either', async () => {
+    await mountForm({ panel_id: 3 }, { server: psp('sing-box') })
+    expect(optionsOf('Transport (network)')).toEqual(['tcp', 'ws', 'grpc', 'httpupgrade', 'http'])
+    expect(optionsOf('Protocol')).toEqual(['vless', 'vmess', 'trojan', 'ss2022'])
+  })
+
+  it('goes by the core the panel is delivering, not the one still running', async () => {
+    await mountForm({ panel_id: 3 }, { server: psp('xray', { desired_core_engine: 'sing-box' }) })
+    expect(optionsOf('Transport (network)')).not.toContain('xhttp')
+  })
+
+  it('leaves out Shadowsocks with ChaCha20, which no core runs with more than one user, and ivCheck', async () => {
+    await mountForm({ panel_id: 3, protocol: 'ss2022' }, { server: psp('xray') })
+    expect(optionsOf('Cipher')).toEqual(['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm'])
+    expect(screen.queryByRole('switch', { name: 'ivCheck (reject replayed IV)' })).toBeNull()
+  })
+
+  it('on Xray has the TLS options Xray reads, without allowInsecure', async () => {
+    await mountForm({ panel_id: 3, vless_security: 'tls' }, { server: psp('xray') })
+    expect(screen.getByLabelText('TLS cipher suites')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Reject unknown SNI' })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'Allow insecure connections (Danger!)' })).toBeNull()
+  })
+
+  it('on sing-box keeps allowInsecure, which only clients read, and leaves out what its compiler refuses', async () => {
+    await mountForm({ panel_id: 3, vless_security: 'tls', vless_network: 'grpc' }, { server: psp('sing-box') })
+    expect(screen.getByRole('switch', { name: 'Allow insecure connections (Danger!)' })).toBeTruthy()
+    expect(screen.queryByLabelText('TLS cipher suites')).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Reject unknown SNI' })).toBeNull()
+    expect(screen.queryByLabelText('gRPC authority')).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Multi-mode' })).toBeNull()
+  })
+
+  it('on Xray has the PROXY protocol, gRPC and REALITY extras', async () => {
+    await mountForm({ panel_id: 3 }, { server: psp('xray') })
+    expect(screen.getByLabelText('TCP header type')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Accept Proxy Protocol' })).toBeTruthy()
+    expect(screen.getByLabelText('spiderX path')).toBeTruthy()
+    expect(screen.getByLabelText('Min client version')).toBeTruthy()
+    pick('Transport (network)', 'grpc')
+    expect(screen.getByLabelText('gRPC authority')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Multi-mode' })).toBeTruthy()
+  })
+
+  it('on sing-box keeps spiderX, a client option, without the version gates', async () => {
+    await mountForm({ panel_id: 3 }, { server: psp('sing-box') })
+    expect(screen.getByLabelText('spiderX path')).toBeTruthy()
+    expect(screen.queryByLabelText('Min client version')).toBeNull()
+    expect(screen.queryByLabelText('TCP header type')).toBeNull()
+  })
+
+  it('has the socket options and sniffing on Xray, and on sing-box only the socket options it takes', async () => {
+    const { unmount } = await mountForm({ panel_id: 3, sockopt_enabled: true }, { server: psp('xray') })
+    expect(screen.getByRole('switch', { name: 'Enable sniffing', hidden: true })).toBeTruthy()
+    expect(screen.getByLabelText('TCP user timeout (ms)')).toBeTruthy()
+    // Whether it runs is not part of this form.
+    expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
+    unmount()
+    await mountForm({ panel_id: 3, sockopt_enabled: true }, { server: psp('sing-box') })
+    expect(screen.queryByRole('switch', { name: 'Enable sniffing', hidden: true })).toBeNull()
+    expect(screen.getByLabelText('SO_MARK')).toBeTruthy()
+    expect(screen.getByLabelText('KeepAlive interval (s)')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'TCP Fast Open', hidden: true })).toBeTruthy()
+    expect(screen.queryByLabelText('TCP user timeout (ms)')).toBeNull()
+    expect(screen.queryByLabelText('TPROXY mode')).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Accept Proxy Protocol', hidden: true })).toBeNull()
+  })
+
+  it('still shows a stored value its core refuses, so that it can be changed', async () => {
+    await mountForm({ panel_id: 3, vless_network: 'http', vless_security: 'tls', tls_allow_insecure: true }, { server: psp('xray') })
+    expect((screen.getByLabelText('Transport (network)') as HTMLSelectElement).value).toBe('http')
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow insecure connections (Danger!)' }))
+    expect(state.tls_allow_insecure).toBe(false)
+    pick('Transport (network)', 'xhttp')
+    expect(optionsOf('Transport (network)')).not.toContain('http')
+  })
+
+  it('takes a draft from another server by what its own core runs', async () => {
+    const servers = [xui(), sui(), psp('xray'), psp('sing-box', { id: 4, name: 'Seoul' })]
+    await mountForm({ vless_network: 'xhttp', vless_security: 'tls', tls_allow_insecure: true, tls_reject_unknown_sni: true, vless_flow: 'xtls-rprx-vision-udp443', sockopt_enabled: true, sockopt_mark: 5, sockopt_tproxy: 'tproxy', ss_method: '2022-blake3-chacha20-poly1305' }, { servers })
+    await pickServer('Taipei')
+    expect(state).toMatchObject({ panel_id: 3, vless_network: 'xhttp', tls_allow_insecure: false, tls_reject_unknown_sni: true, vless_flow: '', sockopt_enabled: true, sockopt_tproxy: 'tproxy', ss_method: '2022-blake3-aes-256-gcm',
+      // The node turns sniffing on itself where a destination rule needs it.
+      sniffing_enabled: false })
+    await pickServer('Seoul')
+    expect(state).toMatchObject({ panel_id: 4, vless_network: 'tcp', tls_reject_unknown_sni: false, sockopt_enabled: true, sockopt_mark: 5, sockopt_tproxy: '' })
+    await pickServer('Tokyo')
+    expect(state).toMatchObject({ panel_id: 1, sniffing_enabled: true })
+  })
+
+  it('leaves a protocol only S-UI or 3X-UI runs', async () => {
+    await mountForm({ protocol: 'hysteria2', vless_security: 'tls', tls_alpn_text: 'h3' }, { servers: [xui(), psp('xray')] })
+    await pickServer('Taipei')
+    expect(state).toMatchObject({ protocol: 'vless', vless_security: 'reality', vless_flow: 'xtls-rprx-vision', tls_alpn_text: 'h2,http/1.1' })
   })
 })
 

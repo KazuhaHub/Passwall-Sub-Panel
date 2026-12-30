@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "product": "3x-ui",
-  "revision": 7,
-  "issued_at": "2026-12-04T10:51:00Z",
-  "expires_at": "2027-12-04T10:51:00Z",
+  "revision": 8,
+  "issued_at": "2026-12-26T15:15:00Z",
+  "expires_at": "2027-12-26T15:15:00Z",
   "applies_to_psp": {
     "min": "4.0.0",
     "max": "4.99.99"
@@ -14,8 +14,8 @@
       "psp_min": "4.0.0",
       "psp_max": "4.99.99",
       "min_xui": "3.4.2",
-      "max_tested_xui": "3.12.0",
-      "notes": "3X-UI 3.12.0 LIVE-PANEL VERIFIED (2026-12-04 UTC) using PSP source origin/main 35190371 plus the UpdateClient disable read-back fix on branch fix/xui-3.12-disable-reenable against the official container ghcr.io/mhsanaei/3x-ui:v3.12.0 (sha256:5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5, linux/amd64, upstream tag v3.12.0 commit 0ed4e0355cf1fe94a396d60cb637745a2ded28ec, Xray 26.11.9) with a fresh isolated SQLite panel, driven by deploy/compat/backends/third-party.sh. third-party-3xui-live passed all ten required adapter tests (the nine earlier ones plus TestLive_XUIDisableSurvivesQuotaSweep); the two fail2ban probes remain N/A. ADAPTER CHANGE REQUIRED: 3.12.0 (upstream #6987, renewalReenables) makes /clients/update re-enable a client the quota sweep disabled whenever totalGB/expiryTime leave a usable window, regardless of enable=false in the request body. PSP's pushed cap always leaves such a window, so without the fix a PSP disable (an exhausted user, or an admin disable with quota headroom) came back enabled on 3.12.0 while 3.11.0 held. UpdateClient now reads the client back after a disable and resends once when the panel re-enabled it; this holds on 3.12.0 and on 3.11.0. The confirmation never fails an update that applied: a failed read-back or a disable that still does not hold is logged and left to the next traffic poll. PSP builds without this fix must not be paired with 3X-UI 3.12.0. Source review of v3.11.0..v3.12.0 (957 files, 580 Go) found every route PSP calls unchanged in method and auth; the new routes (clients/get and update/del by query, attachCandidates, usageHistory, HWID block, trafficSnapshot, overviewHistory, networkInterfaces, realityWatch, the MCP endpoint which is off by default) are additive. /clients/update is now a partial update (an omitted key keeps the stored value); PSP sends the full field set, an empty flow keeps the stored per-inbound flow and an omitted comment is preserved. New validators (email '.' and '..', reset period capped at a century, env: references and TLS certificate files on inbound save, an inbound may not bind the panel web or subscription port) do not match PSP payloads. Models are additive (Inbound.preserveClientTraffic, snapshot_revision triggers, wireguardDevices and wgDeviceLimit, ClientHwid.blocked, new tables); login now clears the session on success and applies a per-IP limiter, and first-user seeding is unchanged. The CI image is pinned to the reviewed 3.12.0 multi-arch digest. Evidence: docs/compat/evidence/3x-ui-3.12.0.json. This is adapter-surface evidence, not historical PSP binary, existing-database upgrade or full proxy dataplane verification."
+      "max_tested_xui": "3.13.0",
+      "notes": "3X-UI 3.13.0 LIVE-PANEL VERIFIED (2026-12-26 UTC) using PSP source branch fix/sui-reenable-emptied-inbounds: 403a6ee0 (S-UI last-client re-enable) and aae67e8f (3X-UI 3.13.0 permanent-error markers) on c28a7bda (origin/main, = v4.4.0-beta.2), plus the profile change in the commit that adds this file (TestLive_SUIReenablesEmptiedInbound required). Panel: the official v3.13.0 linux/amd64 release archive (x-ui-linux-amd64.tar.gz, sha256 7aa3b612…, matching the release's .sha256 file; upstream tag commit 522ad1e4b1da642e3acb3c22af0e920b585ca5ce, Xray 26.12.22) run natively with XUI_DB_FOLDER in a fresh isolated directory, panel bound to 127.0.0.1, first user set by the panel CLI, admin-scope Bearer token minted through the login flow and the two seed inbounds created exactly as deploy/compat/backends/third-party.sh does. third-party-3xui-live passed all ten required tests; the two fail2ban probes remain N/A. The review host cannot reach api.github.com, so TestLive_XUISurface ran with PSP_LIVE_XUI_NO_GITHUB=1 and its panel-update lookup was not exercised; CI runs it with network access. Source review of v3.12.0..v3.13.0 (443 commits, 1499 files): every /panel/api route PSP calls is still registered with the same method; Bearer and cookie+CSRF auth are unchanged; client add/update/attach/detach responses gain only optional fields PSP does not decode; renewalReenables (internal/web/service/client_renewal_reenable.go) is byte-identical to 3.12.0, so the disable read-back from 3.12.0 is still required, and TestLive_XUIDisableSurvivesQuotaSweep passed. ADAPTER CHANGE: 3.13.0 validates an enabled inbound's TLS (PEM parse, key-pair match, no grandfathering), VLESS testseed, TUN guid/autoSystemWfpBlockLeak, WireGuard clientAllowedIPs and Shadowsocks+REALITY shapes on every save and refuses deterministically; those wordings matched no permanent marker, so a sync task retried them to its attempt cap. isPermanentPanelMsg now matches each validator's own prefix; the invalid-PEM refusal was reproduced on the real 3.13.0 panel with the exact wording in the unit cases. The CI image is pinned to the official ghcr.io/mhsanaei/3x-ui:v3.13.0 multi-arch index digest, which could not be executed locally (the image blob host was not reachable from the review host); the weekly third-party job and the release gate exercise it. Evidence: docs/compat/evidence/3x-ui-3.13.0.json. This is adapter-surface evidence, not historical PSP binary, existing-database upgrade or full proxy dataplane verification."
     }
   ],
   "xui_advisories": {
@@ -68,6 +68,11 @@
       "severity": "warning",
       "affects_xray": true,
       "text": "3X-UI 3.12.0 升级内置 Xray-core 到 26.11.9 并重启内核。**重要**：3.12.0 新增的续期重启逻辑（上游 #6987）会在 /clients/update 里把被配额扫描停用的客户端重新启用，只要请求里的 totalGB / expiryTime 留有可用窗口，即使请求体带 enable:false 也一样；PSP 推送的流量上限始终留有余量，因此旧版 PSP 对 3.12.0 面板执行的停用（用户流量耗尽，或管理员在仍有余量时停用）会被面板改回启用，直到下一次流量轮询（默认 5 分钟）再次推送才生效。当前 PSP 适配器在停用后读回并必要时重发一次，已在真实 3.12.0 与 3.11.0 面板上验证有效；请勿把不含此修复的 PSP 构建配合 3X-UI 3.12.0 使用。PSP 使用的 /panel/api 路由、字段与 Token 认证未变，当前 v4 适配器已在官方 3.12.0 容器上通过全部十项必需测试。升级时请注意：/clients/update 改为部分更新，省略的字段保留面板原值，PSP 发送完整字段不受影响；新增入站校验（环境变量引用与 TLS 证书文件存在性、入站不得绑定面板 Web/订阅端口）、重置周期上限一个世纪、面板登录按来源地址限流且成功登录后会话重建；新增的 MCP 端点默认关闭，新增 HWID 封禁、使用历史、网络接口等接口对 PSP 都是附加项。已测上限仅覆盖当前 v4 适配器与全新隔离面板，不代表历史发布二进制、已有数据库升级或完整代理链路验证。"
+    },
+    "3.13.0": {
+      "severity": "warning",
+      "affects_xray": true,
+      "text": "3X-UI 3.13.0 将内置 Xray-core 升到 26.12.22，升级会重启内核。XDRIVE 传输和 xmc 掩码的线格式随之改变，不能与旧内核互通。3.13.0 起，保存已启用的入站时会严格检查 TLS 证书（PEM 能否解析、私钥是否匹配，旧入站也不例外），并拒绝无效的 VLESS testseed、TUN guid、WireGuard clientAllowedIPs 以及不规范的 Shadowsocks+REALITY 配置；如果 PSP 节点的这些设置有问题，同步会立即报错并停止重试，需要在 PSP 节点编辑器里改正后重新保存，旧版 PSP 会一直重试到次数上限。续期重新启用的逻辑与 3.12.0 相同，仍需要含停用读回修复的 PSP 构建。PSP 使用的 /panel/api 路由、字段与 Token 认证未变，当前 v4 适配器在官方 3.13.0 发布包的真实临时面板上通过全部十项必需测试。启动时面板会一次性改写已存的出站与传输设置（嵌套的 vnext/servers 展平、mux 移到 settings.multiplex 等），伊朗/俄罗斯地理数据改为按需下载。本次未运行官方容器，也未验证已有数据库升级、历史发布二进制或完整代理流量。"
     }
   }
 }

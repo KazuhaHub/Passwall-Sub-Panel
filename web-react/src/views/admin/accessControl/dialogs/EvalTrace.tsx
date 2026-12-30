@@ -23,14 +23,25 @@ export function verdictTone(r: DestTestResult): AccessToneKind {
 /** The inbound a source-rule step belongs to, by its node id (undefined while unknown). */
 export type InboundName = (nodeId: number) => string | undefined
 
+/**
+ * A hit's matched entry as it is shown. A source rule that names countries, on a
+ * node that takes them by name, refuses whatever is outside them: there is no
+ * range to quote, so the server sends a marker.
+ */
+function useEntryText() {
+  const { t } = useTranslation(['admin'])
+  return (entry: string) => (entry === 'source:not_in_set' ? t(`${T}source_not_in_set`) : entry)
+}
+
 /** The verdict's badge and the sentence beside it. */
 export function VerdictLine({ result }: { result: DestTestResult }) {
   const { t } = useTranslation(['admin'])
+  const entryText = useEntryText()
   const kind = verdictTone(result)
   const hit = terminatingStep(result)
   const name = hit?.policy_id ? (hit.name || t(`${T}deleted_policy`)) : (hit?.name ?? '')
   const groupName = hit?.name ?? ''
-  const entry = hit?.entry ?? ''
+  const entry = entryText(hit?.entry ?? '')
   // An allow-only source rule is hit by an address OUTSIDE what it names; its entry is a slice of the remainder.
   const outside = hit?.source_mode === 'allow'
   let sentence: string
@@ -39,7 +50,7 @@ export function VerdictLine({ result }: { result: DestTestResult }) {
   // A report-only hit is decided by the flag, whatever the rule's kind: it recorded the connection and blocked nothing.
   else if (hit?.kind === 'group' && (hit.report_only || result.verdict === 'observe')) sentence = t(`${T}verdict.observe_group`, { group: groupName })
   else if (hit?.report_only || result.verdict === 'observe') {
-    sentence = t(`${T}verdict.${hit?.kind === 'source' ? (outside ? 'observe_source_allow' : 'observe_source') : 'observe'}`, { entry: hit?.entry ?? result.steps.find(s => s.result === 'hit' && s.entry)?.entry ?? '' })
+    sentence = t(`${T}verdict.${hit?.kind === 'source' ? (outside ? 'observe_source_allow' : 'observe_source') : 'observe'}`, { entry: entryText(hit?.entry ?? result.steps.find(s => s.result === 'hit' && s.entry)?.entry ?? '') })
   }
   else if (hit?.kind === 'group') sentence = t(`${T}verdict.group`, { group: groupName })
   else if (hit?.kind === 'source') sentence = t(`${T}verdict.${outside ? 'source_allow' : 'source'}`, { entry })
@@ -60,6 +71,7 @@ export function VerdictLine({ result }: { result: DestTestResult }) {
 /** The trace, step by step, on the same line-and-dot pattern as the policy rail. */
 export default function EvalTrace({ result, inboundName }: { result: DestTestResult; inboundName?: InboundName }) {
   const { t } = useTranslation(['admin'])
+  const entryText = useEntryText()
   return (
     <ol data-testid="eval-trace" className="m-0 ml-3 list-none border-l-2 border-border p-0 pl-1">
       {result.steps.map(s => {
@@ -81,7 +93,7 @@ export default function EvalTrace({ result, inboundName }: { result: DestTestRes
               <p className={cn('text-sm [overflow-wrap:anywhere]', hit && 'font-semibold')}>{label}</p>
               <p className={cn('text-sm', shadowed ? 'font-semibold text-foreground' : 'text-muted-foreground')}>
                 {report && s.result === 'hit' ? t(`${T}result.hit_report`) : t(`${T}result.${s.result}`)}
-                {s.entry && <span className="ml-1.5 font-mono text-[13px]">{s.entry}</span>}
+                {s.entry && <span className="ml-1.5 font-mono text-[13px]">{entryText(s.entry)}</span>}
               </p>
             </div>
           </li>

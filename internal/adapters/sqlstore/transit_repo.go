@@ -56,6 +56,31 @@ func (r transitForwardRow) toDomain() domain.TransitForward {
 	}
 }
 
+// transitForwardHourlyRow is one forward's relayed bytes in one UTC hour: the
+// same deltas the lifetime totals above accumulate, booked into the hour the
+// entry reported them in. It exists so a forward's today and this-month
+// figures can be read the way a listener's are. Unlike a listener's hours it is
+// written directly, not downsampled from raw samples: the delta is already
+// known when the sample is folded, and a sample reported late lands in the hour
+// it arrived (entries report every sync, so that is the hour it was relayed in
+// unless the entry was unreachable).
+//
+// EntryPanelID is the entry server that reported the bytes (not the one last
+// confirmed: counters are booked before the confirmation in a sync, so a moved
+// line's first report would go to its old entry). The forward's own row is
+// keyed by line, not by entry, so without it a line moved to another entry
+// would carry its past traffic over to the new one.
+type transitForwardHourlyRow struct {
+	ID           int64     `gorm:"primaryKey;autoIncrement"`
+	ForwardID    int64     `gorm:"not null;uniqueIndex:uk_forward_bucket_h,priority:1"`
+	BucketStart  time.Time `gorm:"not null;uniqueIndex:uk_forward_bucket_h,priority:2;index:idx_forward_hourly_bucket"`
+	EntryPanelID int64     `gorm:"not null;default:0;uniqueIndex:uk_forward_bucket_h,priority:3"`
+	UpBytes      int64
+	DownBytes    int64
+}
+
+func (transitForwardHourlyRow) TableName() string { return "transit_forward_traffic_hourly" }
+
 type transitRepo struct{ db *gorm.DB }
 
 // NewTransitRepo returns the managed relay state store.
@@ -143,11 +168,16 @@ func (r *transitRepo) ClearApplied(ctx context.Context, id int64) (bool, error) 
 // counter epoch is a reset (the entry's core restarted): the whole sample is
 // new traffic. Within an epoch a sample below the last one is also read as a
 // reset rather than as negative traffic.
-func (r *transitRepo) RecordCounters(ctx context.Context, id int64, up, down int64, epoch uint64) error {
+func (r *transitRepo) RecordCounters(ctx context.Context, id, entryPanelID int64, up, down int64, epoch uint64) error {
 	if up < 0 || down < 0 {
 		return errors.New("transit counters cannot be negative")
 	}
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Retried: the forward's row lock serialises writers of ONE forward, but on
+	// MySQL an hour's update that matches nothing takes a gap lock, and two
+	// forwards booking their first rows into the same gap deadlock on the
+	// inserts. The server aborts one; replaying it loses nothing, and without
+	// the retry the entry's whole sync report would fail with it.
+	return runTransactionWithRetry(ctx, r.db, func(tx *gorm.DB) error {
 		var row transitForwardRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
 			return err
@@ -161,11 +191,54 @@ func (r *transitRepo) RecordCounters(ctx context.Context, id int64, up, down int
 				deltaDown = down - row.LastRawDown
 			}
 		}
-		return tx.Model(&transitForwardRow{}).Where("id = ?", id).Updates(map[string]any{
+		if err := tx.Model(&transitForwardRow{}).Where("id = ?", id).Updates(map[string]any{
 			"up_bytes": row.UpBytes + deltaUp, "down_bytes": row.DownBytes + deltaDown,
 			"last_raw_up": up, "last_raw_down": down, "last_counter_epoch": epoch,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		if deltaUp == 0 && deltaDown == 0 {
+			return nil
+		}
+		// The forward's row is locked above, so nothing else is writing this
+		// forward's hour: update it, and insert only when there was none. That
+		// is one statement shape on every dialect, where an upsert that adds
+		// to the stored value is spelled three ways.
+		bucket := time.Now().UTC().Truncate(time.Hour)
+		res := tx.Model(&transitForwardHourlyRow{}).
+			Where("forward_id = ? AND bucket_start = ? AND entry_panel_id = ?", id, bucket, entryPanelID).
+			Updates(map[string]any{
+				"up_bytes":   gorm.Expr("up_bytes + ?", deltaUp),
+				"down_bytes": gorm.Expr("down_bytes + ?", deltaDown),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected > 0 {
+			return nil
+		}
+		return tx.Create(&transitForwardHourlyRow{ForwardID: id, BucketStart: bucket, EntryPanelID: entryPanelID, UpBytes: deltaUp, DownBytes: deltaDown}).Error
 	})
+}
+
+// SumForwardTrafficSince is the bytes relayed (both directions) in the hours
+// starting at or after since, one sum per forward and entry; a forward with
+// none is absent. An hour that straddles since is left out whole, which only a
+// zone off the hour (UTC+5:30, say) can make happen.
+func (r *transitRepo) SumForwardTrafficSince(ctx context.Context, since time.Time) ([]domain.ForwardTrafficSum, error) {
+	var rows []domain.ForwardTrafficSum
+	err := r.db.WithContext(ctx).Model(&transitForwardHourlyRow{}).
+		Select("forward_id, entry_panel_id, SUM(up_bytes + down_bytes) AS total_bytes").
+		Where("bucket_start >= ?", since.UTC()).
+		Group("forward_id, entry_panel_id").Scan(&rows).Error
+	return rows, err
+}
+
+// PruneForwardHourlyBefore deletes the hours before cutoff. The lifetime
+// totals live on the forward's own row and are not touched.
+func (r *transitRepo) PruneForwardHourlyBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).Where("bucket_start < ?", cutoff.UTC()).Delete(&transitForwardHourlyRow{})
+	return res.RowsAffected, res.Error
 }
 
 // attachTransitState fills RelayLine.ManagedReady on loaded nodes: a managed

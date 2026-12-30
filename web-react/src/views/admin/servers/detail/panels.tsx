@@ -1,12 +1,19 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, useMemo, type ReactNode } from 'react'
 import { isAxiosError } from 'axios'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import type { Server } from '@/api/servers'
+import type { TrafficHistoryParams } from '@/api/traffic'
+import { ErrorState } from '@/components/feedback/ErrorState'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useObjectLink } from '@/components/common/objectReturn'
 import { Button } from '@/components/ui/button'
 import { useAllNodes } from '@/query/nodes'
+import { useHistoryTarget, useTopServers } from '@/query/traffic'
 import { useQueryScope } from '@/query/useQueryScope'
+import { useSiteStore } from '@/stores/site'
+import { panelDayStr } from '@/utils/datetime'
+import { bytesToHuman } from '@/utils/trafficBytes'
 import { useCan } from '@/utils/permissions'
 import { AddressGroups } from '../AddressList'
 import { InterfaceList } from '../metrics/InterfaceList'
@@ -18,6 +25,10 @@ import { typeLabel } from '../serverModel'
 import type { ProbeState } from '../useServerProbes'
 import type { useReleaseInfo } from '../useReleaseInfo'
 import { IconDiagnose, IconTraffic } from '@/lib/icons'
+
+// ECharts loads after the overview's text, which is readable without it.
+const TrafficChart = lazy(() => import('@/components/TrafficChart'))
+const TRAFFIC_CHART_HEIGHT = 240
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -67,7 +78,45 @@ export function ServerOverview({ server, probe, releases }: { server: Server; pr
         </div>
       </Field>
       <Field label={t('admin:servers.table.type')}>{typeLabel(server)}</Field>
+      <Field label={t('admin:servers.traffic.title')}><ServerTraffic server={server} /></Field>
     </dl>
+  )
+}
+
+const TRAFFIC_DAYS = 30
+
+/**
+ * The traffic users sent through this server's listeners: today, this month and all time, then the last thirty days by
+ * day. It is the same read as the Traffic page's server scope (and links there for other ranges), so the two agree. The
+ * note says what the figure leaves out, because a relay-only server reads as idle here.
+ */
+function ServerTraffic({ server }: { server: Server }) {
+  const { t } = useTranslation('admin')
+  const scope = useQueryScope()
+  const panelTz = useSiteStore(s => s.timezone)
+  // Panel days, like the figures beside the chart ("today" is the panel's today): see sparkWindow in ServersPage.
+  const params = useMemo<TrafficHistoryParams>(() => ({
+    period: 'day', since: panelDayStr(panelTz, -(TRAFFIC_DAYS - 1)), until: panelDayStr(panelTz, 0), tz: panelTz || undefined,
+  }), [panelTz])
+  const history = useHistoryTarget(scope, { kind: 'server', panelId: server.id }, params)
+  const figures = useTopServers(scope).data?.find(r => r.panel_id === server.id)
+  const placeholder = <Skeleton className="w-full" style={{ height: TRAFFIC_CHART_HEIGHT }} />
+  return (
+    <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+        {([['today', figures?.today_used_bytes], ['month', figures?.period_used_bytes], ['lifetime', figures?.permanent_total_bytes]] as const).map(([k, v]) => (
+          <span key={k} className="whitespace-nowrap">
+            <span className="text-muted-foreground">{t(`admin:servers.traffic.${k}`)}</span>{' '}
+            <span className="font-medium tabular-nums">{v === undefined ? '—' : bytesToHuman(v)}</span>
+          </span>
+        ))}
+        <Button variant="outline" size="sm" render={<Link to={`/admin/traffic?scope=server&server=${server.id}`} />}>{t('admin:servers.traffic.open')}</Button>
+      </div>
+      {history.isError ? <ErrorState compact title={t('admin:traffic.load_failed')} retry={() => void history.refetch()} />
+        : history.isPending ? placeholder
+          : <Suspense fallback={placeholder}><TrafficChart items={history.data.items} height={TRAFFIC_CHART_HEIGHT} /></Suspense>}
+      <p className="text-xs text-muted-foreground">{t('admin:traffic.server_note')}</p>
+    </div>
   )
 }
 

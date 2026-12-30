@@ -34,7 +34,10 @@ export function destErrorText(t: T, err: unknown): string {
   if ((DEST_ERROR_CODES as readonly string[]).includes(e.code)) {
     const b = e.body
     const kind = typeof b.kind === 'string' ? b.kind : (b.publish_error as { kind?: string } | undefined)?.kind
-    return t(`${E}${e.code}`, {
+    const server = typeof b.server === 'string' ? b.server : (b.publish_error as { server?: string } | undefined)?.server
+    // A limit that is one server's says which.
+    return t(`${E}${e.code}${e.code === 'dest_policy_over_limit' && server ? '_server' : ''}`, {
+      server,
       what: t(`admin:access_control.verdict.what.${limitKindKey(kind)}`),
       used: b.used ?? (b.publish_error as { used?: number } | undefined)?.used,
       limit: b.limit ?? (b.publish_error as { limit?: number } | undefined)?.limit,

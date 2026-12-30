@@ -187,6 +187,7 @@ func restrictForSniffing(p *protocol.DestinationPolicy, nodes []*domain.Node, en
 	withCollect(res, p.Collect)
 	withResolve(res, p.Resolve)
 	withAuditEgress(res, p.AuditEgress)
+	withCountries(res, countryTable(p))
 	return res, info
 }
 

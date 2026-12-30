@@ -875,7 +875,7 @@ func NewRouter(d Deps) stdhttp.Handler {
 		})
 		staffGroup.GET("/alerts", handler.NewAdminAlertsHandler(alertSvc).List)
 
-		trafficH := handler.NewAdminTrafficHandler(d.Repos.User, d.Repos.Node, d.Repos.XUIPanel, d.Traffic, d.Repos.Settings)
+		trafficH := handler.NewAdminTrafficHandler(d.Repos.User, d.Repos.Node, d.Repos.XUIPanel, d.Traffic, d.Repos.Settings, d.Repos.Transit)
 		staffGroup.GET("/traffic/top", trafficH.Top)
 		staffGroup.POST("/traffic/poll", trafficH.Poll)
 		staffGroup.GET("/traffic/history", trafficH.History)
@@ -886,6 +886,9 @@ func NewRouter(d Deps) stdhttp.Handler {
 		staffGroup.PUT("/traffic/user/:id", trafficH.SetUserUsage)
 		staffGroup.GET("/traffic/nodes/top", trafficH.NodesTop)
 		staffGroup.GET("/traffic/nodes/history", trafficH.NodesHistory)
+		staffGroup.GET("/traffic/servers/top", trafficH.ServersTop)
+		staffGroup.GET("/traffic/servers/history", trafficH.ServersHistory)
+		staffGroup.GET("/traffic/breakdown", trafficH.Breakdown)
 
 		var invalidateRender func()
 		if d.Render != nil {

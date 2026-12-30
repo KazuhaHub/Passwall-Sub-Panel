@@ -167,12 +167,16 @@ type User struct {
 	// this struct — they're sensitive and only ever read/written through the
 	// dedicated TOTP repo methods (encrypted/hashed at the persistence boundary).
 	TOTPEnabled bool
-	// LastOnlineAt is the most recent moment any of the user's owned 3X-UI
-	// clients reported activity, derived from max(clientStats.lastOnline)
-	// across panels each traffic-poll cycle. Nil = never seen (fresh user,
-	// or every panel still on 3X-UI < 3.1.0 where the lastOnline field
-	// doesn't exist). Pointer so "never seen" is distinguishable from
-	// "seen at unix epoch 0".
+	// LastOnlineAt is the most recent moment the user was seen using the
+	// proxy, refreshed each traffic-poll cycle as the latest across the
+	// user's clients of: the instant a panel reports for the client
+	// (clientStats.lastOnline — 3X-UI 3.1.0+ and S-UI), or, where the panel
+	// reports none (Passwall Node), the time of the poll that found the
+	// client's counter advanced since its previous reading. The second is an
+	// estimate: normally within a poll interval of the truth, but after a
+	// panel or PSP outage it is the first poll back, whenever in the gap the
+	// bytes really moved. Nil = never seen. Pointer so "never seen" is
+	// distinguishable from "seen at unix epoch 0".
 	LastOnlineAt *time.Time
 	CreatedAt    time.Time
 	UpdatedAt    time.Time

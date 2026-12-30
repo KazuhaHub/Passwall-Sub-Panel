@@ -91,11 +91,16 @@ func (sc goldenScenario) build(t testing.TB) (*Service, *domain.User) {
 	return s, u
 }
 
-// goldenSeedRuleSet is the shipped default rule set with every field the YAML
-// repository would load, not only its content.
+// goldenSeedRuleSet is a default rule set as the panel shipped it, with every
+// field the YAML repository would load, not only its content.
+//
+// It is a frozen copy (the last one maintained in this repository), not the
+// embedded file: the embedded rules are a release of the rules repository and
+// change with every release taken, and a golden file is about the renderer,
+// not about which domains are listed this week.
 func goldenSeedRuleSet(t testing.TB) *domain.RuleSet {
 	t.Helper()
-	raw, err := os.ReadFile("../../seed/files/rulesets/default-rules.yaml")
+	raw, err := os.ReadFile("../../seed/testdata/default-rules-serial-0.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

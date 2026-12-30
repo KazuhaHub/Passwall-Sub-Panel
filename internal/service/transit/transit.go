@@ -32,7 +32,7 @@ type Repo interface {
 	Ensure(ctx context.Context, nodeID int64, relayID string) (domain.TransitForward, error)
 	SetApplied(ctx context.Context, id int64, applied domain.ManagedForward, at time.Time) (bool, error)
 	ClearApplied(ctx context.Context, id int64) (bool, error)
-	RecordCounters(ctx context.Context, id int64, up, down int64, epoch uint64) error
+	RecordCounters(ctx context.Context, id, entryPanelID int64, up, down int64, epoch uint64) error
 }
 
 type Service struct {
@@ -202,8 +202,9 @@ func (s *Service) Confirm(ctx context.Context, entryPanelID int64, held *nodepro
 // RecordCounters books the entry's forward counters. Only forwards in the
 // config the panel sent this entry are accepted: a key is a global row id,
 // and an entry must not be able to book traffic against another server's
-// line.
-func (s *Service) RecordCounters(ctx context.Context, sent *nodeprotocol.Transit, counters []nodeprotocol.ForwardCounters) error {
+// line. entryPanelID is the server that sent the report: the bytes are its,
+// whatever the line's entry was confirmed as before.
+func (s *Service) RecordCounters(ctx context.Context, entryPanelID int64, sent *nodeprotocol.Transit, counters []nodeprotocol.ForwardCounters) error {
 	if sent == nil || len(counters) == 0 {
 		return nil
 	}
@@ -219,7 +220,7 @@ func (s *Service) RecordCounters(ctx context.Context, sent *nodeprotocol.Transit
 		if err != nil {
 			continue
 		}
-		if err := s.repo.RecordCounters(ctx, id, counter.UpBytes, counter.DownBytes, counter.CounterEpoch); err != nil {
+		if err := s.repo.RecordCounters(ctx, id, entryPanelID, counter.UpBytes, counter.DownBytes, counter.CounterEpoch); err != nil {
 			return fmt.Errorf("transit: record %s counters: %w", counter.Key, err)
 		}
 	}

@@ -42,6 +42,20 @@ func TestNewRequiresTokenAuthentication(t *testing.T) {
 
 func TestAddClientUsesTokenAndSaveContract(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The add reads the client list first and, after the save, the target
+		// inbounds (inbound_reenable.go); both are enabled here, so the save
+		// below is the only write.
+		if r.Method == http.MethodGet && r.URL.Path == "/apiv2/clients" {
+			writeObject(t, w, map[string]any{"clients": []any{}})
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/apiv2/inbounds" {
+			writeObject(t, w, map[string]any{"inbounds": []any{
+				map[string]any{"id": 3, "type": "vless", "tag": "a", "enable": true},
+				map[string]any{"id": 5, "type": "trojan", "tag": "b", "enable": true},
+			}})
+			return
+		}
 		if r.URL.Path != "/apiv2/save" || r.Method != http.MethodPost {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
@@ -100,6 +114,8 @@ func TestAttachLoadsFullClientBeforeBulkEdit(t *testing.T) {
 				"id": 4, "name": "u1@psp.local", "enable": true, "inbounds": []int{1},
 				"config": map[string]any{"vless": map[string]any{"name": "u1@psp.local", "uuid": "uuid-1"}},
 			}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/apiv2/inbounds" && r.URL.Query().Get("id") == "2":
+			writeObject(t, w, map[string]any{"inbounds": []any{map[string]any{"id": 2, "type": "vless", "tag": "b", "enable": true}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/apiv2/save":
 			if err := r.ParseForm(); err != nil {
 				t.Errorf("ParseForm: %v", err)

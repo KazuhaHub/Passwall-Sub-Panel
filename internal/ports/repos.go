@@ -252,10 +252,13 @@ type UserRepo interface {
 	BatchUpdateTrafficState(ctx context.Context, users []*domain.User) error
 	// BatchUpdateLastOnline writes per-user last_online_at via a single
 	// transaction (same batching rationale as BatchUpdateTrafficState).
-	// Called by the traffic poll once per cycle with the per-user max of
-	// 3X-UI clientStats.lastOnline. Drives the admin Users list "最近活跃"
-	// column. Map keying mirrors how the poll aggregates the values —
-	// callers don't need a slice rebuild.
+	// Called by the traffic poll once per cycle with each user's latest
+	// last-online instant: the one a panel reported (clientStats.lastOnline)
+	// or, for a client whose panel reports none and whose counter advanced
+	// since its previous reading, the poll's own time. Drives the admin
+	// Users list "最近活跃" column. Map
+	// keying mirrors how the poll aggregates the values — callers don't need
+	// a slice rebuild.
 	BatchUpdateLastOnline(ctx context.Context, lastOnline map[int64]time.Time) error
 	// ClearEmergencyAccess nulls emergency_until and zeroes
 	// emergency_baseline_bytes for one user via a targeted write. The traffic
@@ -878,6 +881,14 @@ type NodeTrafficRepo interface {
 	// [since, until), one row per bucket_start. Backs the all-scope node traffic
 	// chart in a single GROUP BY query instead of a per-node ListHourlyByNode N+1.
 	SumHourlyAllNodes(ctx context.Context, since, until time.Time) ([]domain.HourlyTraffic, error)
+	// SumHourlyForNodes is SumHourlyAllNodes narrowed to a set of nodes: one
+	// server's listeners, or one series of the split chart. An empty set is no
+	// rows, never every node's.
+	SumHourlyForNodes(ctx context.Context, nodeIDs []int64, since, until time.Time) ([]domain.HourlyTraffic, error)
+	// SumTotalsByNode returns each node's total bytes over [since, until), keyed
+	// by node id (a node with no rows is absent). The split chart ranks its
+	// series from this before it reads any of them.
+	SumTotalsByNode(ctx context.Context, since, until time.Time) (map[int64]int64, error)
 	// InsertBatch consolidates per-poll node snapshot writes; mirrors the
 	// TrafficRepo equivalent.
 	InsertBatch(ctx context.Context, snaps []*domain.NodeTrafficSnapshot) error
@@ -2452,7 +2463,15 @@ type TransitRepo interface {
 	ListByIDs(ctx context.Context, ids []int64) ([]domain.TransitForward, error)
 	SetApplied(ctx context.Context, id int64, applied domain.ManagedForward, at time.Time) (bool, error)
 	ClearApplied(ctx context.Context, id int64) (bool, error)
-	RecordCounters(ctx context.Context, id int64, up, down int64, epoch uint64) error
+	// RecordCounters folds one cumulative sample of forward id, reported by
+	// entry server entryPanelID, into its totals and into that entry's hour.
+	RecordCounters(ctx context.Context, id, entryPanelID int64, up, down int64, epoch uint64) error
+	// SumForwardTrafficSince is the bytes relayed, both directions, in the
+	// hours starting at or after since: one sum per forward and entry server.
+	SumForwardTrafficSince(ctx context.Context, since time.Time) ([]domain.ForwardTrafficSum, error)
+	// PruneForwardHourlyBefore deletes the forwards' hourly traffic before
+	// cutoff; their lifetime totals stay.
+	PruneForwardHourlyBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 // TransitProbeRepo stores the probe windows entry servers report for their

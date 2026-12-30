@@ -20,6 +20,8 @@ const categories: Readonly<Record<string, NodeIssueCategory>> = {
   cdn_line_client_tls: 'sync',
   source_guard_withheld: 'sync',
   source_guard_refused: 'sync',
+  source_rule_spoofable: 'sync',
+  source_set_file_failed: 'sync',
   roster_identity_capacity: 'sync',
   desired_state_rebuilt: 'sync',
   routes_not_sent: 'sync',

@@ -23,6 +23,9 @@ type ValidationError struct {
 	Kind  string
 	Used  int
 	Limit int
+	// Server is the server whose own policy is over, "" when it is every
+	// node's.
+	Server string
 }
 
 func (e *ValidationError) Error() string {

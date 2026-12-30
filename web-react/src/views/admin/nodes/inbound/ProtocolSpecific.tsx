@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { useNodesT } from '../shared/useNodesT'
 import { CertFields } from './CertFields'
 import { AreaField, FieldRow, MONO, SelectField, SwitchField, TextField, dashed, type SectionProps } from './controls'
+import { offered } from './coreSupport'
 import { FINGERPRINTS, PROTOCOL_OPTIONS, SS2022_METHODS, SUI_ONLY_PROTOCOLS, type InboundFormState, type SS2022Method } from './inboundModel'
 import { Hysteria2Section } from './Hysteria2Section'
 
@@ -71,13 +72,14 @@ function SuiSection({ form, setForm, update, certs }: SectionProps & { certs: Ce
 }
 
 /** Shadowsocks 2022: the cipher fixes the key length, so the PSK is generated for it rather than typed. */
-function Ss2022Section({ form, update, panelType, onGenSSPassword }: SectionProps & { onGenSSPassword: () => void }) {
+function Ss2022Section({ form, update, support, onGenSSPassword }: SectionProps & { onGenSSPassword: () => void }) {
   const t = useNodesT()
   return (
     <FormSection title={t('nodes.create_dialog.section_ss2022')}>
       <FieldRow>
         <SelectField label={t('nodes.create_dialog.ss_method')} value={form.ss_method}
-          options={SS2022_METHODS.map(m => ({ value: m.value, label: m.value }))} onChange={v => update('ss_method', v as SS2022Method)} />
+          hint={support.ssMethods.includes(form.ss_method) ? undefined : t('nodes.create_dialog.core_refuses', { core: support.core })}
+          options={offered(SS2022_METHODS.map(m => ({ value: m.value, label: m.value })), support.ssMethods, form.ss_method)} onChange={v => update('ss_method', v as SS2022Method)} />
         <TextField label={t('nodes.create_dialog.ss_network')} value={form.ss_network} onChange={v => update('ss_network', v)} />
       </FieldRow>
       <Field label={t('nodes.create_dialog.ss_password')} required>
@@ -88,7 +90,7 @@ function Ss2022Section({ form, update, panelType, onGenSSPassword }: SectionProp
           </div>
         )}
       </Field>
-      {panelType === '3xui' && <SwitchField label={t('nodes.create_dialog.ss_iv_check')} checked={form.ss_iv_check} onChange={c => update('ss_iv_check', c)} />}
+      {support.ivCheck && <SwitchField label={t('nodes.create_dialog.ss_iv_check')} checked={form.ss_iv_check} onChange={c => update('ss_iv_check', c)} />}
     </FormSection>
   )
 }

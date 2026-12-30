@@ -121,11 +121,12 @@ type userRow struct {
 	// (enforcement is now staff-wide ∨ per-group). AutoMigrate does not drop
 	// columns, so the existing `require_2fa` column lingers as a harmless orphan
 	// on upgraded DBs and is simply never read; fresh installs don't create it.
-	// LastOnlineAt is the most recent moment any of the user's owned
-	// 3X-UI clients reported activity (max(clientStats.lastOnline)
-	// across panels). Refreshed by the traffic poll. Nil = never seen
-	// online (fresh user or panels still on 3X-UI < 3.1.0 where the
-	// lastOnline field doesn't exist). Pointer so "never seen" is
+	// LastOnlineAt is the most recent moment the user was seen using the
+	// proxy: the instant a panel reports per client
+	// (clientStats.lastOnline), or, on a panel that reports none, the time
+	// of the traffic poll that found the client's counter advanced; the
+	// latest across the user's clients. Refreshed by the traffic poll. Nil =
+	// never seen online. Pointer so "never seen" is
 	// distinguishable from "seen at unix epoch 0".
 	LastOnlineAt *time.Time
 	CreatedAt    time.Time
@@ -1750,6 +1751,7 @@ var schemaModels = []any{
 	&legalDocumentRow{},
 	&legalConsentRow{},
 	&transitForwardRow{},
+	&transitForwardHourlyRow{},
 	&transitLinkRow{},
 	&transitProbeRow{},
 	&transitFrontRow{},

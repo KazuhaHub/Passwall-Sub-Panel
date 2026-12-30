@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-26T15:15:00Z",
+  "scope": "current V4 PSP source adapter, with the 3.13.0 permanent-error markers, against the official 3X-UI v3.13.0 Linux release archive",
+  "psp_commit_note": "branch fix/sui-reenable-emptied-inbounds: 403a6ee0 (S-UI last-client re-enable) and aae67e8f (3X-UI 3.13.0 permanent-error markers) on c28a7bda (origin/main, = v4.4.0-beta.2), plus the profile change in the commit that adds this file (TestLive_SUIReenablesEmptiedInbound required).",
+  "upstream": {
+    "version": "3.13.0",
+    "commit": "522ad1e4b1da642e3acb3c22af0e920b585ca5ce",
+    "release_url": "https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.0",
+    "build": "official release archive x-ui-linux-amd64.tar.gz, sha256 7aa3b6126dc28e72605965e239cdb18fff87d065f555ac634694713b74ce3086, equal to the release's x-ui-linux-amd64.tar.gz.sha256",
+    "xray_version": "26.12.22"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux container (Docker daemon present, but ghcr.io image blobs not reachable)",
+    "runtime": "release binary run natively: XUI_DB_FOLDER/XUI_BIN_FOLDER/XUI_LOG_FOLDER in a fresh directory, `x-ui setting -username admin -password admin -port 2053 -listenIP 127.0.0.1`, then `x-ui run`; token and two seed inbounds created with the same requests as deploy/compat/backends/third-party.sh",
+    "database": "fresh isolated SQLite",
+    "authentication": "Bearer admin-scope API token created through the panel login flow",
+    "network_note": "the panel cannot reach api.github.com from this host, so the suite ran with PSP_LIVE_XUI_NO_GITHUB=1 and TestLive_XUISurface's panel-update lookup was not exercised"
+  },
+  "ci_image": "ghcr.io/mhsanaei/3x-ui:v3.13.0@sha256:d67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The image index digest was read with `docker buildx imagetools inspect`; its layers could not be pulled here, so the same upstream tag was run from the official release archive. The pinned tag@digest is exercised by the weekly third-party job and the release gate.",
+  "command": "PSP_LIVE_XUI_NO_GITHUB=1 go test -json -count=1 -timeout=10m ./internal/adapters/xui -run '^TestLive_'",
+  "log_sha256": "1c275ed51ac5d981df938abd317b58848fcca92e9d036f849d3a1b8f26c30f84",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-3xui-live",
+  "result": {
+    "profile": "third-party-3xui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/xui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "passed": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_XUIConnectionLimits/an_unrelated_update_does_not_wipe_the_device_cap",
+      "TestLive_XUIConnectionLimits/create_carries_both_caps",
+      "TestLive_XUIConnectionLimits/update_carries_both_caps",
+      "TestLive_XUIConnectionLimits/zero_clears_both_caps",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_admin_disable_holds_while_quota_remains",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_exhausted_user_stays_suspended",
+      "TestLive_XUITrafficFloorMatrix/an_exhausted_user_is_cut_the_moment_they_move_traffic",
+      "TestLive_XUITrafficFloorMatrix/first_period,_deep_into_quota",
+      "TestLive_XUITrafficFloorMatrix/first_period,_past_half_quota",
+      "TestLive_XUITrafficFloorMatrix/fresh_period,_zero_used,_aged_client",
+      "TestLive_XUITrafficFloorMatrix/the_pushed_cap_does_not_move_as_traffic_accrues"
+    ],
+    "notApplicable": [
+      {
+        "test": "TestLive_Fail2banStatus",
+        "reason": "needs a fail2ban endpoint the 3X-UI image does not run; not part of the panel-backed surface"
+      },
+      {
+        "test": "TestLive_Fail2banStatusUnknownRouteIsUnsupported",
+        "reason": "same fail2ban endpoint as TestLive_Fail2banStatus"
+      }
+    ]
+  },
+  "behaviour_finding": {
+    "summary": "3.13.0 refuses enabled-inbound TLS and several protocol settings at save time with wordings PSP classified as transient.",
+    "upstream_change": "internal/web/service/inbound_tls.go validateEnabledInboundTLS (add/update/setEnable, no grandfathering); inbound_protocol.go (TUN guid, TUN autoSystemWfpBlockLeak, clientAllowedIPs); inbound.go shadowsocksRealityRejection; VLESS testseed validation.",
+    "fix": "isPermanentPanelMsg matches the validators' prefixes: a 'tls certificate <n> (is missing|certificate has invalid pem|private key is invalid)' pattern, 'vless testseed[', 'tun guid: ', 'tun autosystemwfpblockleak: ', 'clientallowedips: invalid entry', 'shadowsocks reality requires', 'invalid shadowsocks streamsettings', 'unknown shadowsocks streamsettings security', 'invalid shadowsocks settings'.",
+    "negative_check": "The 12 new unit cases (verbatim upstream wordings) fail on origin/main's isPermanentPanelMsg and pass after the change; 'tls handshake timeout', 'remote error: tls: bad certificate' and an x509 expiry stay transient. On the live 3.13.0 panel, adding an enabled VLESS+TLS inbound with an invalid PEM returned success=false, msg 'Something went wrong (TLS certificate 1 certificate has invalid PEM)', which is one of the unit cases."
+  },
+  "source_review": {
+    "method": "git diff v3.12.0..v3.13.0 on the tagged source",
+    "commits": 443,
+    "changed_files": 1499,
+    "findings": [
+      "Every /panel/api route the adapter calls is still registered with the same method (internal/web/controller).",
+      "renewalReenables (internal/web/service/client_renewal_reenable.go) is unchanged from 3.12.0; the PSP disable read-back stays required, and TestLive_XUIDisableSurvivesQuotaSweep passed.",
+      "Enabled-inbound TLS and the protocol validators listed in behaviour_finding refuse at save time.",
+      "Stored outbounds/streams are rewritten once at startup and on template save; Xray 26.12.22 changes the XDRIVE and xmc mask wire formats."
+    ]
+  },
+  "limits": [
+    "Adapter-surface evidence only.",
+    "The official container image was not executed locally; the same tag was run from the official release archive.",
+    "TestLive_XUISurface's GitHub panel-update lookup was skipped for lack of network access.",
+    "No historical PSP binary verification.",
+    "No existing-database upgrade verification, including the stored outbound/stream rewrite.",
+    "No full proxy dataplane verification.",
+    "Only linux/amd64 was run."
+  ]
+}

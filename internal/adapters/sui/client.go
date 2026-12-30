@@ -169,6 +169,12 @@ func (c *Client) getClientModel(ctx context.Context, name string) (*clientModel,
 	if err != nil {
 		return nil, err
 	}
+	return c.clientModelFrom(ctx, items, name)
+}
+
+// clientModelFrom loads the full row of name, found in a client list already
+// read: GET /clients omits config and links, which an edit must send back.
+func (c *Client) clientModelFrom(ctx context.Context, items []clientModel, name string) (*clientModel, error) {
 	for i := range items {
 		if items[i].Name != name {
 			continue
@@ -272,13 +278,25 @@ func (c *Client) AddClientToInbounds(ctx context.Context, inboundIDs []int, spec
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return c.save(ctx, "clients", "new", modelFromSpec(spec, inboundIDs))
+	before, err := c.listClients(ctx)
+	if err != nil {
+		return err
+	}
+	model := modelFromSpec(spec, inboundIDs)
+	if err := c.save(ctx, "clients", "new", model); err != nil {
+		return err
+	}
+	return c.reenableEmptiedInbounds(ctx, soleClientInbounds(before, namesOf([]clientModel{model}), inboundIDs))
 }
 
 func (c *Client) UpdateClient(ctx context.Context, spec ports.ClientSpec) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	model, err := c.getClientModel(ctx, spec.Email)
+	before, err := c.listClients(ctx)
+	if err != nil {
+		return err
+	}
+	model, err := c.clientModelFrom(ctx, before, spec.Email)
 	if err != nil {
 		return err
 	}
@@ -286,7 +304,12 @@ func (c *Client) UpdateClient(ctx context.Context, spec ports.ClientSpec) error 
 		return fmt.Errorf("%w: S-UI client %q not found", domain.ErrValidation, spec.Email)
 	}
 	applySpec(model, spec)
-	return c.save(ctx, "clients", "edit", model)
+	if err := c.save(ctx, "clients", "edit", model); err != nil {
+		return err
+	}
+	// A retried add lands here (the client already exists), so the re-enable
+	// is attempted again rather than lost with the first attempt.
+	return c.reenableEmptiedInbounds(ctx, soleClientInbounds(before, namesOf([]clientModel{*model}), model.Inbounds))
 }
 
 func (c *Client) DelClientByEmail(ctx context.Context, email string) error {
@@ -439,6 +462,11 @@ func (c *Client) mutateAttachments(ctx context.Context, emails []string, inbound
 		if err := c.save(ctx, "clients", "editbulk", changed); err != nil {
 			return ports.BulkAttachResult{}, err
 		}
+		if attach {
+			if err := c.reenableEmptiedInbounds(ctx, soleClientInbounds(items, namesOf(changed), inboundIDs)); err != nil {
+				return result, err
+			}
+		}
 	}
 	return result, nil
 }
@@ -469,15 +497,22 @@ func (c *Client) BulkCreateClients(ctx context.Context, items []ports.BulkCreate
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	before, err := c.listClients(ctx)
+	if err != nil {
+		return ports.BulkCreateResult{}, err
+	}
 	if err := c.save(ctx, "clients", "addbulk", models); err != nil {
 		return ports.BulkCreateResult{}, err
 	}
-	return ports.BulkCreateResult{Created: len(models)}, nil
+	created := ports.BulkCreateResult{Created: len(models)}
+	return created, c.reenableEmptiedInbounds(ctx, soleClientInbounds(before, namesOf(models), inboundsOf(models)))
 }
 
-// S-UI has no persisted per-inbound enable flag. Create/update/delete are
-// implemented in inbounds_write.go, but toggling one inbound cannot be mapped
-// without deleting its configuration, so that operation stays unsupported.
+// PSP does not switch S-UI inbounds on and off: its node model has no such
+// state for this panel kind, and AddInbound refuses enable=false. The panel's
+// own stored switch is still READ (ListInbounds/GetInbound report it) and is
+// turned back on in the one case S-UI 1.6.12+ flips it as a side effect of a
+// PSP client write; see inbound_reenable.go.
 func unsupportedInboundWrite() error {
 	return fmt.Errorf("%w: S-UI has no per-inbound enable switch", ports.ErrPanelCapabilityUnsupported)
 }

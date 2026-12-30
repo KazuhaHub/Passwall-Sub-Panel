@@ -7,6 +7,7 @@ import { draftIssues, inputOf, type DraftRoute } from '../exit/routes/routeDraft
 import { splitTagsText } from '@/api/lineLabels'
 import { generalProblems } from '../general/GeneralFields'
 import { canUseJson, snapshotRaw } from '../inbound/InboundForm'
+import { supportOf } from '../inbound/coreSupport'
 import { panelTypeOf } from '../inbound/formRules'
 import { EMPTY_INBOUND, SS2022_METHODS, newRelayKey, randomBase64, serverHost, splitList, type InboundFormState } from '../inbound/inboundModel'
 import { validateInboundForm } from '../inbound/inboundSettings'
@@ -25,7 +26,7 @@ function writeRecent(ids: number[]) { try { localStorage.setItem(RECENT_KEY, JSO
 
 function initialForm(landing: Server): InboundFormState {
   const site = randomRealitySite()
-  return { ...EMPTY_INBOUND, panel_id: landing.id, server_address: serverHost(landing), display_name: landing.name, region: landing.region ?? '', reality_dest: `${site}:443`, reality_server_names_text: site }
+  return { ...EMPTY_INBOUND, sniffing_enabled: supportOf(landing).sniffingDefault, panel_id: landing.id, server_address: serverHost(landing), display_name: landing.name, region: landing.region ?? '', reality_dest: `${site}:443`, reality_server_names_text: site }
 }
 
 /** The key pair is generated on arrival and whatever else is typed is the person's: only what is not generated counts as an edit. */
@@ -68,6 +69,7 @@ export function useCreateWizard({ servers, writable, t, onCreated }: {
 
   const landing = servers.find(s => s.id === form.panel_id)
   const panelType = panelTypeOf(landing)
+  const support = supportOf(landing)
   const native = panelType === 'psp'
   const dirty = wizardKey(form) !== initial.current || step > 0 || entries.length > 0 || routes.length > 0 || !direct || egress > 0
 
@@ -103,11 +105,11 @@ export function useCreateWizard({ servers, writable, t, onCreated }: {
       }
       return null
     }
-    return validateInboundForm(form, panelType, t)
+    return validateInboundForm(form, support, t)
   }
 
   const options = useMemo(() => setupOptions({ entries, plan, loopbacks, linkPorts, routes: inputOf(routes) }), [entries, plan, loopbacks, linkPorts, routes])
-  const request = (opts = options) => buildSetupRequest({ form, panelType, json, entries, direct, egress, options: opts })
+  const request = (opts = options) => buildSetupRequest({ form, support, json, entries, direct, egress, options: opts })
 
   function goBack() {
     setStep(s => (s - 1) as Step); setPlan(null); setLoopbacks({}); setLinkPorts({}); setError('')

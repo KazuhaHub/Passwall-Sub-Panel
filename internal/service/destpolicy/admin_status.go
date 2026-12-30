@@ -116,8 +116,12 @@ type NodeState struct {
 	GeoIPUnavailable bool `json:"geoip_unavailable"`
 	// SourceRulesEmpty: a source rule of one of this node's inbounds comes to no
 	// address, so it is not enforced.
-	SourceRulesEmpty bool                `json:"source_rules_empty"`
-	AllowlistGroups  []AllowlistGroupRef `json:"allowlist_groups"`
+	SourceRulesEmpty bool `json:"source_rules_empty"`
+	// SourceSpoofable and SourceCDN name the inbounds here whose source rule
+	// does not judge the user's own address (SourceReach).
+	SourceSpoofable []string            `json:"source_spoofable,omitempty"`
+	SourceCDN       []string            `json:"source_cdn,omitempty"`
+	AllowlistGroups []AllowlistGroupRef `json:"allowlist_groups"`
 	// SniffingGroupsDropped are the allowlist groups this node was not sent
 	// because an enabled inbound cannot supply the sniffing their domain rules
 	// need: the group does not apply on ANY inbound of this node.
@@ -246,6 +250,10 @@ func (a *Admin) Status(ctx context.Context) (*StatusView, error) {
 			log.Warn("destination status: 24-hour hit count unavailable", "err", err)
 			panelHits = nil
 		}
+	}
+	reach, err := a.Service.reachByServer(ctx)
+	if err != nil {
+		return nil, err
 	}
 	rows := map[string]*domain.DestAgentPolicy{}
 	rowList, err := a.Service.agents.List(ctx)
@@ -382,6 +390,7 @@ func (a *Admin) Status(ctx context.Context) (*StatusView, error) {
 			}
 			a.Service.mu.Unlock()
 		}
+		ns.SourceSpoofable, ns.SourceCDN = reach[panel.ID].Spoofable, reach[panel.ID].CDN
 		for nodeID, note := range info.SourceNotes {
 			if (note == noteGeoIPUnavailable || note == noteEmpty) && a.nodeOnPanel(ctx, nodeID, panel.ID) {
 				ns.GeoIPUnavailable = ns.GeoIPUnavailable || note == noteGeoIPUnavailable

@@ -4,6 +4,7 @@ import { useNodesT } from '../shared/useNodesT'
 import { CertFields } from './CertFields'
 import { CipherSuitesField } from './CipherSuitesField'
 import { FieldRow, SelectField, SubHeading, SwitchField, TextField, dashed, type SectionProps } from './controls'
+import { shows } from './coreSupport'
 import { FINGERPRINTS, TLS_VERSIONS } from './inboundModel'
 import { RealityFields } from './RealityFields'
 
@@ -18,8 +19,7 @@ export function SecuritySection({ certs, fingerprintLocked, canScan, scanSourceN
   genKeysBusy: boolean
 }) {
   const t = useNodesT()
-  const { form, update, panelType } = section
-  const native = panelType === '3xui'
+  const { form, update, support } = section
   const tls = form.vless_security === 'tls'
   const reality = form.protocol === 'vless' && form.vless_security === 'reality'
   if (!tls && !reality) return null
@@ -39,11 +39,12 @@ export function SecuritySection({ certs, fingerprintLocked, canScan, scanSourceN
             <SelectField label={t('nodes.create_dialog.tls_min_version')} value={form.tls_min_version} options={dashed(TLS_VERSIONS)} onChange={v => update('tls_min_version', v)} />
             <SelectField label={t('nodes.create_dialog.tls_max_version')} value={form.tls_max_version} options={dashed(TLS_VERSIONS)} onChange={v => update('tls_max_version', v)} />
           </FieldRow>
-          {native && <CipherSuitesField label={t('nodes.create_dialog.tls_cipher_suites')} hint={t('nodes.create_dialog.tls_cipher_suites_hint')}
+          {support.cipherSuites && <CipherSuitesField label={t('nodes.create_dialog.tls_cipher_suites')} hint={t('nodes.create_dialog.tls_cipher_suites_hint')}
             value={form.tls_cipher_suites} onChange={v => update('tls_cipher_suites', v)} />}
           <FieldRow>
-            <SwitchField danger label={t('nodes.create_dialog.tls_allow_insecure')} checked={form.tls_allow_insecure} onChange={c => update('tls_allow_insecure', c)} />
-            {native && <SwitchField label={t('nodes.create_dialog.tls_reject_unknown_sni')} checked={form.tls_reject_unknown_sni} onChange={c => update('tls_reject_unknown_sni', c)} />}
+            {shows(support, support.allowInsecure, form.tls_allow_insecure) && <SwitchField danger hint={support.allowInsecure ? undefined : t('nodes.create_dialog.core_refuses', { core: support.core })}
+              label={t('nodes.create_dialog.tls_allow_insecure')} checked={form.tls_allow_insecure} onChange={c => update('tls_allow_insecure', c)} />}
+            {shows(support, support.rejectUnknownSni, form.tls_reject_unknown_sni) && <SwitchField label={t('nodes.create_dialog.tls_reject_unknown_sni')} checked={form.tls_reject_unknown_sni} onChange={c => update('tls_reject_unknown_sni', c)} />}
           </FieldRow>
           <CertFields form={form} setForm={section.setForm} update={update} certs={certs} />
         </>

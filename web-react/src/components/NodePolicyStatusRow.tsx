@@ -42,6 +42,9 @@ export function nodeStateText(t: T, node: DestNodeStatus, now: number): { key: N
       note = t(`${S}node_note.over_limit`, {
         what: t(`${S}verdict.what.${limitKindKey(node.over_limit?.kind)}`), used: num(node.over_limit?.used), limit: num(node.over_limit?.limit),
       })
+      if (node.over_limit?.unrestricted?.length) {
+        note = [note, t(`${S}node_note.over_limit_unrestricted`, { inbounds: node.over_limit.unrestricted.join(t(`${S}node_problem.list_separator`)) })].join(' ')
+      }
       break
     default:
       note = t(`${S}node_note.${key}`)
@@ -153,6 +156,15 @@ export default function NodePolicyStatusRow({
   if (key === 'unsupported_version' && onUpgrade) actions.push(link('upgrade', t(`${S}node_action.upgrade`), onUpgrade))
   if (key === 'unsupported_version' && !onUpgrade && onOpenServer) actions.push(link('server', t(`${S}node_action.open_server`), onOpenServer))
 
+  // A source rule judges the address the node is told, which on these inbounds
+  // is not necessarily the user's.
+  const sourceLines = (['spoofable', 'cdn'] as const).map(k => {
+    const names = node[`source_${k}`]
+    return names?.length
+      ? <p key={k} className="text-sm text-muted-foreground">{t(`${S}node_note.source_${k}`, { inbounds: names.join(t(`${S}node_problem.list_separator`)) })}</p>
+      : null
+  })
+
   if (variant === 'block') {
     // Title → impact → action, the way diagnostics/FindingList writes a problem.
     let problem: { title: string; impact: string } | null = null
@@ -175,6 +187,7 @@ export default function NodePolicyStatusRow({
         <p className="mt-1.5 text-sm text-muted-foreground">{note}</p>
         {allowLine}
         {reportLine}
+        {sourceLines}
         {groupLines}
         {extra}
         {problem && (
@@ -199,6 +212,7 @@ export default function NodePolicyStatusRow({
       <p className="text-sm text-muted-foreground">{note}</p>
       {allowLine}
       {reportLine}
+      {sourceLines}
       {groupLines}
       {usageLine}
       {recording && <Line testId="node-recording">{recording}</Line>}

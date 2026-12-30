@@ -469,6 +469,8 @@ npm run test
 
 本项目采用 [GNU AGPL v3](LICENSE) 许可证。
 
+内嵌的默认规则集（`internal/seed/files/rulesets/default-rules.yaml`）取自 [KazuhaHub/Passwall-Rules](https://github.com/KazuhaHub/Passwall-Rules) 的发布版本，是改编自 [ACL4SSR/ACL4SSR](https://github.com/ACL4SSR/ACL4SSR) 的作品，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 发布；来源与改动说明见该仓库的 `NOTICE.md`。
+
 这是带有"网络条款"的强 copyleft 协议:任何人修改本项目后，无论是分发二进制还是**部署成对外的网络服务**，都必须向使用者提供完整的对应源码。详见根目录 [LICENSE](LICENSE) 全文。
 
 Copyright (C) 2026 Kazuha Mo

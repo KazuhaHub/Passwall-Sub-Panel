@@ -3,12 +3,18 @@ import {
   getUserNodeUsage,
   getUserServerUsage,
   nodeTrafficHistory,
+  serverTrafficHistory,
   topNodes,
+  topServers,
   topTraffic,
+  trafficBreakdown,
   trafficHistory,
   userTraffic,
   userTrafficHistory,
   type NodeTrafficRow,
+  type ServerTrafficRow,
+  type TrafficBreakdownBy,
+  type TrafficBreakdownResponse,
   type TrafficHistoryParams,
   type TrafficHistoryResponse,
   type TrafficRow,
@@ -81,17 +87,63 @@ export function useUserUsage(scope: QueryScope, userId: number) {
   return useQuery(userUsageQuery(scope, userId))
 }
 
-/** The node-scoped rank leaderboard. */
-export function topNodesQuery(scope: QueryScope, limit: number) {
+/** The node leaderboard with each tunnel line folded under its landing (the Traffic page's rank). */
+export function topNodesGroupedQuery(scope: QueryScope, limit: number) {
   return queryOptions({
-    queryKey: trafficKeys.topNodes(scope, limit),
-    queryFn: ({ signal }): Promise<NodeTrafficRow[]> => topNodes(limit, { signal }),
+    queryKey: trafficKeys.topNodesGrouped(scope, limit),
+    queryFn: ({ signal }): Promise<NodeTrafficRow[]> => topNodes(limit, { signal, grouped: true }),
     ...freshness(policies.topTraffic),
   })
 }
 
-export function useTopNodes(scope: QueryScope, limit: number) {
-  return useQuery(topNodesQuery(scope, limit))
+export function useTopNodesGrouped(scope: QueryScope, limit: number) {
+  return useQuery(topNodesGroupedQuery(scope, limit))
+}
+
+/** Every server's traffic figures: the server rank, and the names the server picker offers. */
+export function topServersQuery(scope: QueryScope) {
+  return queryOptions({
+    queryKey: trafficKeys.topServers(scope),
+    // Silent: every reader shows the failure in place (the rank's and the trend's error state, a dash on a server's overview).
+    queryFn: ({ signal }): Promise<ServerTrafficRow[]> => topServers({ signal, silent: true }),
+    ...freshness(policies.topTraffic),
+  })
+}
+
+export function useTopServers(scope: QueryScope, opts: { enabled?: boolean } = {}) {
+  return useQuery({ ...topServersQuery(scope), enabled: opts.enabled ?? true })
+}
+
+/** The node trend split into its busiest nodes or servers. `limit` is how many get a series of their own. */
+export function trafficBreakdownQuery(scope: QueryScope, by: TrafficBreakdownBy, limit: number, params: TrafficHistoryParams) {
+  return queryOptions({
+    queryKey: trafficKeys.breakdown(scope, by, limit, params),
+    queryFn: ({ signal }): Promise<TrafficBreakdownResponse> => trafficBreakdown({ ...params, by, limit }, { signal }),
+    ...freshness(policies.trafficTrend),
+  })
+}
+
+export function useTrafficBreakdown(scope: QueryScope, by: TrafficBreakdownBy, limit: number, params: TrafficHistoryParams, opts: { enabled?: boolean } = {}) {
+  return useQuery({ ...trafficBreakdownQuery(scope, by, limit, params), enabled: opts.enabled ?? true })
+}
+
+/** The endpoint's own cap on series: more than a panel has servers, so every server gets one. */
+export const EVERY_SERVER = 100
+
+/**
+ * Every server's recent days in ONE read, for the sparklines of the servers list. Silent: it decorates a list whose own
+ * data loaded, and a failure shows as a dash in the column.
+ */
+export function serverSparksQuery(scope: QueryScope, params: TrafficHistoryParams) {
+  return queryOptions({
+    queryKey: trafficKeys.serverSparks(scope, params),
+    queryFn: ({ signal }): Promise<TrafficBreakdownResponse> => trafficBreakdown({ ...params, by: 'server', limit: EVERY_SERVER }, { signal, silent: true }),
+    ...freshness(policies.trafficTrend),
+  })
+}
+
+export function useServerSparks(scope: QueryScope, params: TrafficHistoryParams) {
+  return useQuery(serverSparksQuery(scope, params))
 }
 
 /**
@@ -103,6 +155,8 @@ export type HistoryTarget =
   | { kind: 'panel' }
   | { kind: 'user'; userId: number }
   | { kind: 'node'; nodeId: number }
+  /** One server (panelId > 0), or every server, which is the all-nodes trend. */
+  | { kind: 'server'; panelId: number }
 
 export function historyTargetQuery(scope: QueryScope, target: HistoryTarget, params: TrafficHistoryParams) {
   return queryOptions({
@@ -114,6 +168,12 @@ export function historyTargetQuery(scope: QueryScope, target: HistoryTarget, par
         // nodeId 0 means "every node", which the endpoint expresses by omitting it.
         const p = target.nodeId > 0 ? { ...params, node_id: target.nodeId } : params
         return nodeTrafficHistory(p, { signal })
+      }
+      if (target.kind === 'server') {
+        // Every server together is every listener together: the all-nodes history.
+        return target.panelId > 0
+          ? serverTrafficHistory({ ...params, panel_id: target.panelId }, { signal })
+          : nodeTrafficHistory(params, { signal })
       }
       if (target.kind === 'user') {
         return userTrafficHistory(target.userId, params, { signal })

@@ -328,7 +328,7 @@ func TestEnsureUpgradesClaudeRulesWithoutOverwritingCustomization(t *testing.T) 
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -514,7 +514,7 @@ func TestEnsureUpgradesRulesToSTUNControl(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -563,7 +563,7 @@ func TestEnsureUpgradesRulesToPrunedRuleSet(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -598,7 +598,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current)))
+	previousLF := rulesBeforeDirectNodeAddresses(t, rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -625,7 +625,7 @@ func TestEnsureUpgradesRulesToDirectNodeAddresses(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -680,7 +680,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, current))
+	previousLF := rulesBeforeTencentGroup(t, rulesBeforeApplePush(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -702,7 +702,7 @@ func TestEnsureUpgradesRulesToTencentGroup(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -813,7 +813,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, current))
+	previousLF := rulesBeforeApplePush(t, rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -835,7 +835,7 @@ func TestEnsureUpgradesRulesToApplePushGroup(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -878,7 +878,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousLF := rulesBeforeTencentCIDRs(t, current)
+	previousLF := rulesBeforeTencentCIDRs(t, rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))))
 	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
 	for _, source := range []struct {
 		name string
@@ -900,7 +900,7 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 				previous := append([]byte(nil), source.body...)
 				want := current
 				if customized {
-					previous = append(previous, []byte("# customized rules\n")...)
+					previous = append(previous, []byte("  # customized rules\n")...)
 					want = previous
 				}
 				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
@@ -915,4 +915,277 @@ func TestEnsureUpgradesRulesToTencentCIDRs(t *testing.T) {
 			})
 		}
 	}
+}
+
+// rulesBeforeGoogleProxy returns the official rules as shipped while the Google
+// names with servers in mainland China were still 🎯 全球直连: the two proxy lines
+// (no comment sits above them, as a comment would split the rule group in the
+// editor) are removed and each DIRECT line goes back where it was.
+func rulesBeforeGoogleProxy(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	const first, last = "  - DOMAIN-SUFFIX,app-measurement.com,🚀 节点选择\n", "  - DOMAIN-SUFFIX,clickserve.dartsearch.net,🚀 节点选择\n"
+	start, end := strings.Index(body, first), strings.Index(body, last)
+	if start < 0 || end < start {
+		t.Fatalf("Google proxy lines not found: start=%d end=%d", start, end)
+	}
+	body = body[:start] + body[end+len(last):]
+	insert := func(before string, rules ...string) {
+		t.Helper()
+		at := "  - " + before + ",🎯 全球直连\n"
+		if strings.Count(body, at) != 1 {
+			t.Fatalf("anchor %q found %d times", before, strings.Count(body, at))
+		}
+		body = strings.Replace(body, at, "  - "+strings.Join(rules, ",🎯 全球直连\n  - ")+",🎯 全球直连\n"+at, 1)
+	}
+	insert("DOMAIN-SUFFIX,tracking-protection.cdn.mozilla.net", "DOMAIN,dl.google.com", "DOMAIN-SUFFIX,googletraveladservices.com")
+	insert("DOMAIN-SUFFIX,googletagmanager.com", "DOMAIN-SUFFIX,app-measurement.com", "DOMAIN-SUFFIX,cache.pack.google.com",
+		"DOMAIN-SUFFIX,clickserve.dartsearch.net", "DOMAIN-SUFFIX,crl.pki.goog", "DOMAIN-SUFFIX,dl.google.com", "DOMAIN-SUFFIX,dl.l.google.com")
+	insert("DOMAIN-SUFFIX,recaptcha.net", "DOMAIN-SUFFIX,ocsp.pki.goog")
+	insert("DOMAIN-SUFFIX,settings.crashlytics.com", "DOMAIN-SUFFIX,safebrowsing-cache.google.com")
+	insert("DOMAIN-SUFFIX,www-googletagmanager.l.google.com", "DOMAIN-SUFFIX,ssl-google-analytics.l.google.com",
+		"DOMAIN-SUFFIX,toolbarqueries.google.com", "DOMAIN-SUFFIX,tools.google.com", "DOMAIN-SUFFIX,tools.l.google.com")
+	return []byte(body)
+}
+
+func TestEnsureUpgradesRulesToGoogleProxy(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeGoogleProxy(t, rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))))
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "a4aae1569b774524c33962be750a442e0617560b9ef2eea87dbf48795b6a49e2"},
+		{"CRLF", previousCRLF, "ac6ba59b0de418a977565fd872a2f21721a469e8bdd2b5909f81ce301fb181b8"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("  # customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// huluGroupOrderLine is the proxy_group_order entry the 🎬 葫芦视频 Hulu change added.
+const huluGroupOrderLine = "  - '🎬 葫芦视频 Hulu'\n"
+
+// rulesBeforeHuluGroup returns the official rules as shipped before the
+// 🎬 葫芦视频 Hulu group: the order entry and the comment above the Hulu rules
+// are removed, and those rules go back to 🌍 国外媒体.
+func rulesBeforeHuluGroup(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	if strings.Count(body, huluGroupOrderLine) != 1 {
+		t.Fatalf("shipped rules carry %d %q lines", strings.Count(body, huluGroupOrderLine), huluGroupOrderLine)
+	}
+	body = strings.Replace(body, huluGroupOrderLine, "", 1)
+	start := strings.Index(body, "  # Hulu goes to 🎬 葫芦视频 Hulu")
+	end := strings.Index(body, "  - DOMAIN-SUFFIX,cws-hulu.conviva.com,")
+	if start < 0 || end < start {
+		t.Fatalf("Hulu comment not found: start=%d end=%d", start, end)
+	}
+	body = body[:start] + body[end:]
+	if got := strings.Count(body, ",🎬 葫芦视频 Hulu\n"); got != 7 {
+		t.Fatalf("shipped rules send %d rules to 🎬 葫芦视频 Hulu, want 7", got)
+	}
+	return []byte(strings.ReplaceAll(body, ",🎬 葫芦视频 Hulu\n", ",🌍 国外媒体\n"))
+}
+
+func TestEnsureUpgradesRulesToHuluGroup(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeHuluGroup(t, rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))))
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "a7be306f47b4f1f0325cfa36fb1e490b2ca21e1aab920463e0cb6cfb62483e2c"},
+		{"CRLF", previousCRLF, "f3d2655ab401fcb7dd91587febef272eb8b7d6504efadce8b4736ae92a18a2d6"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("  # customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// aiGroupMovedLines is how the shipped proxy_group_order lists 💬 Ai平台 since it
+// moved up to sit right under 🚀 节点选择.
+const aiGroupMovedLines = "  - '🚀 节点选择'\n" +
+	"  # Right under the main selector: of the service groups it is the one\n" +
+	"  # most often pinned to an exit of its own.\n" +
+	"  - '💬 Ai平台'\n"
+
+// rulesBeforeAIGroupMoved returns the official rules as shipped while
+// 💬 Ai平台 was still listed first among the groups that default to 🚀 节点选择,
+// after the UDP, QUIC and STUN controls.
+func rulesBeforeAIGroupMoved(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	const defaultsHeading = "  # Default: 🚀 节点选择\n"
+	if strings.Count(body, aiGroupMovedLines) != 1 || strings.Count(body, defaultsHeading) != 1 {
+		t.Fatalf("shipped rules do not list 💬 Ai平台 right after 🚀 节点选择")
+	}
+	body = strings.Replace(body, aiGroupMovedLines, "  - '🚀 节点选择'\n", 1)
+	return []byte(strings.Replace(body, defaultsHeading, defaultsHeading+"  - '💬 Ai平台'\n", 1))
+}
+
+func TestEnsureUpgradesRulesToAIGroupOrder(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeAIGroupMoved(t, rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t)))
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "960fa682f168d13a1bf8fa8e6b7386b2a6b1ca40588731622bfea7361dabc32d"},
+		{"CRLF", previousCRLF, "55c9a4e262a583537579b3deb05f971615339493aa814b2e7bd4c78f430d6f5e"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		for _, customized := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/customized_rules=%t", source.name, customized), func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				previous := append([]byte(nil), source.body...)
+				want := current
+				if customized {
+					previous = append(previous, []byte("  # customized rules\n")...)
+					want = previous
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), previous, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if err := Ensure(dir); err != nil {
+						t.Fatal(err)
+					}
+					assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", want)
+				}
+			})
+		}
+	}
+}
+
+// rulesBeforeOfficialStamp returns the official rules as shipped before they
+// named their own release: the `official` block and the comment above it are
+// removed.
+func rulesBeforeOfficialStamp(t *testing.T, current []byte) []byte {
+	t.Helper()
+	body := string(current)
+	start := strings.Index(body, "# Which official release these rules are.")
+	end := strings.Index(body, "proxy_group_order:\n")
+	if start < 0 || end < start || !strings.Contains(body[start:end], "\nofficial:\n") {
+		t.Fatalf("official stamp not found: start=%d end=%d", start, end)
+	}
+	return []byte(body[:start] + body[end:])
+}
+
+func TestEnsureUpgradesRulesToOfficialStamp(t *testing.T) {
+	current, err := defaultsFS.ReadFile("files/rulesets/default-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousLF := rulesBeforeOfficialStamp(t, lastRulesMaintainedHere(t))
+	previousCRLF := []byte(strings.ReplaceAll(string(previousLF), "\n", "\r\n"))
+	for _, source := range []struct {
+		name string
+		body []byte
+		hash string
+	}{
+		{"LF", previousLF, "92a3ac29dd5a9891d7ac04b69ce815cec2a3aaf467e22c54ae2218e96cb88f77"},
+		{"CRLF", previousCRLF, "16ed864aa13b4a6aaf7f779a476f459132988cdc7ef3d0d2d67b183478d3b4cc"},
+	} {
+		if got := testSHA256(source.body); got != source.hash {
+			t.Fatalf("previous official %s rules hash = %s, want %s", source.name, got, source.hash)
+		}
+		t.Run(source.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Ensure(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "rulesets/default-rules.yaml"), source.body, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if err := Ensure(dir); err != nil {
+					t.Fatal(err)
+				}
+				// Byte-identical to the embedded file: comments and layout stay.
+				assertManagedTestFile(t, dir, "rulesets/default-rules.yaml", current)
+			}
+		})
+	}
+}
+
+// lastRulesMaintainedHere returns the last official rules that were maintained
+// in this repository, serial 0. The rules have come from the rules repository
+// since, so the releases the whole-file upgrade chain knows are rebuilt from
+// this copy rather than from the embedded file.
+func lastRulesMaintainedHere(t *testing.T) []byte {
+	t.Helper()
+	body, err := os.ReadFile("testdata/default-rules-serial-0.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }

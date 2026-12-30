@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import type { Server } from '@/api/servers'
 import { AsyncButton } from '@/components/common/AsyncButton'
 import { MoreMenu } from '@/components/common/MoreMenu'
-import { CountsCell, NameCell, StatusCell, TypeCell, VersionCell } from './cells'
+import { CountsCell, NameCell, StatusCell, TrafficCell, TypeCell, VersionCell } from './cells'
 import { useServersCtx } from './serversContext'
 
 // The columns share the frame in percentages and clip with an ellipsis (max-w-0 lets a cell shrink below its content),
@@ -18,16 +18,18 @@ const FIT = 'max-w-0 overflow-hidden text-ellipsis'
  */
 export function serverColumns(t: TFunction): ColumnDef<Server, any>[] {
   return [
-    { id: 'name', header: t('admin:servers.table.name'), enableSorting: true, meta: { hideable: false, label: t('admin:servers.table.name'), className: FIT + ' w-[26%]' },
+    { id: 'name', header: t('admin:servers.table.name'), enableSorting: true, meta: { hideable: false, label: t('admin:servers.table.name'), className: FIT + ' w-[24%]' },
       cell: ctx => <NameCell s={ctx.row.original} /> },
     { id: 'type', header: t('admin:servers.table.type'), enableSorting: false, meta: { label: t('admin:servers.table.type'), className: 'w-28' },
       cell: ctx => <TypeCell s={ctx.row.original} /> },
     { id: 'status', header: t('admin:servers.table.status'), enableSorting: false, meta: { label: t('admin:servers.table.status'), className: FIT + ' w-[22%]' },
       cell: ctx => <StatusColumn s={ctx.row.original} /> },
-    { id: 'panel_version', header: t('admin:servers.table.version'), enableSorting: true, meta: { label: t('admin:servers.table.version'), className: FIT + ' w-[24%]' },
+    { id: 'panel_version', header: t('admin:servers.table.version'), enableSorting: true, meta: { label: t('admin:servers.table.version'), className: FIT + ' w-[20%]' },
       cell: ctx => <VersionColumn s={ctx.row.original} /> },
     { id: 'counts', header: t('admin:servers.table.counts'), enableSorting: false, meta: { label: t('admin:servers.table.counts'), align: 'right', className: 'w-24' },
       cell: ctx => <CountsColumn s={ctx.row.original} /> },
+    { id: 'traffic', header: t('admin:servers.table.traffic'), enableSorting: false, meta: { label: t('admin:servers.table.traffic'), align: 'right', className: 'w-40' },
+      cell: ctx => <TrafficColumn s={ctx.row.original} aligned /> },
     { id: 'url', header: t('admin:servers.table.url'), enableSorting: true, meta: { label: t('admin:servers.table.url'), defaultHidden: true, className: 'font-mono text-xs' },
       cell: ctx => <span className="truncate" title={ctx.row.original.url}>{ctx.row.original.url}</span> },
     { id: 'remark', header: t('admin:servers.table.remark'), enableSorting: false, meta: { label: t('admin:servers.table.remark'), defaultHidden: true },
@@ -50,6 +52,10 @@ export function VersionColumn({ s }: { s: Server }) {
 
 export function CountsColumn({ s }: { s: Server }) {
   return <CountsCell counts={useServersCtx().countsOf(s)} />
+}
+
+export function TrafficColumn({ s, aligned }: { s: Server; aligned?: boolean }) {
+  return <TrafficCell traffic={useServersCtx().trafficOf(s)} aligned={aligned} />
 }
 
 /** ONE visible action: the connection test, the one an operator repeats. It shows its own wait for the whole request. */

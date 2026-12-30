@@ -521,7 +521,7 @@ func (s *Service) SetFronts(f FrontPublisher) { s.fronts = f }
 type TransitPublisher interface {
 	ForwardsWithProbeMethods(ctx context.Context, entryPanelID int64) ([]nodeprotocol.Forward, map[nodeprotocol.ForwardKey]string, error)
 	Confirm(ctx context.Context, entryPanelID int64, held *nodeprotocol.Transit, statuses map[string]nodeprotocol.ObjectStatus, now time.Time) (bool, error)
-	RecordCounters(ctx context.Context, sent *nodeprotocol.Transit, counters []nodeprotocol.ForwardCounters) error
+	RecordCounters(ctx context.Context, entryPanelID int64, sent *nodeprotocol.Transit, counters []nodeprotocol.ForwardCounters) error
 	LinksForFronts(ctx context.Context, panelID int64, occupied map[int]bool, routes bool, fronted []nodeprotocol.LinkIn) (transit.LinkPlan, error)
 	WithholdIncomingLinks(ctx context.Context, links []nodeprotocol.LinkKey) error
 	ConfirmLinks(ctx context.Context, held *nodeprotocol.Transit, statuses map[string]nodeprotocol.ObjectStatus) (bool, error)
@@ -1818,7 +1818,7 @@ func (s *Service) reconcileObjects(ctx context.Context, agent *domain.NodeAgent,
 		}
 		// Counters are booked against the config the panel sent, which decides
 		// which forward keys this node may report at all.
-		if err := s.transit.RecordCounters(ctx, sent.Transit, report.ForwardCounters); err != nil {
+		if err := s.transit.RecordCounters(ctx, agent.PanelID, sent.Transit, report.ForwardCounters); err != nil {
 			return fmt.Errorf("nodesync: %w", err)
 		}
 		if err := s.transit.RecordLinkCounters(ctx, sent.Transit, report.LinkCounters); err != nil {

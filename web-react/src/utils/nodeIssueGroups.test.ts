@@ -233,3 +233,14 @@ describe('groupNodeIssues', () => {
     expect(groupNodeIssues([issue(1, { code })])[0].category).toBe('sync')
   })
 })
+
+describe('the codes of source rules', () => {
+  it.each(['source_rule_spoofable', 'source_set_file_failed'])('%s is a sync issue with a title in both languages', async code => {
+    const [group] = groupNodeIssues([{ agent_id: 'a', code, last_seen_at: '', issues: [] } as never])
+    expect(group.category).toBe('sync')
+    for (const lang of ['zh-CN', 'en-US']) {
+      const bundle = (await import(`../locales/${lang}/admin.json`)).default
+      expect(JSON.stringify(bundle)).toContain(`"${code}"`)
+    }
+  })
+})

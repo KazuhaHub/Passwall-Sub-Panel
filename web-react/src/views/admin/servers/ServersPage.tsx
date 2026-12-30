@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { SortingState } from '@tanstack/react-table'
 import type { DestNodeStatus } from '@/api/accessControl'
 import type { Server, ServerListParams } from '@/api/servers'
+import type { TrafficHistoryParams } from '@/api/traffic'
 import { PageHeader } from '@/components/common/PageHeader'
 import { useObjectLink } from '@/components/common/objectReturn'
 import { DataTable } from '@/components/data/DataTable'
@@ -18,11 +19,14 @@ import { useDestStatus } from '@/query/accessControl'
 import { serverKeys } from '@/query/keys'
 import { useAllNodes } from '@/query/nodes'
 import { type ServerListResponse, useServersList } from '@/query/servers'
+import { EVERY_SERVER, useServerSparks } from '@/query/traffic'
 import { useQueryScope } from '@/query/useQueryScope'
+import { useSiteStore } from '@/stores/site'
+import { panelDayStr } from '@/utils/datetime'
 import { useCan } from '@/utils/permissions'
 import { ServerDeleteDialog } from '../nodes/delete/ServerDeleteDialog'
 import { legacyPageSize } from '../logs/shared'
-import { CountsColumn, StatusColumn, VersionColumn, ActionsColumn, serverColumns } from './columns'
+import { CountsColumn, StatusColumn, TrafficColumn, VersionColumn, ActionsColumn, serverColumns } from './columns'
 import ServerAccessDialog from './dialogs/ServerAccessDialog'
 import NodeMetricsDialog from './metrics/NodeMetricsDialog'
 import { ServersContext, type ServersCtx } from './serversContext'
@@ -44,6 +48,16 @@ const DEFAULT_SORT = 'id-asc'
 function parseSort(raw: string): { by: string; dir: 'asc' | 'desc' } {
   const [by, dir] = raw.split('-')
   return { by: by || 'id', dir: dir === 'desc' ? 'desc' : 'asc' }
+}
+
+const SPARK_DAYS = 7
+/**
+ * The sparkline window: the last seven days by day, today included, as PANEL days. The dates are parsed in the zone
+ * sent with them, so they must be that zone's calendar days: a browser's own would drop or invent a day whenever the
+ * two are on different dates. One object per zone, so it is one cache entry.
+ */
+function sparkWindow(tz: string): TrafficHistoryParams {
+  return { period: 'day', since: panelDayStr(tz, -(SPARK_DAYS - 1)), until: panelDayStr(tz, 0), tz: tz || undefined }
 }
 
 /**
@@ -106,6 +120,20 @@ export default function ServersPage() {
     return m
   }, [nodes.data])
 
+  // The last seven days of every server, in one read. A server in no series moved nothing (the read names only the
+  // busy ones), so once the read has answered it is a row of zeros; before that, and on a failure, it is unknown.
+  const panelTz = useSiteStore(s => s.timezone)
+  const sparkParams = useMemo(() => sparkWindow(panelTz), [panelTz])
+  const sparks = useServerSparks(scope, sparkParams)
+  const trafficOf = (s: Server) => {
+    const d = sparks.data
+    if (!d) return undefined
+    const mine = d.series.find(v => v.id === s.id)
+    if (mine) return { values: mine.items.map(i => i.total_bytes), total: mine.total_bytes }
+    // A full answer may have cut busy servers off into "other": then absence no longer means idle.
+    return d.series.length >= EVERY_SERVER ? undefined : { values: d.other.items.map(() => 0), total: 0 }
+  }
+
   // ---- selection (per page: it never carries a batch action onto rows nobody can see) ----
   const [selection, setSelection] = useState<Record<string, boolean>>({})
   useEffect(() => { setSelection({}) }, [probes.pageIdsKey])
@@ -132,7 +160,7 @@ export default function ServersPage() {
   }, { t, busy: up.upgrading === s.id || coreBusyId === s.id || busyIds.has(s.id) })
 
   const ctx: ServersCtx = {
-    probeOf: probes.stateFor, accessOf, countsOf: (s: Server) => counts?.get(s.id) ?? (counts ? { nodes: 0, lines: 0 } : undefined),
+    probeOf: probes.stateFor, accessOf, trafficOf, countsOf: (s: Server) => counts?.get(s.id) ?? (counts ? { nodes: 0, lines: 0 } : undefined),
     nodeReleases: releases.nodeReleases, nodeReleaseCheckFailed: releases.nodeReleaseCheckFailed, suiReleaseVersion: releases.suiReleaseVersion,
     testing: probes.testing, onTest: probes.runTest, onOpenAccess: (s: Server, node: DestNodeStatus) => setAccessNode({ node, name: s.name }), menuOf,
   }
@@ -250,6 +278,7 @@ function ServerCard({ s, open }: { s: Server; open?: () => void }) {
         <StatusColumn s={s} />
         <VersionColumn s={s} />
         <div className="flex items-center gap-2 text-sm text-muted-foreground"><TypeCell s={s} /> · <CountsColumn s={s} /></div>
+        <TrafficColumn s={s} />
       </div>
     </div>
   )

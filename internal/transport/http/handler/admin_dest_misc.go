@@ -339,6 +339,10 @@ type destSourceRuleView struct {
 	// country needs a GeoIP database and there is none), empty (it names no
 	// address) or allows_all (an allow-only rule that names every address).
 	Note string `json:"note,omitempty"`
+	// Spoofable and CDN name the inbounds the rule does not judge the user's
+	// own address on (destpolicy.SourceReach). A warning: saving is not refused.
+	Spoofable []string `json:"spoofable,omitempty"`
+	CDN       []string `json:"cdn,omitempty"`
 }
 
 func sourceRuleView(r *domain.DestSourceRule, notes map[int64]string) destSourceRuleView {
@@ -430,7 +434,14 @@ func (h *AdminDestHandler) GetSourceRule(c *gin.Context) {
 	if h.w.Lists != nil {
 		geoip = h.w.Lists.Countries.ActivePath(ctx) != ""
 	}
-	c.JSON(http.StatusOK, gin.H{"rule": sourceRuleView(rule, notes), "native": native, "geoip_available": geoip})
+	view := sourceRuleView(rule, notes)
+	if h.w.Policy != nil {
+		// A warning that cannot be worked out costs the warning, not the rule.
+		if reach, err := h.w.Policy.SourceReach(ctx); err == nil {
+			view.Spoofable, view.CDN = reach[id].Spoofable, reach[id].CDN
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"rule": view, "native": native, "geoip_available": geoip})
 }
 
 type destSourceRuleRequest struct {

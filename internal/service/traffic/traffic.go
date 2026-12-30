@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -414,6 +415,7 @@ func (s *Service) PollOnce(ctx context.Context) (err error) {
 		ownershipUpdates:   make([]*domain.XUIClientEntry, 0, len(users)*4),
 		userUpdates:        make(map[int64]*domain.User, len(users)),
 		lastOnlineMs:       make(map[int64]int64, len(users)),
+		polledAtMs:         pollStartedAt.UnixMilli(),
 		clientDeltas:       make(map[int64]trafficDelta, len(users)*4),
 		rolledOver:         make(map[int64]bool),
 		clientsByUser:      make(map[int64][]*domain.XUIClientEntry, len(users)),
@@ -768,6 +770,14 @@ func (s *Service) PollOnce(ctx context.Context) (err error) {
 					ref.entry.ChargedLifetimeBytes += charged.total
 					if delta.hadPrev {
 						total.addDelta(charged, delta)
+						// Inferred only when this panel reports no instant of
+						// its own for the client: a reported one is exact, and
+						// the poll time would overwrite it with a later guess.
+						// RAW delta, not the charged one: bytes through a
+						// factor-0 server are free, and still activity.
+						if t.LastOnline == 0 && delta.total > 0 {
+							sink.markActive(ref.userID)
+						}
 					} else {
 						total.bootstrap = append(total.bootstrap, bootstrapClientDelta{
 							delta:     charged,
@@ -885,6 +895,16 @@ func (s *Service) PollOnce(ctx context.Context) (err error) {
 				// migrated user has no per-node pass left to source it.
 				if ct.lastOnline > sink.lastOnlineMs[c.UserID] {
 					sink.lastOnlineMs[c.UserID] = ct.lastOnline
+				}
+				// A panel that reports no instant of its own (Passwall Node) gets
+				// one inferred: the client's counter is known to have moved since
+				// its previous stored reading. Not when the panel does report one —
+				// that is exact, and the poll time would overwrite it with a later
+				// guess. Decided before the zero-delta skip (a reading can prove
+				// movement without booking a delta) and before the factor is
+				// applied (free bytes are activity too).
+				if ct.lastOnline == 0 && delta.moved {
+					sink.markActive(c.UserID)
 				}
 				if delta.up == 0 && delta.down == 0 && delta.total == 0 {
 					continue
@@ -1069,9 +1089,9 @@ func (s *Service) PollOnce(ctx context.Context) (err error) {
 	// v3.6.0-beta.4: convert per-user ms-since-epoch → time.Time on the way
 	// to the repo so callers don't need to know 3X-UI's wire unit. Done as
 	// its own batch (rather than folding into BatchUpdateTrafficState) so
-	// the per-cycle behaviour stays orthogonal: a panel running pre-3.1.0
-	// 3X-UI reports 0 lastOnline for everyone → sink.lastOnlineMs stays
-	// empty → no UPDATE issued → existing last_online_at survives.
+	// the per-cycle behaviour stays orthogonal: on a cycle where no panel
+	// reported a lastOnline and no client moved bytes, sink.lastOnlineMs
+	// stays empty → no UPDATE issued → existing last_online_at survives.
 	//
 	// Only a real advance is written. The stored value rode in on the user
 	// row loaded at the top of the poll, so an unchanged reading (the usual
@@ -1176,6 +1196,26 @@ func (s *Service) listAllUsers(ctx context.Context) ([]*domain.User, error) {
 	return out, nil
 }
 
+// markActive records that one of the user's clients moved bytes since that
+// client's previous stored reading, by raising the user's last-online instant
+// to this poll's start. It is an estimate, not the real instant: the bytes
+// moved somewhere between the two readings. On a healthy install those are
+// one poll interval apart (plus however stale the panel's own cached report
+// is); after a gap — the panel or PSP itself was unreachable — the whole gap's
+// traffic arrives in the first reading back and is stamped with that poll,
+// however early in the gap it really moved. Good enough for a column that
+// answers "has this user been around lately", and the reason a panel that
+// reports an instant of its own is never overridden by this one.
+//
+// Call it only for movement measured against a previous reading. A first
+// observation carries a client's whole cumulative, which says the bytes
+// moved at some point, not that they moved recently.
+func (k *pollSink) markActive(userID int64) {
+	if k.polledAtMs > k.lastOnlineMs[userID] {
+		k.lastOnlineMs[userID] = k.polledAtMs
+	}
+}
+
 type trafficTotals struct {
 	up   int64
 	down int64
@@ -1208,6 +1248,13 @@ type trafficDelta struct {
 	down    int64
 	total   int64
 	hadPrev bool
+	// moved reports that the counter is known to have advanced since this
+	// client's previous stored reading. Set by the shared-client path only.
+	// Wider than "total > 0": a reading can prove movement and still book no
+	// delta (see recordSharedClientStats' two seeding branches). It feeds the
+	// inferred last-online instant and nothing else — metering reads the
+	// byte fields.
+	moved bool
 }
 
 type bootstrapClientDelta struct {
@@ -1226,7 +1273,7 @@ func (d trafficDelta) charged(factorMilli int) trafficDelta {
 	}
 	up := domain.ChargeBytes(d.up, factorMilli)
 	down := domain.ChargeBytes(d.down, factorMilli)
-	return trafficDelta{up: up, down: down, total: up + down, hadPrev: d.hadPrev}
+	return trafficDelta{up: up, down: down, total: up + down, hadPrev: d.hadPrev, moved: d.moved}
 }
 
 // pollSink collects per-poll snapshot writes so PollOnce can flush them
@@ -1285,14 +1332,26 @@ type pollSink struct {
 	// opposed to empty) means the pre-fetch failed and the per-user read
 	// is the fallback.
 	latestByUser map[int64]*domain.TrafficSnapshot
-	// lastOnlineMs holds the per-user max(clientStats.lastOnline) across
-	// every owned client seen this cycle, in 3X-UI's unit (unix ms).
-	// Flushed end-of-cycle via BatchUpdateLastOnline. Map keying naturally
-	// dedups multiple appends for the same user across panels — we always
-	// keep the max. Zero values are never inserted (3X-UI reports 0 for
-	// "never seen", which has no useful UI signal — the panel just shows
-	// "—" / "未活跃" in that case).
+	// lastOnlineMs holds the per-user latest last-online instant seen this
+	// cycle, in unix ms. Two sources feed it and the max across a user's
+	// clients wins: the instant a panel reports per client
+	// (clientStats.lastOnline — 3X-UI 3.1.0+ and S-UI), and, only for a
+	// client whose panel reports none, the poll's own clock when that
+	// client's counter moved since its previous reading (markActive). The
+	// second is what a Passwall Node panel relies on: it reports no
+	// per-client instant at all, so without it the column would never
+	// advance on an install that runs only those. Flushed end-of-cycle via
+	// BatchUpdateLastOnline. Map keying
+	// naturally dedups multiple appends for the same user across panels.
+	// Zero values are never inserted (a panel reports 0 for "never seen",
+	// which has no useful UI signal — the panel just shows "—" / "未活跃" in
+	// that case).
 	lastOnlineMs map[int64]int64
+	// polledAtMs is when this cycle started (unix ms): the instant markActive
+	// records. The start rather than the moment of the call, so every user
+	// active in one cycle gets the same instant and it is never later than
+	// the moment the counters it was derived from were read.
+	polledAtMs int64
 	// clientDeltas records this cycle's per-client delta keyed by ownership
 	// row ID. Populated in Phase 2 from recordClientStats' return. Read by the
 	// end-of-cycle period-baseline pass so a rolled-over client's baseline is
@@ -1426,10 +1485,14 @@ func (s *Service) recordSharedClientStats(ctx context.Context, c *domain.PSPClie
 		epoch = epochs[0]
 	}
 	if epoch > 0 && c.LastCounterEpoch != epoch {
+		// A counter that restarted since a reading we hold (a known earlier
+		// epoch) and already shows bytes moved them after that reading. The
+		// very first epoch we ever see proves nothing about when.
+		moved := c.LastCounterEpoch != 0 && totalBytes > 0
 		c.LastRawUpBytes, c.LastRawDownBytes, c.LastRawTotalBytes = up, down, totalBytes
 		c.LastCounterEpoch = epoch
 		s.flushSharedCounters(ctx, c, sink)
-		return trafficDelta{hadPrev: c.LastCounterEpoch != 0}
+		return trafficDelta{hadPrev: c.LastCounterEpoch != 0, moved: moved}
 	}
 	hadPrev := c.LastRawUpBytes != 0 || c.LastRawDownBytes != 0 || c.LastRawTotalBytes != 0
 
@@ -1446,7 +1509,12 @@ func (s *Service) recordSharedClientStats(ctx context.Context, c *domain.PSPClie
 		}
 		c.LastRawUpBytes, c.LastRawDownBytes, c.LastRawTotalBytes = up, down, totalBytes
 		s.flushSharedCounters(ctx, c, sink)
-		return trafficDelta{}
+		// Within an epoch we already hold (epoch > 0 here means it matched
+		// above), a zero baseline can only come from an earlier reading of
+		// 0/0 in this same epoch — so these bytes moved since that reading,
+		// even though none are booked. Without an epoch the baseline is just
+		// "never read", and nothing is known about when.
+		return trafficDelta{moved: epoch > 0}
 	}
 
 	var deltaUp, deltaDown int64
@@ -1471,7 +1539,7 @@ func (s *Service) recordSharedClientStats(ctx context.Context, c *domain.PSPClie
 	c.LifetimeTotalBytes += deltaTotal
 	c.LastRawUpBytes, c.LastRawDownBytes, c.LastRawTotalBytes = up, down, totalBytes
 	s.flushSharedCounters(ctx, c, sink)
-	return trafficDelta{up: deltaUp, down: deltaDown, total: deltaTotal, hadPrev: true}
+	return trafficDelta{up: deltaUp, down: deltaDown, total: deltaTotal, hadPrev: true, moved: true}
 }
 
 // flushSharedCounters buffers the shared client's counter write into the sink
@@ -2326,6 +2394,14 @@ type NodeReport struct {
 // node rows; this does ONE LatestForNodes + TWO LastBeforeForNodes
 // (today + month) regardless of how many nodes are in the slice.
 // Pre-fix the dashboard ran 3 SELECTs per node serially.
+//
+// The month cannot be "latest minus the last raw sample before the 1st": raw
+// samples are pruned after a week, so from the 8th that sample is gone and the
+// month read as the node's whole lifetime. Once the month is older than
+// nodeMonthRawDays, the part of it before that many days ago is summed from
+// the hourly rows (kept for the history retention, and long since rolled up),
+// and only the recent part is a raw delta. If the hourly read fails the old
+// calculation stands.
 func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) map[int64]*NodeReport {
 	out := make(map[int64]*NodeReport, len(nodes))
 	if len(nodes) == 0 || s.nodeTraffic == nil {
@@ -2345,11 +2421,49 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	todayBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, todayStart)
-	monthBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, monthStart)
+	rawFrom := monthStart
+	var monthHours map[int64]int64
+	if split := todayStart.AddDate(0, 0, -nodeMonthRawDays); monthStart.Before(split) {
+		if hours, err := s.nodeTraffic.SumTotalsByNode(ctx, monthStart, split); err == nil {
+			rawFrom, monthHours = split, hours
+			if monthHours == nil {
+				monthHours = map[int64]int64{}
+			}
+		} else {
+			log.Warn("node report: month falls back to raw samples only", "err", err)
+		}
+	}
+	monthBase, _ := s.nodeTraffic.LastBeforeForNodes(ctx, ids, rawFrom)
+	// A node with no raw sample before the split (or none at all) was not polled
+	// for longer than the raw retention: a server that was unreachable and came
+	// back, say. Its delta has nothing to start from, so its month is the kept
+	// hours of the whole month. So is a node younger than the split, once its
+	// first hours are rolled up: for it they add up to everything it counted,
+	// short only of what crossed a poll gap too long to be rolled up. A node with
+	// no hours at all this month keeps "everything it ever counted".
+	// Read once, and only when some node needs it.
+	var wholeMonth map[int64]int64
+	wholeMonthHours := func(id int64) (int64, bool) {
+		if monthHours == nil {
+			return 0, false
+		}
+		if wholeMonth == nil {
+			var err error
+			if wholeMonth, err = s.nodeTraffic.SumTotalsByNode(ctx, monthStart, now.Add(time.Hour)); err != nil {
+				log.Warn("node report: whole-month hours unavailable", "err", err)
+			}
+			if wholeMonth == nil {
+				wholeMonth = map[int64]int64{}
+			}
+		}
+		bytes, kept := wholeMonth[id]
+		return bytes, kept
+	}
 	for _, n := range nodes {
 		report := &NodeReport{NodeID: n.ID, PermanentTotalBytes: n.LifetimeTotalBytes}
 		l := latest[n.ID]
 		if l == nil {
+			report.PeriodUsedBytes, _ = wholeMonthHours(n.ID)
 			out[n.ID] = report
 			continue
 		}
@@ -2362,7 +2476,9 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 			report.TodayUsedBytes = l.TotalBytes
 		}
 		if base := monthBase[n.ID]; base != nil {
-			report.PeriodUsedBytes = monotonicDelta(l.TotalBytes, base.TotalBytes)
+			report.PeriodUsedBytes = monotonicDelta(l.TotalBytes, base.TotalBytes) + monthHours[n.ID]
+		} else if bytes, kept := wholeMonthHours(n.ID); kept {
+			report.PeriodUsedBytes = bytes
 		} else {
 			report.PeriodUsedBytes = l.TotalBytes
 		}
@@ -2370,6 +2486,12 @@ func (s *Service) NodeReportForNodes(ctx context.Context, nodes []*domain.Node) 
 	}
 	return out
 }
+
+// nodeMonthRawDays is how many whole days back a node's month is still read
+// from raw samples. It is well inside the raw retention (a week), so the sample
+// the delta starts from exists, and far enough back that every hour before it
+// has been rolled up.
+const nodeMonthRawDays = 2
 
 // NodeReportFor returns the lifetime / current-period / today usage for one
 // node. Lifetime comes from the monotonic node counter; today / period are
@@ -2486,6 +2608,163 @@ func (s *Service) NodesHistoryForAll(ctx context.Context, period HistoryPeriod, 
 		Until:  until.Format("2006-01-02"),
 		Items:  bucketizeHourly(hourly, period, since, untilExclusive),
 	}, nil
+}
+
+// historyWindow normalizes a history request: the period, whole-day bounds, and
+// the exclusive end the hourly readers take.
+func historyWindow(period HistoryPeriod, since, until time.Time) (HistoryPeriod, time.Time, time.Time, time.Time, error) {
+	period, err := normalizeHistoryPeriod(period)
+	if err != nil {
+		return "", time.Time{}, time.Time{}, time.Time{}, err
+	}
+	since = startOfDay(since)
+	until = startOfDay(until)
+	if until.Before(since) {
+		return "", time.Time{}, time.Time{}, time.Time{}, fmt.Errorf("%w: until must be on or after since", domain.ErrValidation)
+	}
+	return period, since, until, until.AddDate(0, 0, 1), nil
+}
+
+// NodesHistoryForSet is NodeHistoryFor for a set of nodes summed together: one
+// server's chart is the set of its listeners. The traffic is what users sent
+// through those listeners, which is how node traffic is counted everywhere: a
+// tunnel line's is its hidden listener's on the entry server, and a line that
+// is forwarded to a landing is the landing's.
+func (s *Service) NodesHistoryForSet(ctx context.Context, nodeIDs []int64, period HistoryPeriod, since, until time.Time) (*NodeHistoryReport, error) {
+	period, since, until, untilExclusive, err := historyWindow(period, since, until)
+	if err != nil {
+		return nil, err
+	}
+	var hourly []domain.HourlyTraffic
+	if s.nodeTraffic != nil {
+		if hourly, err = s.nodeTraffic.SumHourlyForNodes(ctx, nodeIDs, since, untilExclusive); err != nil {
+			return nil, err
+		}
+	}
+	return &NodeHistoryReport{
+		Period: period,
+		Since:  since.Format("2006-01-02"),
+		Until:  until.Format("2006-01-02"),
+		Items:  bucketizeHourly(hourly, period, since, untilExclusive),
+	}, nil
+}
+
+// HistoryGroup is one candidate series of the split chart: the nodes whose
+// traffic is drawn together under Key (a node id, or a server's panel id — the
+// caller's to interpret).
+type HistoryGroup struct {
+	Key     int64
+	NodeIDs []int64
+}
+
+// GroupHistory is one drawn series of the split chart.
+type GroupHistory struct {
+	Key        int64
+	TotalBytes int64
+	Items      []HistoryItem
+}
+
+// BreakdownReport is the split chart: the busiest groups, busiest first, and
+// one series for everything else.
+type BreakdownReport struct {
+	Period HistoryPeriod
+	Since  string
+	Until  string
+	Series []GroupHistory
+	// Other is the all-nodes total minus the drawn series, bucket by bucket: the
+	// groups past the limit and the hours of nodes in no group at all (a deleted
+	// node keeps its hourly rows until retention prunes them). Computed by
+	// subtraction rather than from a node list precisely so those hours are not
+	// lost and the series always add up to the all-nodes chart.
+	Other           []HistoryItem
+	OtherTotalBytes int64
+}
+
+// NodesBreakdownHistory splits the all-nodes history into its limit busiest
+// groups plus the rest. It costs limit+2 queries however many nodes exist: one
+// GROUP BY node for the ranking, one summed read per drawn group, one for the
+// whole. Reading every node's hours in one query instead would be nodes x hours
+// rows (hundreds of thousands over a year) to draw nine lines.
+func (s *Service) NodesBreakdownHistory(ctx context.Context, groups []HistoryGroup, limit int, period HistoryPeriod, since, until time.Time) (*BreakdownReport, error) {
+	period, since, until, untilExclusive, err := historyWindow(period, since, until)
+	if err != nil {
+		return nil, err
+	}
+	report := &BreakdownReport{
+		Period: period,
+		Since:  since.Format("2006-01-02"),
+		Until:  until.Format("2006-01-02"),
+		Series: []GroupHistory{},
+	}
+	if s.nodeTraffic == nil {
+		report.Other = bucketizeHourly(nil, period, since, untilExclusive)
+		return report, nil
+	}
+	totals, err := s.nodeTraffic.SumTotalsByNode(ctx, since, untilExclusive)
+	if err != nil {
+		return nil, err
+	}
+	type ranked struct {
+		group HistoryGroup
+		total int64
+	}
+	busy := make([]ranked, 0, len(groups))
+	for _, g := range groups {
+		var total int64
+		for _, id := range g.NodeIDs {
+			total += totals[id]
+		}
+		// An idle group is not a series: it would be a flat line and a legend entry.
+		if total > 0 {
+			busy = append(busy, ranked{g, total})
+		}
+	}
+	sort.Slice(busy, func(i, j int) bool {
+		if busy[i].total != busy[j].total {
+			return busy[i].total > busy[j].total
+		}
+		return busy[i].group.Key < busy[j].group.Key
+	})
+	if limit > 0 && len(busy) > limit {
+		busy = busy[:limit]
+	}
+
+	rest, err := s.nodeTraffic.SumHourlyAllNodes(ctx, since, untilExclusive)
+	if err != nil {
+		return nil, err
+	}
+	restAt := make(map[time.Time]int, len(rest))
+	for i := range rest {
+		restAt[rest[i].BucketStart.UTC()] = i
+	}
+	for _, r := range busy {
+		hourly, err := s.nodeTraffic.SumHourlyForNodes(ctx, r.group.NodeIDs, since, untilExclusive)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hourly {
+			if i, ok := restAt[h.BucketStart.UTC()]; ok {
+				rest[i].UpBytes -= h.UpBytes
+				rest[i].DownBytes -= h.DownBytes
+				rest[i].TotalBytes -= h.TotalBytes
+			}
+		}
+		report.Series = append(report.Series, GroupHistory{
+			Key:        r.group.Key,
+			TotalBytes: r.total,
+			Items:      bucketizeHourly(hourly, period, since, untilExclusive),
+		})
+	}
+	for i := range rest {
+		// A node listed in two groups, or a rollup landing between the reads,
+		// could take a bucket below zero; a negative band is not a thing to draw.
+		rest[i].UpBytes = max(rest[i].UpBytes, 0)
+		rest[i].DownBytes = max(rest[i].DownBytes, 0)
+		rest[i].TotalBytes = max(rest[i].TotalBytes, 0)
+		report.OtherTotalBytes += rest[i].TotalBytes
+	}
+	report.Other = bucketizeHourly(rest, period, since, untilExclusive)
+	return report, nil
 }
 
 // periodUsage returns bytes used since the user's current period start.

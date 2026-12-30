@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import { Sparkline } from '@/components/common/Sparkline'
+import { bytesToHuman } from '@/utils/trafficBytes'
 import type { DestNodeStatus } from '@/api/accessControl'
 import type { NodeRelease } from '@/api/nodeReleases'
 import type { Server } from '@/api/servers'
@@ -57,6 +59,28 @@ export function CountsCell({ counts }: { counts: { nodes: number; lines: number 
   const { t } = useTranslation('admin')
   if (!counts) return <span className="text-muted-foreground">—</span>
   return <span className="whitespace-nowrap tabular-nums" title={t('admin:servers.counts.title', { nodes: counts.nodes, lines: counts.lines })}>{counts.nodes} / {counts.lines}</span>
+}
+
+/**
+ * The server's recent traffic: the shape of the last days and their sum. A dash when it is not known (never a zero: a
+ * failed read is not an idle server).
+ */
+export function TrafficCell({ traffic, aligned = false }: {
+  traffic: { values: number[]; total: number } | undefined
+  /** Set where the cell is one of a column of them; a card has nothing to line up with and keeps the total next to the chart. */
+  aligned?: boolean
+}) {
+  const { t } = useTranslation('admin')
+  if (!traffic) return <span data-testid="server-traffic" className="text-muted-foreground">—</span>
+  return (
+    <span data-testid="server-traffic" className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+      <Sparkline width={56} values={traffic.values} label={t('admin:servers.traffic.spark_label', { total: bytesToHuman(traffic.total) })} />
+      {/* In the table the cell hugs the column's right edge and the chart is a fixed width, so the chart's left edge
+          would move with the length of this text from row to row. A minimum slot, right-aligned, lines both up; 9ch
+          is wider than any realistic total, and a longer one would only shift its own row. */}
+      <span data-testid="server-traffic-total" className={cn('tabular-nums', aligned && 'min-w-[9ch] text-right')}>{bytesToHuman(traffic.total)}</span>
+    </span>
+  )
 }
 
 function ProbeLine({ probe }: { probe: ProbeState }) {

@@ -25,11 +25,19 @@ type nodeView struct {
 	// group.
 	users   []int64
 	groupOf map[int64]int64
-	// bound ignores the node and the roster: every rule, no subjects, every
-	// source group on every inbound it names. It is the UPPER BOUND that is
-	// validated before publishing (one answer for every panel) and the
-	// budget the admin page shows.
+	// bound ignores the node and the roster: every rule, no subjects. It is the
+	// UPPER BOUND that is validated before publishing and the budget the admin
+	// page shows. Source rules are the exception to "every": a server is only
+	// sent the ones of its own inbounds, so with nodeIDs set the bound keeps
+	// just those (boundPolicies); with nodeIDs nil it has every source group on
+	// every inbound it names.
 	bound bool
+	// enforcedSources leaves the report-only source rules out, as a node over a
+	// limit does (shedObserve): what a server's limits are judged on.
+	enforcedSources bool
+	// countries: the node takes the country table, so a source rule names its
+	// countries instead of carrying their ranges.
+	countries bool
 	// groupCap: the node declares the groups capability, so it is sent group
 	// rules (the upper bound always has them).
 	groupCap bool
@@ -237,6 +245,8 @@ func syntheticSubject(gid int64) protocol.SubjectKey {
 // of a policy scoped to other panels.
 func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 	policy := &protocol.DestinationPolicy{Rules: []protocol.DestinationRule{}}
+	// everyInbound: no server to narrow the source groups to.
+	everyInbound := v.bound && v.nodeIDs == nil
 
 	// sourceRules emits the source groups of one state. Report-only ones wait for
 	// the last phase.
@@ -247,7 +257,7 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 			}
 			var inbounds []protocol.ListenerKey
 			covered := slices.Clone(g.nodes)
-			if !v.bound {
+			if !everyInbound {
 				for child, parent := range v.parents {
 					if v.nodeIDs[child] && slices.Contains(g.nodes, parent) {
 						covered = append(covered, child)
@@ -255,7 +265,7 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 				}
 			}
 			for _, n := range covered {
-				if v.bound || v.nodeIDs[n] {
+				if everyInbound || v.nodeIDs[n] {
 					inbounds = append(inbounds, protocol.NewListenerKey(n))
 				}
 			}
@@ -264,7 +274,7 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 			}
 			slices.Sort(inbounds)
 			first := g.nodes[0]
-			if !v.bound {
+			if !everyInbound {
 				for _, n := range g.nodes {
 					if v.nodeIDs[n] {
 						first = n
@@ -281,10 +291,17 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 			if report {
 				action = protocol.RuleObserve
 			}
-			policy.Rules = append(policy.Rules, protocol.DestinationRule{
-				ID: "s" + strconv.FormatInt(first, 10), Action: action,
-				Inbounds: inbounds, SourceCIDRs: slices.Clone(g.cidrs),
-			})
+			rule := protocol.DestinationRule{ID: "s" + strconv.FormatInt(first, 10), Action: action, Inbounds: inbounds}
+			// A deny of ranges alone is the same in both forms, and stays the
+			// bytes it always was.
+			if v.countries && g.compact && (len(g.codes) > 0 || g.not) {
+				// Never source_cidrs on a rule that uses a new field: an agent
+				// that does not know them must find no source and refuse.
+				rule.SourceCountries, rule.SourceExtraCIDRs, rule.SourceNot = slices.Clone(g.codes), slices.Clone(g.plain), g.not
+			} else {
+				rule.SourceCIDRs = slices.Clone(g.cidrs)
+			}
+			policy.Rules = append(policy.Rules, rule)
 		}
 	}
 	var used map[string]bool
@@ -377,12 +394,15 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 	groupRules()
 	// PHASE 5. Behind every enforcing rule: the first matching rule terminates,
 	// so a report rule anywhere earlier would shadow an enforced one after it.
-	sourceRules(true)
+	if !v.enforcedSources {
+		sourceRules(true)
+	}
 	policyRules(b.watch)
 
 	if len(policy.Rules) == 0 {
 		return nil
 	}
+	withCountries(policy, b.countries)
 	if !v.bound {
 		roster := make(map[int64]bool, len(v.users))
 		for _, u := range v.users {
@@ -396,6 +416,35 @@ func (b *base) assemble(v nodeView) *protocol.DestinationPolicy {
 		sortKeys(policy.Exempt)
 	}
 	return policy
+}
+
+// withCountries sets the policy's country table to the countries its rules
+// name, taken from table: the wire refuses both a name without an entry and an
+// entry nothing names. Like withCollect it is derived from the rules left, so a
+// rule set that shrinks re-derives it.
+func withCountries(p *protocol.DestinationPolicy, table map[string]string) {
+	if p == nil {
+		return
+	}
+	p.Countries = nil
+	var codes []string
+	for _, r := range p.Rules {
+		codes = append(codes, r.SourceCountries...)
+	}
+	for _, code := range sortedUnique(codes) {
+		if packed, ok := table[code]; ok {
+			p.Countries = append(p.Countries, protocol.CountryRanges{Code: code, Ranges: packed})
+		}
+	}
+}
+
+// countryTable is a policy's table by code.
+func countryTable(p *protocol.DestinationPolicy) map[string]string {
+	table := make(map[string]string, len(p.Countries))
+	for _, c := range p.Countries {
+		table[c.Code] = c.Ranges
+	}
+	return table
 }
 
 // usedRuleIDs are the ids of every policy rule of the base, for the copies a

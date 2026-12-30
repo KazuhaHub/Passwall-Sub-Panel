@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/KazuhaHub/passwall-protocol/protocol"
@@ -21,7 +22,15 @@ func (e *PublishRefusedError) Error() string {
 	if e.Detail.Kind == "invalid" {
 		return fmt.Sprintf("%v: the policy is not valid (%s)", domain.ErrConflict, e.Detail.Field)
 	}
-	return fmt.Sprintf("%v: the policy is over its %s limit (%d of %d)", domain.ErrConflict, e.Detail.Kind, e.Detail.Used, e.Detail.Limit)
+	return fmt.Sprintf("%v: the policy%s is over its %s limit (%d of %d)", domain.ErrConflict, ofServer(e.Detail.Server), e.Detail.Kind, e.Detail.Used, e.Detail.Limit)
+}
+
+// ofServer names whose policy a limit was passed in, when it is one server's.
+func ofServer(name string) string {
+	if name == "" {
+		return ""
+	}
+	return " of server " + name
 }
 
 func (e *PublishRefusedError) Unwrap() error { return domain.ErrConflict }
@@ -118,7 +127,7 @@ func (s *Service) publishLocked(ctx context.Context, trigger string) (*domain.De
 	}
 	now := s.now()
 	doc := newSnapshotDoc(defs, st, now)
-	if refusal := s.validateDoc(ctx, doc); refusal != nil {
+	if refusal := s.validateDoc(ctx, doc, st.PublishedGeneration); refusal != nil {
 		s.failedGen.Store(defs.Generation)
 		if s.metrics.PublishRejected != nil {
 			s.metrics.PublishRejected()
@@ -179,30 +188,51 @@ func (s *Service) SetPaused(ctx context.Context, paused bool) error {
 	return nil
 }
 
-// validateDoc compiles the UPPER BOUND of the document and validates it: every
-// rule, no subjects, no exemptions, every source group on every inbound it
-// names. Rule counts, domains, regexps, CIDRs and the serialised size are the
-// same for every node, so they are judged once here; what is specific to a node
-// (its roster, its sniffing) is judged per node in Compile.
-func (s *Service) validateDoc(ctx context.Context, doc *snapshotDoc) *PublishRefusedError {
+// validateDoc compiles the UPPER BOUND of the document for each server and
+// validates it: every rule, no subjects, no exemptions, and the source groups
+// of that server's own inbounds, in the form its node takes (serverViews).
+// A limit is held against the document only where it is new or worse than in
+// generation published, measured on the same servers as they are now
+// (worseThan). What is specific to a node (its roster, its sniffing) is judged
+// per node in Compile, which also catches a node that lost a capability after a
+// publish.
+func (s *Service) validateDoc(ctx context.Context, doc *snapshotDoc, published int64) *PublishRefusedError {
+	invalid := func(err error) *PublishRefusedError {
+		return &PublishRefusedError{Detail: domain.DestPublishError{Kind: "invalid", Field: truncate(err.Error(), 200)}}
+	}
 	b, err := s.buildBase(ctx, doc)
 	if err != nil {
-		return &PublishRefusedError{Detail: domain.DestPublishError{Kind: "invalid", Field: truncate(err.Error(), 200)}}
+		return invalid(err)
 	}
-	return refusalFor(b.assemble(nodeView{bound: true}))
-}
-
-// refusalFor is the verdict on a policy: nil when it validates, else which
-// limit it is over, or that it is invalid.
-func refusalFor(p *protocol.DestinationPolicy) *PublishRefusedError {
-	if p == nil {
-		return nil
+	views, err := s.serverViews(ctx)
+	if err != nil {
+		return invalid(err)
 	}
-	if over := usageOf(p).over(); over != nil {
-		return &PublishRefusedError{Detail: *over}
+	now := judge(b, views)
+	over := slices.ContainsFunc(now.policies, func(p serverBound) bool { return now.usage[p.panel].over() != nil })
+	if over {
+		var was judgement
+		if published > 0 {
+			cb, err := s.baseFor(ctx, published)
+			if err != nil {
+				return invalid(err)
+			}
+			was = judge(cb.base, views)
+		}
+		if panel, refused := now.refusedAfter(was); refused != nil {
+			refused.Server = s.serverName(ctx, panel)
+			return &PublishRefusedError{Detail: *refused}
+		}
 	}
-	if err := protocol.ValidateDestinationPolicy(p); err != nil {
-		return &PublishRefusedError{Detail: domain.DestPublishError{Kind: "invalid", Field: truncate(err.Error(), 200)}}
+	for _, p := range now.policies {
+		// One that is over, and was, is not sent: its node keeps the last
+		// known good.
+		if p.policy == nil || now.usage[p.panel].over() != nil {
+			continue
+		}
+		if err := protocol.ValidateDestinationPolicy(p.policy); err != nil {
+			return invalid(err)
+		}
 	}
 	return nil
 }
@@ -217,13 +247,14 @@ func truncate(s string, n int) string {
 
 // Usage is how much of each limit a policy uses.
 type Usage struct {
-	Rules, Domains, Regexps, CIDRs, SourceCIDRs, Subjects, Inbounds, Bytes int
+	Rules, Domains, Regexps, CIDRs, SourceCIDRs, Countries, CountryRanges, Subjects, Inbounds, Bytes int
 }
 
 // Limits is the protocol's limits, for the budget the admin page shows.
 var Limits = Usage{
 	Rules: protocol.MaxPolicyRules, Domains: protocol.MaxPolicyDomains, Regexps: protocol.MaxPolicyRegexps,
-	CIDRs: protocol.MaxPolicyCIDRs, SourceCIDRs: protocol.MaxPolicySourceCIDRs, Subjects: protocol.MaxPolicySubjects,
+	CIDRs: protocol.MaxPolicyCIDRs, SourceCIDRs: protocol.MaxPolicySourceCIDRs,
+	Countries: protocol.MaxPolicyCountries, CountryRanges: protocol.MaxPolicyCountryRanges, Subjects: protocol.MaxPolicySubjects,
 	Inbounds: protocol.MaxPolicyInbounds, Bytes: protocol.MaxPolicyBytes,
 }
 
@@ -238,9 +269,13 @@ func usageOf(p *protocol.DestinationPolicy) Usage {
 			}
 		}
 		u.CIDRs += len(r.CIDRs)
-		u.SourceCIDRs += len(r.SourceCIDRs)
+		u.SourceCIDRs += len(r.SourceCIDRs) + len(r.SourceExtraCIDRs)
 		u.Subjects += len(r.Subjects)
 		u.Inbounds += len(r.Inbounds)
+	}
+	u.Countries = len(p.Countries)
+	for _, c := range p.Countries {
+		u.CountryRanges += packedRanges(c.Ranges)
 	}
 	if b, err := jsonMarshal(p); err == nil {
 		u.Bytes = len(b)
@@ -248,17 +283,26 @@ func usageOf(p *protocol.DestinationPolicy) Usage {
 	return u
 }
 
-// over names the first limit the usage passes. The order is the order an admin
-// can most easily do something about it.
-func (u Usage) over() *domain.DestPublishError {
-	for _, c := range []struct {
-		kind       string
-		used, most int
-	}{
+// figure is one limit and what is used of it.
+type figure struct {
+	kind       string
+	used, most int
+}
+
+// figures are the usage against each limit, in the order an admin can most
+// easily do something about.
+func (u Usage) figures() []figure {
+	return []figure{
 		{"rules", u.Rules, Limits.Rules}, {"domains", u.Domains, Limits.Domains}, {"regexps", u.Regexps, Limits.Regexps},
 		{"cidrs", u.CIDRs, Limits.CIDRs}, {"source_cidrs", u.SourceCIDRs, Limits.SourceCIDRs},
+		{"countries", u.Countries, Limits.Countries}, {"country_ranges", u.CountryRanges, Limits.CountryRanges},
 		{"subjects", u.Subjects, Limits.Subjects}, {"inbounds", u.Inbounds, Limits.Inbounds}, {"bytes", u.Bytes, Limits.Bytes},
-	} {
+	}
+}
+
+// over names the first limit the usage passes.
+func (u Usage) over() *domain.DestPublishError {
+	for _, c := range u.figures() {
 		if c.used > c.most {
 			return &domain.DestPublishError{Kind: c.kind, Used: c.used, Limit: c.most}
 		}

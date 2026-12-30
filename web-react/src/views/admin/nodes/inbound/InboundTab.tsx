@@ -18,7 +18,8 @@ import { reasonOf } from '../shared/reasonOf'
 import { useNodesT } from '../shared/useNodesT'
 import { InboundForm, canUseJson, snapshotRaw } from './InboundForm'
 import { SourceRulesCard } from './SourceRulesCard'
-import { panelTypeOf, xrayVersionOf } from './formRules'
+import { supportOf } from './coreSupport'
+import { xrayVersionOf } from './formRules'
 import { EMPTY_INBOUND, SS2022_METHODS, type InboundFormState, randomBase64 } from './inboundModel'
 import { validateInboundForm } from './inboundSettings'
 import { readInbound } from './readInbound'
@@ -46,12 +47,12 @@ export function InboundTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
   const servers = useAllServers(scope)
   const canAccess = useCan('access.view')
   const server = (servers.data ?? []).find(s => s.id === node.panel_id)
-  const panelType = panelTypeOf(server)
+  const support = supportOf(server)
   const locked = xrayRequiresMLKEMFirst(xrayVersionOf(server))
   // Xray 26.9.8+ forces the REALITY fingerprint (the form does it on mount): the starting point already has it, so opening the tab is not an edit.
   const settle = useCallback((f: InboundFormState) => (locked && f.reality_fingerprint !== 'chrome' ? { ...f, reality_fingerprint: 'chrome' } : f), [locked])
 
-  const read = useMemo(() => (detail.data ? readInbound(detail.data, node.id, t) : null), [detail.data, node.id, t])
+  const read = useMemo(() => (detail.data ? readInbound(detail.data, node.id, t, support) : null), [detail.data, node.id, t, support])
   const [form, setForm] = useState<InboundFormState | null>(null)
   const baseline = useRef<InboundFormState | null>(null)
   const [json, setJson] = useState(false)
@@ -101,7 +102,7 @@ export function InboundTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
         try { JSON.parse(raw || '{}') } catch { setProblem(t('nodes.create_dialog.advanced_invalid_json', { field: label })); return }
       }
     } else {
-      const err = validateInboundForm(form, panelType, t as (k: string) => string)
+      const err = validateInboundForm(form, support, t as Parameters<typeof validateInboundForm>[2])
       if (err) { setProblem(err); return }
     }
     setPending(true)
@@ -110,11 +111,11 @@ export function InboundTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
       const current = { ...form, display_name: node.display_name }
       // Same form as when the inbound last went through: only what failed is sent again; any further edit sends the inbound too.
       const only = partial.current && partial.current.key === keyOf(form, json) ? partial.current.parts : undefined
-      const failed = await saveInbound(node, current, panelType, json, only)
+      const failed = await saveInbound(node, current, support, json, only)
       partial.current = null
       // What the server holds now: the form, the baseline and the node (its flow and certificate source) all follow it.
       const fresh = await detail.refetch()
-      const again = fresh.data ? readInbound(fresh.data, node.id, t) : null
+      const again = fresh.data ? readInbound(fresh.data, node.id, t, support) : null
       if (again?.kind === 'ready') {
         const f = settle(json ? snapshotRaw(again.form) : again.form)
         baseline.current = f
@@ -131,6 +132,7 @@ export function InboundTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
     } catch { /* The request layer already surfaced the failure; nothing of the inbound was saved. */ } finally { setPending(false) }
   }
 
+  const corrected = read?.kind === 'ready' && read.corrected
   const supports = (c: string) => !!server?.capabilities?.includes(c as never)
   if (servers.isPending || (detail.isPending && !detail.data)) return <LoadingState />
   const source = canAccess && server?.panel_type === 'psp' ? <SourceRulesCard nodeId={node.id} onDirtyChange={setSourceDirty} /> : null
@@ -157,12 +159,13 @@ export function InboundTab({ node, onDirtyChange }: { node: Node; onDirtyChange:
       <FormValidityProvider>
         <form className="flex flex-col gap-6" onSubmit={e => { e.preventDefault(); void save() }} noValidate>
           {read?.kind === 'ready' && read.syncNotice && <p className="text-sm text-muted-foreground">{t('nodes.edit_inbound_dialog.sync_notice')}</p>}
+          {corrected && <p className="text-sm text-muted-foreground">{t('nodes.edit_inbound_dialog.core_corrected', { core: support.core })}</p>}
           {canUseJson(server) && (
             <SegmentedControl aria-label={t('nodes.inbound.mode')} value={json ? 'json' : 'form'} onChange={v => setJsonMode(v === 'json')}
               options={[{ value: 'form', label: t('nodes.inbound.mode_form') }, { value: 'json', label: t('nodes.inbound.mode_json') }]} />
           )}
           <InboundForm form={form} setForm={patchForm} server={server} protocolReadonly json={json} onGenKeys={genKeys} onGenSSPassword={genSSPassword} genKeysBusy={genBusy} />
-          <SaveBar dirty={dirty || problem !== ''} pending={pending} errors={problem ? [{ message: problem, blocking: false }] : []} onSave={() => void save()}
+          <SaveBar dirty={dirty || corrected || problem !== ''} pending={pending} errors={problem ? [{ message: problem, blocking: false }] : []} onSave={() => void save()}
             onDiscard={() => { setProblem(''); setJson(false); setForm(baseline.current ? { ...EMPTY_INBOUND, ...baseline.current } : form) }} />
         </form>
       </FormValidityProvider>

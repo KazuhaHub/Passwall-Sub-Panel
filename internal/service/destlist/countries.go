@@ -15,6 +15,8 @@ import (
 
 	"github.com/oschwald/maxminddb-golang"
 
+	"github.com/KazuhaHub/passwall-protocol/protocol"
+
 	"github.com/KazuhaHub/passwall-sub-panel/internal/domain"
 )
 
@@ -50,7 +52,19 @@ type CountryExpander struct {
 	cache     map[string][]string
 	order     []string
 	expansion int
+	// tables holds each country of the database whose digest is tablesSum in
+	// the wire's packed form (DestinationPolicy.Countries): "" for a country
+	// the database does not hold, unpackable for one the form cannot carry.
+	// The walk that expands a set fills it, so the two forms of a country never
+	// cost two walks. It holds packed strings, not prefixes, and no more
+	// entries than there are countries.
+	tables    map[string]string
+	tablesSum string
 }
+
+// unpackable marks a country whose ranges PackCountryRanges refused. It is not
+// base64, so it cannot be a packed table.
+const unpackable = "!"
 
 type fileHash struct {
 	path string
@@ -139,39 +153,82 @@ func (e *CountryExpander) DatabaseSHA256(ctx context.Context) (string, error) {
 // With no database the error is ErrGeoIPUnavailable. The slice is the
 // caller's own.
 func (e *CountryExpander) CIDRs(ctx context.Context, countries []string) ([]string, error) {
+	cidrs, _, err := e.Tables(ctx, countries)
+	return cidrs, err
+}
+
+// Tables is CIDRs plus each country on its own in the wire's packed form
+// (protocol.PackCountryRanges), both read from one version of the database. A
+// country the database does not hold has no entry. tables is nil, with the
+// expansion intact, when a country cannot be packed: the caller then has only
+// the expanded form to send. Both results are the caller's own.
+func (e *CountryExpander) Tables(ctx context.Context, countries []string) (cidrs []string, tables map[string]string, err error) {
 	set, ok := domain.NormalizeDestCountries(countries)
 	if !ok {
-		return nil, fmt.Errorf("%w: countries must be ISO 3166-1 alpha-2 codes", domain.ErrValidation)
+		return nil, nil, fmt.Errorf("%w: countries must be ISO 3166-1 alpha-2 codes", domain.ErrValidation)
 	}
 	if len(set) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	path, err := e.path(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	sum, err := e.digestLocked(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if e.tablesSum != sum {
+		e.tables, e.tablesSum = map[string]string{}, sum
 	}
 	key := sum + "|" + strings.Join(set, ",")
-	if hit, ok := e.cache[key]; ok {
-		return slices.Clone(hit), nil
+	out, hit := e.cache[key]
+	if !hit || slices.ContainsFunc(set, func(c string) bool { _, ok := e.tables[c]; return !ok }) {
+		var each map[string][]netip.Prefix
+		if out, each, err = expandCountries(path, set); err != nil {
+			return nil, nil, err
+		}
+		e.expansion++
+		for _, code := range set {
+			e.tables[code] = packCountry(each[code])
+		}
+		if !hit {
+			if len(e.order) >= maxCachedExpansions {
+				delete(e.cache, e.order[0])
+				e.order = e.order[1:]
+			}
+			e.order = append(e.order, key)
+		}
+		e.cache[key] = out
 	}
-	out, err := expandCountries(path, set)
+	tables = make(map[string]string, len(set))
+	for _, code := range set {
+		switch packed := e.tables[code]; packed {
+		case "":
+		case unpackable:
+			return slices.Clone(out), nil, nil
+		default:
+			tables[code] = packed
+		}
+	}
+	return slices.Clone(out), tables, nil
+}
+
+// packCountry is one country's entry of CountryExpander.tables. IPv4-mapped
+// prefixes are left out, as ComplementPrefixes leaves them out: they name IPv4
+// hosts and the wire refuses them.
+func packCountry(prefixes []netip.Prefix) string {
+	prefixes = slices.DeleteFunc(prefixes, func(p netip.Prefix) bool { return p.Addr().Is4In6() })
+	if len(prefixes) == 0 {
+		return ""
+	}
+	packed, err := protocol.PackCountryRanges(prefixes)
 	if err != nil {
-		return nil, err
+		return unpackable
 	}
-	e.expansion++
-	if len(e.order) >= maxCachedExpansions {
-		delete(e.cache, e.order[0])
-		e.order = e.order[1:]
-	}
-	e.cache[key] = out
-	e.order = append(e.order, key)
-	return slices.Clone(out), nil
+	return packed
 }
 
 // expandCountries walks every network of the database at path and collects
@@ -182,10 +239,10 @@ func (e *CountryExpander) CIDRs(ctx context.Context, countries []string) ([]stri
 // (ipinfo Lite keeps the NAME in country and the code in country_code) restarts
 // the walk with the flat reader. SkipAliasedNetworks, or an IPv6 database would
 // yield its IPv4 subtree several times over.
-func expandCountries(path string, set []string) ([]string, error) {
+func expandCountries(path string, set []string) ([]string, map[string][]netip.Prefix, error) {
 	r, err := maxminddb.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrGeoIPUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: %v", ErrGeoIPUnavailable, err)
 	}
 	defer r.Close()
 	want := make(map[string]bool, len(set))
@@ -193,12 +250,16 @@ func expandCountries(path string, set []string) ([]string, error) {
 		want[c] = true
 	}
 	for _, flat := range []bool{false, true} {
-		picked, retry, err := walkNetworks(r, want, flat)
+		each, retry, err := walkNetworks(r, want, flat)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrGeoIPUnavailable, err)
+			return nil, nil, fmt.Errorf("%w: %v", ErrGeoIPUnavailable, err)
 		}
 		if retry {
 			continue
+		}
+		var picked []netip.Prefix
+		for _, ps := range each {
+			picked = append(picked, ps...)
 		}
 		merged := MergePrefixes(picked)
 		out := make([]string, 0, len(merged))
@@ -206,9 +267,9 @@ func expandCountries(path string, set []string) ([]string, error) {
 			out = append(out, p.String())
 		}
 		slices.Sort(out)
-		return out, nil
+		return out, each, nil
 	}
-	return nil, fmt.Errorf("%w: the database has no country records this panel can read", ErrGeoIPUnavailable)
+	return nil, nil, fmt.Errorf("%w: the database has no country records this panel can read", ErrGeoIPUnavailable)
 }
 
 type maxmindCountry struct {
@@ -222,7 +283,9 @@ type flatCountry struct {
 	CountryCode string `maxminddb:"country_code"`
 }
 
-func walkNetworks(r *maxminddb.Reader, want map[string]bool, flat bool) (picked []netip.Prefix, retry bool, err error) {
+// walkNetworks collects the wanted countries' networks, by country code.
+func walkNetworks(r *maxminddb.Reader, want map[string]bool, flat bool) (picked map[string][]netip.Prefix, retry bool, err error) {
+	picked = map[string][]netip.Prefix{}
 	nets := r.Networks(maxminddb.SkipAliasedNetworks)
 	first := true
 	for nets.Next() {
@@ -253,7 +316,8 @@ func walkNetworks(r *maxminddb.Reader, want map[string]bool, flat bool) (picked 
 			ipnet = n
 		}
 		first = false
-		if !want[strings.ToUpper(code)] {
+		code = strings.ToUpper(code)
+		if !want[code] {
 			continue
 		}
 		p, perr := netip.ParsePrefix(ipnet.String())
@@ -263,7 +327,7 @@ func walkNetworks(r *maxminddb.Reader, want map[string]bool, flat bool) (picked 
 		if p.Addr().Is4In6() && p.Bits() >= 96 {
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
-		picked = append(picked, p)
+		picked[code] = append(picked[code], p)
 	}
 	if err := nets.Err(); err != nil {
 		return nil, false, err
@@ -386,6 +450,23 @@ func DenyAllBut(countries, cidrs []netip.Prefix) []netip.Prefix {
 		return MergePrefixes(denied)
 	}
 	return ComplementPrefixes(append(ComplementPrefixes(denied), cidrs...))
+}
+
+// DenyOutside returns the ranges outside the given country ranges and cidrs,
+// rounding the loose way: a country's IPv6 is widened to its /56s, so a /56 it
+// has any part of is let in whole and no address of the set is ever refused.
+// DenyAllBut rounds the other way. This one is for loosening a rule that
+// refused exactly, where refusing one address of the set would block what the
+// new definitions allow.
+func DenyOutside(countries, cidrs []netip.Prefix) []netip.Prefix {
+	allowed := make([]netip.Prefix, 0, len(countries)+len(cidrs))
+	for _, p := range countries {
+		if p.Addr().Is6() && p.Bits() > countryV6Bits {
+			p = netip.PrefixFrom(p.Addr(), countryV6Bits).Masked()
+		}
+		allowed = append(allowed, p)
+	}
+	return ComplementPrefixes(append(allowed, cidrs...))
 }
 
 // IntersectPrefixes returns the smallest canonical set covering exactly the

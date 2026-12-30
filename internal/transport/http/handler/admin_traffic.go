@@ -27,10 +27,13 @@ type AdminTrafficHandler struct {
 	panels   ports.XUIPanelRepo
 	traffic  *traffic.Service
 	settings ports.SettingsRepo
+	// forwards reads what entry servers relayed for managed forward lines
+	// (admin_traffic_breakdown.go). Nil shows no forward line anywhere.
+	forwards ports.TransitRepo
 }
 
-func NewAdminTrafficHandler(users ports.UserRepo, nodes ports.NodeRepo, panels ports.XUIPanelRepo, trafficSvc *traffic.Service, settings ports.SettingsRepo) *AdminTrafficHandler {
-	return &AdminTrafficHandler{users: users, nodes: nodes, panels: panels, traffic: trafficSvc, settings: settings}
+func NewAdminTrafficHandler(users ports.UserRepo, nodes ports.NodeRepo, panels ports.XUIPanelRepo, trafficSvc *traffic.Service, settings ports.SettingsRepo, forwards ports.TransitRepo) *AdminTrafficHandler {
+	return &AdminTrafficHandler{users: users, nodes: nodes, panels: panels, traffic: trafficSvc, settings: settings, forwards: forwards}
 }
 
 // loadPanelNames mirrors AdminNodeHandler.loadPanelNames — fetches all panels
@@ -556,6 +559,16 @@ type nodeTrafficRow struct {
 	ParentNodeID int64  `json:"parent_node_id,omitempty"`
 	ParentName   string `json:"parent_name,omitempty"`
 	LineName     string `json:"line_name,omitempty"`
+	// Own and Lines are set only by ?group=landing, on a landing that has tunnel
+	// or measured forward lines: the row's figures are then the sum of Own (its
+	// own listener's) and Lines (the tunnel lines'). Forwards are the forward
+	// lines measured on their entry servers and Direct what is left of Own
+	// without them; both are parts OF Own, set only when there is a forward line
+	// (groupNodeRowsByLanding).
+	Own      *nodeTrafficFigures `json:"own,omitempty"`
+	Lines    []nodeTrafficRow    `json:"lines,omitempty"`
+	Forwards []forwardTrafficRow `json:"forwards,omitempty"`
+	Direct   *nodeTrafficFigures `json:"direct,omitempty"`
 }
 
 // NodesTop returns the top-N nodes by current-month usage. N defaults to 20.
@@ -615,13 +628,17 @@ func (h *AdminTrafficHandler) NodesTop(c *gin.Context) {
 		}
 		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].PeriodUsedBytes > rows[j].PeriodUsedBytes
-	})
-	if len(rows) > n {
-		rows = rows[:n]
+	grouped := c.Query("group") == "landing"
+	var forwards map[int64][]forwardTrafficRow
+	if grouped {
+		usage, err := h.forwardUsage(c.Request.Context(), realNodes)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		forwards = forwardLinesByLanding(realNodes, usage, panelNames)
 	}
-	c.JSON(http.StatusOK, gin.H{"items": rows})
+	c.JSON(http.StatusOK, gin.H{"items": rankNodeRows(rows, forwards, grouped, n)})
 }
 
 // NodesHistory returns aggregate per-bucket history across all nodes (or a

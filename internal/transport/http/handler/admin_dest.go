@@ -119,7 +119,7 @@ type errCodes struct{ stale, exists string }
 //	400 dest_list_too_large {kind,used,limit}
 //	400 dest_list_too_broad {entry}
 //	400 dest_list_insecure_url
-//	400 dest_policy_invalid / _no_match / _over_limit {kind,used,limit} / dest_policy_state_unavailable (a report-only ALLOW policy)
+//	400 dest_policy_invalid / _no_match / _over_limit {kind,used,limit,server?} / dest_policy_state_unavailable (a report-only ALLOW policy)
 //	400 dest_hits_invalid / dest_hits_range (GET /hits)
 //	409 dest_list_in_use {used_by}            deleting a list a policy or an allowlist group holds
 //	409 dest_list_not_ready {not_ready_lists} "on" with a list that is not ready; editing one an "on" group holds into one
@@ -161,6 +161,9 @@ func (h *AdminDestHandler) destError(c *gin.Context, err error, codes errCodes) 
 		}
 		if verr.Code == destpolicy.CodePolicyOverLimit {
 			extra["kind"], extra["used"], extra["limit"] = verr.Kind, verr.Used, verr.Limit
+			if verr.Server != "" {
+				extra["server"] = verr.Server
+			}
 		}
 		msg := verr.Msg
 		if msg == "" {

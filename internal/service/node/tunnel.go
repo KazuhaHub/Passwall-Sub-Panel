@@ -690,6 +690,17 @@ func (s *Service) planTunnels(ctx context.Context, previous, n *domain.Node, swi
 		if err := s.checkTunnelEntries(previous, n, work); err != nil {
 			return nil, err
 		}
+		// The listeners take the landing's source rule to their servers, which
+		// neither a publish nor a rule save looks at.
+		if s.checkSourceRule != nil {
+			entries := make([]int64, len(work.creates))
+			for i, job := range work.creates {
+				entries[i] = n.Relays[job.index].EntryPanelID
+			}
+			if err := s.checkSourceRule(ctx, previous.ID, entries); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Switching a line asks first, and so does removing a listener. A new line
 	// in tunnel mode is the act of adding it: it creates its listener without.
@@ -807,6 +818,9 @@ func (s *Service) makeTunnel(ctx context.Context, landing *domain.Node, line dom
 	name := domain.TunnelLineLabel(landing.DisplayName, firstText(line.Name, line.Address))
 	settings, err := newTunnelSettings(landing, name, port, "", "")
 	if err != nil {
+		return nil, err
+	}
+	if err := s.fitEntrySniffing(ctx, line.EntryPanelID, &settings.Spec); err != nil {
 		return nil, err
 	}
 	factor := line.EffectiveTrafficFactor()
@@ -1095,7 +1109,7 @@ func (s *Service) UpdateTunnelListener(ctx context.Context, landingID int64, lin
 	}
 	encoded, _ := json.Marshal(stream)
 	spec.StreamSettings = string(encoded)
-	return s.updateInboundConfigLockedNode(ctx, child, spec)
+	return s.updateInboundConfigLockedNode(ctx, child, spec, false)
 }
 
 // TunnelSyncDiff is one setting a re-copy from the landing changes.
@@ -1200,6 +1214,12 @@ func (s *Service) PreviewTunnelSync(ctx context.Context, landingID int64, lineID
 	if !ok {
 		return nil, fmt.Errorf("%w: the landing's protocol cannot be copied to an entry server (only a REALITY listener can): the listener keeps its own settings", domain.ErrValidation)
 	}
+	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
+		return nil, err
+	}
+	if err := s.checkTunnelSync(ctx, child, spec, flow); err != nil {
+		return nil, err
+	}
 	return diffTunnel(child, spec, flow), nil
 }
 
@@ -1293,6 +1313,12 @@ func (s *Service) SyncTunnelFromLanding(ctx context.Context, landingID int64, li
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the landing's protocol cannot be copied to an entry server (only a REALITY listener can): the listener keeps its own settings", domain.ErrValidation)
+	}
+	if err := s.fitEntrySniffing(ctx, child.PanelID, &spec); err != nil {
+		return nil, err
+	}
+	if err := s.checkTunnelSync(ctx, child, spec, flow); err != nil {
+		return nil, err
 	}
 	diffs := diffTunnel(child, spec, flow)
 	// The plan is a digest of the redacted diff: the confirmed request echoes it,

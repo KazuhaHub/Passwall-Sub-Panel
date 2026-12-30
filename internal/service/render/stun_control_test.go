@@ -78,10 +78,10 @@ func TestSTUNControlDefaultsToTheNodeWithOptOuts(t *testing.T) {
 			assertMemberStrings(t, g.Proxies, []string{"🚀 节点选择", "🎮 UDP控制", "DIRECT", "REJECT"})
 		}
 	}
-	if len(names) < 4 {
+	if len(names) < 5 {
 		t.Fatalf("groups = %v", names)
 	}
-	assertMemberStrings(t, names[:4], []string{"🚀 节点选择", "🎮 UDP控制", "⚡ QUIC控制", "📡 STUN控制"})
+	assertMemberStrings(t, names[:5], []string{"🚀 节点选择", "💬 Ai平台", "🎮 UDP控制", "⚡ QUIC控制", "📡 STUN控制"})
 
 	found := false
 	for _, selector := range buildSingBoxSelectorOutboundsWithMembers(rules, nil, nil, nil) {

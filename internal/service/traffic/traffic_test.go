@@ -1037,21 +1037,33 @@ func TestRecordAndEnforcePersistsRolloverBeforeDisablerCall(t *testing.T) {
 type fakeNodeTrafficRepo struct {
 	snapshots []*domain.NodeTrafficSnapshot
 	hourly    []domain.HourlyTraffic // rolled-up hourly deltas, source for NodeHistoryFor
+	// hourlyByNode is the same rows keyed by node, for the reads that tell nodes
+	// apart (a server's chart, the split chart). SumHourlyAllNodes counts both.
+	hourlyByNode map[int64][]domain.HourlyTraffic
 }
 
-func (r *fakeNodeTrafficRepo) ListHourlyByNode(ctx context.Context, nodeID int64, since, until time.Time) ([]domain.HourlyTraffic, error) {
-	out := []domain.HourlyTraffic{}
-	for _, h := range r.hourly {
-		if !h.BucketStart.Before(since.UTC()) && h.BucketStart.Before(until.UTC()) {
-			out = append(out, h)
+func (r *fakeNodeTrafficRepo) SumHourlyForNodes(ctx context.Context, nodeIDs []int64, since, until time.Time) ([]domain.HourlyTraffic, error) {
+	var rows []domain.HourlyTraffic
+	for _, id := range nodeIDs {
+		rows = append(rows, r.hourlyByNode[id]...)
+	}
+	return sumFakeHourly(rows, since, until), nil
+}
+
+func (r *fakeNodeTrafficRepo) SumTotalsByNode(ctx context.Context, since, until time.Time) (map[int64]int64, error) {
+	out := map[int64]int64{}
+	for id, rows := range r.hourlyByNode {
+		for _, h := range sumFakeHourly(rows, since, until) {
+			out[id] += h.TotalBytes
 		}
 	}
 	return out, nil
 }
 
-func (r *fakeNodeTrafficRepo) SumHourlyAllNodes(ctx context.Context, since, until time.Time) ([]domain.HourlyTraffic, error) {
+// sumFakeHourly is the fake's GROUP BY bucket_start ORDER BY bucket_start.
+func sumFakeHourly(rows []domain.HourlyTraffic, since, until time.Time) []domain.HourlyTraffic {
 	byBucket := map[time.Time]*domain.HourlyTraffic{}
-	for _, h := range r.hourly {
+	for _, h := range rows {
 		if h.BucketStart.Before(since.UTC()) || !h.BucketStart.Before(until.UTC()) {
 			continue
 		}
@@ -1068,7 +1080,26 @@ func (r *fakeNodeTrafficRepo) SumHourlyAllNodes(ctx context.Context, since, unti
 	for _, b := range byBucket {
 		out = append(out, *b)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].BucketStart.Before(out[j].BucketStart) })
+	return out
+}
+
+func (r *fakeNodeTrafficRepo) ListHourlyByNode(ctx context.Context, nodeID int64, since, until time.Time) ([]domain.HourlyTraffic, error) {
+	out := []domain.HourlyTraffic{}
+	for _, h := range r.hourly {
+		if !h.BucketStart.Before(since.UTC()) && h.BucketStart.Before(until.UTC()) {
+			out = append(out, h)
+		}
+	}
 	return out, nil
+}
+
+func (r *fakeNodeTrafficRepo) SumHourlyAllNodes(ctx context.Context, since, until time.Time) ([]domain.HourlyTraffic, error) {
+	rows := append([]domain.HourlyTraffic{}, r.hourly...)
+	for _, byNode := range r.hourlyByNode {
+		rows = append(rows, byNode...)
+	}
+	return sumFakeHourly(rows, since, until), nil
 }
 
 func (r *fakeNodeTrafficRepo) Insert(ctx context.Context, s *domain.NodeTrafficSnapshot) error {

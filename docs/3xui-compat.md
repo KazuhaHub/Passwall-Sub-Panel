@@ -9,7 +9,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 3X-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v4 stable（4.0.0–4.99.99）** | **3.4.2** | **3.12.0** | 当前 v4 适配器已在官方 3.12.0 / Xray 26.11.9 容器上实测；十项必需测试全过。**3.12.0 需要含停用读回修复的 PSP 构建**（见 2026-12-04 记录），旧构建对 3.12.0 的停用会被面板改回启用，直到下一次流量轮询才重新生效 |
+| **v4 stable（4.0.0–4.99.99）** | **3.4.2** | **3.13.0** | 当前 v4 适配器已在官方 3.13.0 / Xray 26.12.22 发布包上实测；十项必需测试全过。**3.12.0 起需要含停用读回修复的 PSP 构建**（见 2026-12-04 记录）；3.13.0 新增的保存校验错误由当前适配器直接判为不可重试（见 2026-12-26 记录） |
 | **v4.0.0-beta.9+** | **3.4.2** | **3.9.0** | 历史 beta 验证记录；不将当前 v4 源码的结果套用于旧二进制 |
 | **v4.0.0-beta.1–beta.8** | **3.4.2** | 3.7.0 | 历史二进制缺少 3X-UI 3.8.x 所需修复，不随远程清单误抬上限 |
 | **v3.9.3+** | **3.4.2** | **3.8.5** | V3 稳定维护线；补齐 Xray 26.9.8+ REALITY ML-KEM 订阅处理，并保留 3X-UI 3.8.x 的负数 `subSortIndex` |
@@ -26,7 +26,7 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 
 | PSP 版本 | 最低 S-UI | 已实测通过 | 备注 |
 |---|---|---|---|
-| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.6.11** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.6.11（2026-12-16 UTC，上游源码构建，linux/amd64）分别实机验证；未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
+| **v3.9.2–v3.x / v4.x** | 未发布 | V3 **1.6.7**；V4 **1.7.2** | V3 维护线 1.6.7（2026-11-03 UTC）、V4 当前源码 1.7.2（2026-12-29 UTC，官方发布包，linux/amd64；1.7.0、1.7.1 于 2026-12-26 同样实测通过）分别实机验证。**1.6.12 起需要含入站重新启用修复的 PSP 构建**（见 2026-12-26 记录）。未验证历史发布二进制、已有数据库升级或完整代理流量与配额执法。没有编译期 floor。 |
 
 > S-UI 侧没有 `min_sui`：上限验过了，但「支持到多旧」从来没有人确立过，而 `CheckSUI` 只对**显式发布过的** floor 报 too_old。
 
@@ -41,6 +41,82 @@ PSP 通过 `/panel/api/*` 对接 3X-UI 面板。本文档维护两件事：
 - 抬高 `max_tested_xui` / `max_tested_sui` 时，**同一个改动**里把 `.github/workflows/third-party.yml` 中 `third-party` 的 `PSP_LIVE_3XUI_IMAGE` / `PSP_LIVE_SUI_IMAGE` 默认镜像改成新上限的 `tag@sha256:digest`；CI 跑的就是评审过的上限，`deploy/test_workflow_test.mjs` 会拒绝两者不一致
 
 ## 历史兼容性事件
+
+### 2026-12-29 UTC / S-UI 1.7.2 → V4 已测上限 1.7.2
+
+[S-UI v1.7.2](https://github.com/alireza0/s-ui/releases/tag/v1.7.2)（tag 提交
+`1db53c34`，sing-box 1.14.12）相对 1.7.1 只有 5 个提交：恢复（导入）数据库时额外去掉
+Hysteria2 的文件型伪装，Clash 订阅跳过空的 `server_ports`，Hysteria2 realm 出站去掉
+`hop_interval_max`，以及 sing-box 和依赖升级。`/apiv2`、Token 中间件、Client/Inbound 模型和
+`service/inbounds.go`（1.6.12 起的最后一个用户离开即停用规则）都没有改动；PSP 不导入数据库、
+自行渲染订阅，所以这几处都碰不到 PSP。入站自动停用仍在，仍需要 2026-12-26 记录里的重新启用修复。
+
+用 origin/main `ecee2b41`（= v4.4.0-beta.3，S-UI 适配器自 #521 起未变）在官方 linux/amd64
+发布包（`sha256 409a84d6…`，与 SHA256SUMS 一致）的全新临时面板上，`third-party-sui-live`
+（`TestLive_SUISurface`、`TestLive_SUIReenablesEmptiedInbound`）通过。另用真实 PSP 和 sing-box
+客户端走了完整流程：连通、删光用户后面板停用、空入站不被重新打开、加入下一个用户后恢复并连通、
+管理员停用且仍有用户的入站不被打开都通过；用 v4.3.0 同款适配器（`c28a7bda`）跑同样流程，
+下一个用户连不上。PSP 节点页仍显示 PSP 自己存的启用状态，而不是面板侧的停用。
+
+官方 `ghcr.io/alireza0/s-ui:v1.7.1` 和 `v1.7.2` 镜像现已发布，所以上限从 1.7.0 直接提到 1.7.2，
+CI 固定到 `ghcr.io/alireza0/s-ui:v1.7.2`（`sha256:f3a49912…`）；镜像的层在评审主机上拉不下来，
+未在本地运行，由每周的 third-party 任务实跑。证据见
+[s-ui-1.7.2.json](compat/evidence/s-ui-1.7.2.json)。未验证历史发布二进制、已有数据库升级、
+完整代理流量或配额执法。
+
+### 2026-12-26 UTC / S-UI 1.6.12–1.7.1 → V4 已测上限 1.7.0（需要适配器修复）
+
+[S-UI v1.6.12](https://github.com/alireza0/s-ui/releases/tag/v1.6.12)（上游提交
+`a4480f5`）起，非 managed 的 Shadowsocks 2022（aes-128/aes-256，PSP 创建的都是）以及
+mixed、socks、http、snell 入站在最后一个用户被删除或移出后，面板会**停用该入站**
+（`service/inbounds.go` 的 `lostLastClient` / `opensWithoutUsers`）；同一版本起
+（`b4cc6e0`）编辑入站时不带 `enable` 会保留原值，所以之后再加用户也不会恢复。修复前
+PSP 把每个 S-UI 入站都报告为启用、从不重新启用，于是用户全部离开后再加入的新用户会被
+面板接受但连不上。
+
+**修复**（`internal/adapters/sui/inbound_reenable.go`）：读出入站真实的 `enable`；在添加、
+挂载、批量创建或更新客户端之后，如果这类入站处于停用状态，且被分配的客户端只有 PSP
+这次写入的那些，就把它重新启用。仍有其他客户端的入站不动——那是管理员有意关掉的。
+唯一无法区分的情形：管理员在入站**完全没有用户时**手动停用了它，之后又让 PSP 往里加
+用户；数据库里两者一模一样，PSP 会把它重新启用。mixed/socks/http/snell 只有单元测试覆盖：
+PSP 不创建也不导入这几类入站，PSP 的客户端写入到不了它们。
+
+新的必需测试 `TestLive_SUIReenablesEmptiedInbound`（两种 SS-2022 加密都测）：删最后一个
+用户→被停用、加新用户→恢复、移出→再次停用、挂回→恢复，再在仍有用户时手动停用并加用户
+→保持停用。它在 origin/main 的适配器上对 1.7.1 失败，加修复后在 1.7.0、1.7.1 上通过；在
+不会停用的 1.6.11 上也通过。`third-party-sui-live` 现在要求两项测试。
+
+1.7.0（`0ff57e83`，sing-box 1.14.10）把路由规则、DNS 服务器与 DNS 规则移到单独的表，保存
+带这些字段的 config 会被拒绝；PSP 从不保存 config 对象。1.7.1（`41263f71`，sing-box
+1.14.11）只新增规则的启用开关并更新依赖。两版都用官方 linux/amd64 发布包（已核对
+SHA256SUMS）在全新 SQLite 上直接运行。**上限停在 1.7.0**：官方
+`ghcr.io/alireza0/s-ui:v1.7.1` 镜像尚未发布，而 CI 镜像必须与上限一致；CI 固定到
+`ghcr.io/alireza0/s-ui:v1.7.0`（`sha256:4823fa3f…`），镜像发布后再把上限提到 1.7.1。证据见
+[s-ui-1.7.0.json](compat/evidence/s-ui-1.7.0.json) 与 [s-ui-1.7.1.json](compat/evidence/s-ui-1.7.1.json)。
+
+未验证：历史 PSP 二进制（不含此修复的构建不应搭配 1.6.12 及以上）、已有数据库升级（含
+1.7.0 的路由表迁移）、完整代理流量与配额执法；本地未运行官方容器。
+
+### 2026-12-26 UTC / 3X-UI 3.13.0 → v4 已测上限 3.13.0（错误分类修复）
+
+3X-UI [v3.13.0](https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.0)（tag 提交
+`522ad1e4`）内置 Xray-core 26.12.22。相对 3.12.0 的 443 个提交、1499 个文件里，PSP 调用的
+每条 `/panel/api` 路由与方法、Bearer 与 cookie+CSRF 认证都未变；`renewalReenables` 与 3.12.0
+完全相同，停用读回仍然需要，`TestLive_XUIDisableSurvivesQuotaSweep` 通过。
+
+**行为变化**：保存已启用的入站时严格校验 TLS 证书（PEM 解析、私钥匹配，旧入站也不豁免），
+并拒绝无效的 VLESS testseed、TUN guid/autoSystemWfpBlockLeak、WireGuard clientAllowedIPs 和
+不规范的 Shadowsocks+REALITY。这些报错原先不匹配任何"不可重试"标记，同步任务会重试到
+次数上限。**修复**：`isPermanentPanelMsg` 按每个校验器自己的前缀匹配，12 条单元用例逐字取自
+上游源码；在真实 3.13.0 面板上复现的无效 PEM 报错与其中一条完全一致。
+
+官方 linux/amd64 发布包（已核对 `.sha256`）直接运行，十项必需测试全过、fail2ban 两项 N/A。
+审阅环境连不上 api.github.com，`TestLive_XUISurface` 以 `PSP_LIVE_XUI_NO_GITHUB=1` 运行，
+面板更新查询这一步未测，CI 有网络会测到。CI 镜像固定到 `ghcr.io/mhsanaei/3x-ui:v3.13.0`
+（`sha256:d67f2c5e…`）。证据见 [3x-ui-3.13.0.json](compat/evidence/3x-ui-3.13.0.json)。
+
+未验证：本地未运行官方容器、历史 PSP 二进制、已有数据库升级（含启动时对已存出站/传输
+设置的改写）、完整代理流量。
 
 ### 2026-12-04 UTC / 3X-UI 3.12.0 → v4 已测上限 3.12.0（需要适配器修复）
 

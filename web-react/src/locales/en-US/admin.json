@@ -994,10 +994,34 @@
       "range": "Range",
       "granularity": "Granularity",
       "no_match": "No match",
-      "timezone_unknown": "Unknown time zone. Use a name such as Asia/Shanghai."
+      "timezone_unknown": "Unknown time zone. Use a name such as Asia/Shanghai.",
+      "all_servers": "All servers",
+      "search_server": "Search servers…",
+      "view": "View",
+      "view_total": "Total",
+      "view_split": "Split by node",
+      "view_split_server": "Split by server",
+      "split_line": "{{name}} (tunnel line)",
+      "split_other": "Other"
     },
     "scope_label": "View by",
-    "rank_limit": "Show"
+    "rank_limit": "Show",
+    "scope_server": "By server",
+    "node_own": "Direct and forwarded lines",
+    "node_line": "Tunnel line {{line}}",
+    "node_direct": "Direct and other lines",
+    "node_forward": "Forward line {{line}}",
+    "node_note": "Expand a node to see its lines. A tunnel line is counted separately and is part of the node's total. A forward line through a Passwall Node entry is measured on that entry (bytes on the wire, so slightly higher) and is a part of the node's own listener, not added to the total. Everything else on that listener is one row: direct use, external entries and CDN lines, which cannot be measured, and lines since removed.",
+    "server_note": "A server's traffic is what users sent through the listeners on it: a tunnel line counts on its entry server, a forwarded line on the landing server. A server that only forwards, or is only a tunnel's exit, shows none of the traffic passing through it.",
+    "server_forwarded_note": "What a server relayed for forward lines is under Forwarded, beside its own figures and not part of them.",
+    "server_table": {
+      "name": "Server",
+      "listeners": "Listeners",
+      "listeners_nodes": "Nodes: {{nodes}}",
+      "listeners_with_lines": "Nodes: {{nodes}} · tunnel lines: {{lines}}",
+      "forwarded": "Forwarded this month",
+      "forwarded_title": "Forward lines now: {{count}} · today {{today}}"
+    }
   },
   "templates": {
     "title": "Templates",
@@ -1251,6 +1275,8 @@
       "cdn_landing_unfit": "CDN line withheld: its node no longer suits a CDN",
       "cdn_line_client_tls": "CDN line withheld: client TLS is off",
       "source_guard_withheld": "Line withheld: its source cannot be checked",
+      "source_rule_spoofable": "Source rule can be got past: the client names its own address",
+      "source_set_file_failed": "Source rule files could not be restored (the rule is still in force)",
       "source_guard_refused": "Connection refused: unregistered source address",
       "tunnel_factor_stale": "Tunnel listener's traffic factor out of date",
       "routes_not_sent": "Routes not sent",
@@ -3092,6 +3118,7 @@
     },
     "edit_inbound": "Edit inbound config",
     "edit_inbound_dialog": {
+      "core_corrected": "This inbound has a setting that {{core}} refuses and this form has no field for. It is corrected here. Save to apply.",
       "title": "Edit inbound config",
       "load_failed": "Failed to load existing inbound: {{error}}",
       "unsupported": "This inbound protocol is not supported by the editor. Supported: VLESS, VMess, Trojan, Shadowsocks 2022, Hysteria2, AnyTLS, TUIC and Naive. Keep the original protocol and configuration; do not recreate the node to edit it.",
@@ -3146,6 +3173,7 @@
       "listen": "Listen (blank = all)",
       "port": "Port",
       "enable": "Enabled",
+      "core_refuses": "{{core}} on this server refuses this. Change it before saving.",
       "vless_flow": "VLESS Flow",
       "vless_network": "Transport (network)",
       "vless_security": "Transport security",
@@ -4964,7 +4992,8 @@
       "actions": "Actions",
       "type": "Type",
       "counts": "Nodes / lines",
-      "remark": "Remark"
+      "remark": "Remark",
+      "traffic": "Last 7 days"
     },
     "status": {
       "checking": "Checking",
@@ -5439,6 +5468,14 @@
       "open": "Open",
       "metrics": "CPU, memory, network and disk of the host, over time.",
       "diagnostics": "Run checks on the node from the panel and read the result."
+    },
+    "traffic": {
+      "title": "Traffic",
+      "today": "Today",
+      "month": "This month",
+      "lifetime": "All time",
+      "open": "Open in Traffic",
+      "spark_label": "Traffic over the last 7 days, {{total}} in total"
     }
   },
   "diagnostics": {
@@ -6582,6 +6619,9 @@
         "domains": "domains",
         "regexps": "regular expressions",
         "cidrs": "IP ranges",
+        "source_cidrs": "source IP ranges",
+        "country_ranges": "country IP ranges",
+        "countries": "countries",
         "bytes": "configuration size",
         "invalid": "invalid configuration",
         "entries": "entries"
@@ -6609,7 +6649,8 @@
         "rolling": "Applying: {{done}} of {{total}} nodes in effect",
         "applied_one": "The policy is in effect on {{count}} node",
         "applied_other": "The policy is in effect on {{count}} nodes",
-        "idle": "No policy is enabled yet"
+        "idle": "No policy is enabled yet",
+        "publish_refused_server": "The change was not applied: {{what}} {{used}} / {{limit}} on server {{server}} is over the quota; nodes keep the previous version"
       },
       "skip": {
         "prefix": "Not enforcing: ",
@@ -6800,7 +6841,8 @@
       "dest_source_rule_invalid": "The source rule is not valid",
       "dest_group_not_found": "That group does not exist",
       "dest_group_stale": "The state was changed by someone else and has been reloaded",
-      "dest_list_not_ready": "A list is not ready, so this cannot go on: it has not been downloaded, or the change would leave a group whose allowlist is on with a list that is not ready or empty. Put that group back to report only first."
+      "dest_list_not_ready": "A list is not ready, so this cannot go on: it has not been downloaded, or the change would leave a group whose allowlist is on with a list that is not ready or empty. Put that group back to report only first.",
+      "dest_policy_over_limit_server": "Server {{server}} is over the quota: {{what}} {{used}} / {{limit}}. A new version over the quota is not applied; nodes keep the previous one"
     },
     "node_state": {
       "applied": "In effect",
@@ -6841,7 +6883,10 @@
       "allowlist_groups": "Allowlist groups delivered: {{groups}}",
       "groups_dropped": "These groups were not delivered because an inbound's sniffing cannot read domains: {{groups}}. They do not apply on any inbound of this node.",
       "groups_separator": ", ",
-      "usage_refused": "The node refused the usage setting, so no usage is recorded"
+      "usage_refused": "The node refused the usage setting, so no usage is recorded",
+      "over_limit_unrestricted": "Until it fits, these inbounds have no source rule and accept every source: {{inbounds}}.",
+      "source_spoofable": "Source rules do not hold on these inbounds, where the client can name its own source: {{inbounds}}",
+      "source_cdn": "For connections through a CDN, source rules judge the address the CDN reports: {{inbounds}}"
     },
     "node_action": {
       "retry": "Apply again",
@@ -7275,6 +7320,17 @@
         "off": "This source rule is not applied.",
         "report": "Refuses no source and records the connections it would have refused; it is checked after every rule that is in force and changes no outcome.",
         "on": "Refuses connections from these countries or regions and these IP ranges; it is checked first, and exempt accounts cannot get around it."
+      },
+      "warn": {
+        "separator": ", ",
+        "spoofable": {
+          "summary": "The client can name its own source on: {{inbounds}}",
+          "detail": "These inbounds take the source address from a header or PROXY data the client can send (sing-box on any transport but plain TCP; Xray with a trusted X-Forwarded-For or an accepted PROXY header), so this rule can be got past there. The rule can still be saved."
+        },
+        "cdn": {
+          "summary": "For connections through a CDN, the rule judges the address the CDN reports: {{inbounds}}",
+          "detail": "These inbounds have a CDN line. The node sees the CDN, or the address the CDN passes on, and the rule judges that."
+        }
       }
     },
     "coverage": {
@@ -7341,12 +7397,16 @@
           "domains": "Domains",
           "regexps": "Regexps",
           "cidrs": "IP ranges",
+          "source_cidrs": "Source IP ranges",
+          "country_ranges": "Country ranges",
+          "countries": "Countries",
           "subjects": "Accounts",
           "bytes": "Config size"
         },
         "over_note": "A new version over the quota is not applied; nodes keep the previous one",
         "after_save": "Quota (after saving)",
-        "no_executor": "no node enforces right now"
+        "no_executor": "no node enforces right now",
+        "over_note_server": "Server {{server}} is over the quota. A new version over the quota is not applied; nodes keep the previous one"
       },
       "rail": {
         "steps_aria": "Match order",
@@ -7601,6 +7661,7 @@
         "would_deny": "Would be denied",
         "allowlist_deny": "Allowlist denied"
       },
+      "source_not_in_set": "none of the countries or ranges it names",
       "verdict": {
         "block": "Blocked at step {{step}} by \"{{name}}\" ({{entry}})",
         "allow": "Allowed at step {{step}} by \"{{name}}\"",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -298,10 +299,14 @@ func uniqueSorted(in []int64) []int64 {
 type BudgetItem struct {
 	Used  int `json:"used"`
 	Limit int `json:"limit"`
+	// Server names the server that is over this limit; only on an item over it,
+	// and only where the limit is one server's.
+	Server string `json:"server,omitempty"`
 }
 
 // Budget is how much of each limit the definitions use, measured the way the
-// publish measures them: on the upper bound that does not depend on the node.
+// publish measures them: on the upper bound of each server's policy, each figure
+// that of the server that uses the most of it.
 // Subjects is an estimate: the accounts of the groups a policy is scoped to,
 // plus the exemptions; the exact figure is per node and is judged there.
 type Budget struct {
@@ -310,17 +315,34 @@ type Budget struct {
 	Regexps     BudgetItem `json:"regexps"`
 	CIDRs       BudgetItem `json:"cidrs"`
 	SourceCIDRs BudgetItem `json:"source_cidrs"`
-	Subjects    BudgetItem `json:"subjects"`
-	Bytes       BudgetItem `json:"bytes"`
+	// Countries and CountryRanges are the country table of the nodes that take
+	// one; their source rules then count nothing towards SourceCIDRs for it.
+	Countries     BudgetItem `json:"countries"`
+	CountryRanges BudgetItem `json:"country_ranges"`
+	Subjects      BudgetItem `json:"subjects"`
+	Bytes         BudgetItem `json:"bytes"`
+	// judged is the definitions on each server, which a save is judged on
+	// (CheckBudget).
+	judged judgement
 }
 
 func budgetOf(u Usage) *Budget {
 	return &Budget{
-		Rules: BudgetItem{u.Rules, Limits.Rules}, Domains: BudgetItem{u.Domains, Limits.Domains},
-		Regexps: BudgetItem{u.Regexps, Limits.Regexps}, CIDRs: BudgetItem{u.CIDRs, Limits.CIDRs},
-		SourceCIDRs: BudgetItem{u.SourceCIDRs, Limits.SourceCIDRs}, Subjects: BudgetItem{u.Subjects, Limits.Subjects},
-		Bytes: BudgetItem{u.Bytes, Limits.Bytes},
+		Rules: BudgetItem{Used: u.Rules, Limit: Limits.Rules}, Domains: BudgetItem{Used: u.Domains, Limit: Limits.Domains},
+		Regexps: BudgetItem{Used: u.Regexps, Limit: Limits.Regexps}, CIDRs: BudgetItem{Used: u.CIDRs, Limit: Limits.CIDRs},
+		SourceCIDRs: BudgetItem{Used: u.SourceCIDRs, Limit: Limits.SourceCIDRs},
+		Countries:   BudgetItem{Used: u.Countries, Limit: Limits.Countries}, CountryRanges: BudgetItem{Used: u.CountryRanges, Limit: Limits.CountryRanges},
+		Subjects: BudgetItem{Used: u.Subjects, Limit: Limits.Subjects},
+		Bytes:    BudgetItem{Used: u.Bytes, Limit: Limits.Bytes},
 	}
+}
+
+// item is the budget's figure for a limit's kind, nil for one it does not show.
+func (b *Budget) item(kind string) *BudgetItem {
+	return map[string]*BudgetItem{
+		"rules": &b.Rules, "domains": &b.Domains, "regexps": &b.Regexps, "cidrs": &b.CIDRs, "source_cidrs": &b.SourceCIDRs,
+		"countries": &b.Countries, "country_ranges": &b.CountryRanges, "subjects": &b.Subjects, "bytes": &b.Bytes,
+	}[kind]
 }
 
 // budgetTTL bounds how stale the cached budget of the stored definitions can
@@ -385,15 +407,24 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 	if err != nil {
 		return nil, err
 	}
+	views, err := a.Service.serverViews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	judged := judge(b, views)
+	servers := judged.usage
+	// Each figure is that of the server that uses the most of it.
 	var usage Usage
-	if p := b.assemble(nodeView{bound: true}); p != nil {
-		usage = usageOf(p)
+	for _, u := range servers {
+		usage = usage.busiest(u)
 	}
 	usage.Subjects = len(doc.Exempt)
+	subjectsPanel := sharedServer
 	// The allowlist groups: each member once per rule the group has on a node
 	// (the upper bound has no roster, so its synthetic subjects are not counted).
 	groupRules := map[int64]int{}
-	if p := b.assemble(nodeView{bound: true}); p != nil {
+	// Source rules carry no subjects, so no server's are needed here.
+	if p := b.assemble(nodeView{bound: true, nodeIDs: map[int64]bool{}}); p != nil {
 		for _, r := range p.Rules {
 			if kind, gid, ok := ruleOrigin(r.ID); ok && kind == 'g' {
 				groupRules[gid]++
@@ -439,12 +470,38 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 			}
 		}
 		busiest := flat
-		for _, n := range perPanel {
-			busiest = max(busiest, n)
+		for _, panel := range slices.Sorted(maps.Keys(perPanel)) {
+			if perPanel[panel] > busiest {
+				busiest, subjectsPanel = perPanel[panel], panel
+			}
 		}
 		usage.Subjects += busiest
 	}
 	out := budgetOf(usage)
+	shared := servers[sharedServer]
+	shared.Subjects = usage.Subjects
+	servers[sharedServer] = shared
+	out.judged = judged
+	// Name the server behind a figure that is over.
+	for _, f := range usage.figures() {
+		item := out.item(f.kind)
+		if item == nil || item.Used <= item.Limit {
+			continue
+		}
+		panel := subjectsPanel
+		if f.kind != "subjects" {
+			panel = sharedServer
+			most := -1
+			for _, p := range slices.Sorted(maps.Keys(servers)) {
+				for _, g := range servers[p].figures() {
+					if g.kind == f.kind && g.used > most {
+						panel, most = p, g.used
+					}
+				}
+			}
+		}
+		item.Server = a.Service.serverName(ctx, panel)
+	}
 	if cacheable {
 		a.budgetMu.Lock()
 		a.budgetCache, a.budgetGen, a.budgetAt = out, defs.Generation, a.Now()
@@ -455,31 +512,54 @@ func (a *Admin) budget(ctx context.Context, hypo *domain.DestPolicy, gh GroupHyp
 
 // CheckBudget refuses a save that would put the definitions over a limit that
 // the publish would refuse anyway (dest_policy_over_limit, with which limit,
-// how much, against what). A publish refusal then only arises when several
-// individually legal writes add up.
+// how much, against what, and on which server). A publish refusal then only
+// arises when several individually legal writes add up.
 func (a *Admin) CheckBudget(ctx context.Context, hypo *domain.DestPolicy) error {
 	b, err := a.Budget(ctx, hypo)
 	if err != nil {
 		return err
 	}
-	return b.over()
+	return a.refuseWorse(ctx, b)
 }
 
-// over is the first limit the budget passes, as the API answers it.
-func (b *Budget) over() error {
-	for _, c := range []struct {
-		kind string
-		item BudgetItem
-	}{
-		{"rules", b.Rules}, {"domains", b.Domains}, {"regexps", b.Regexps}, {"cidrs", b.CIDRs},
-		{"source_cidrs", b.SourceCIDRs}, {"subjects", b.Subjects}, {"bytes", b.Bytes},
-	} {
-		if c.item.Used > c.item.Limit {
-			return &ValidationError{Code: CodePolicyOverLimit, Field: c.kind, Kind: c.kind, Used: c.item.Used, Limit: c.item.Limit,
-				Msg: fmt.Sprintf("the policy would use %d %s of %d allowed", c.item.Used, c.kind, c.item.Limit)}
-		}
+// refuseWorse refuses a save only for what it adds, as the publish does
+// (judgement.refusedAfter). Added is measured against the stored definitions;
+// a source rule the published generation already enforces is not new either.
+func (a *Admin) refuseWorse(ctx context.Context, b *Budget) error {
+	over := false
+	for _, u := range b.judged.usage {
+		over = over || u.over() != nil
 	}
-	return nil
+	if !over {
+		return nil
+	}
+	stored, err := a.Budget(ctx, nil)
+	if err != nil {
+		return err
+	}
+	var published []judgement
+	st, err := a.Service.state.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if st.PublishedGeneration > 0 {
+		cb, err := a.Service.baseFor(ctx, st.PublishedGeneration)
+		if err != nil {
+			return err
+		}
+		// Only its enforced source rules are read, so it is not measured.
+		published = append(published, judgement{base: cb.base, views: b.judged.views})
+	}
+	panel, refused := b.judged.refusedAfter(stored.judged, published...)
+	if refused == nil {
+		return nil
+	}
+	server := a.Service.serverName(ctx, panel)
+	if item := b.item(refused.Kind); refused.Kind == "subjects" && item != nil {
+		server = item.Server
+	}
+	return &ValidationError{Code: CodePolicyOverLimit, Field: refused.Kind, Kind: refused.Kind, Used: refused.Used, Limit: refused.Limit, Server: server,
+		Msg: fmt.Sprintf("the policy%s would use %d %s of %d allowed", ofServer(server), refused.Used, refused.Kind, refused.Limit)}
 }
 
 // ---- exemptions and source rules ----
@@ -552,8 +632,8 @@ func (a *Admin) PrepareSourceRule(ctx context.Context, nodeID int64, in SourceRu
 		return nil, &ValidationError{Code: CodeSourceRuleInvalid, Field: "cidrs", Msg: "too many prefixes"}
 	}
 	if mode == domain.DestSourceAllow && in.State != domain.DestStateOff {
-		_, note, err := a.Service.deniedSources(ctx, mode, countries, cidrs)
-		switch {
+		set, err := a.Service.deniedSources(ctx, mode, countries, cidrs)
+		switch note := set.note; {
 		case err != nil:
 			return nil, err
 		case note == noteGeoIPUnavailable:
@@ -577,7 +657,7 @@ func (a *Admin) CheckSourceRuleBudget(ctx context.Context, rule *domain.DestSour
 	if err != nil {
 		return err
 	}
-	return b.over()
+	return a.refuseWorse(ctx, b)
 }
 
 // ---- the test tool ----
@@ -718,6 +798,13 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 			for _, n := range snap.Nodes {
 				if n != nil {
 					view.nodeIDs[n.ID] = true
+					// A tunnel listener is judged by its landing's source rule.
+					if n.IsTunnelChild() {
+						if view.parents == nil {
+							view.parents = map[int64]int64{}
+						}
+						view.parents[n.ID] = n.ParentNodeID
+					}
 					snapNodes = append(snapNodes, n)
 				}
 			}
@@ -737,6 +824,7 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 				res.Nodes = append(res.Nodes, TestNode{PanelID: panelID, Name: p.Name, State: "published"})
 			}
 		}
+		view.countries = panelID != 0 && a.takesCountries(ctx, panelID)
 		policy = cb.base.assemble(view)
 		if len(snapNodes) > 0 {
 			// What this node is actually sent: the rules that need the sniffer run
@@ -795,6 +883,21 @@ func (a *Admin) Test(ctx context.Context, in TestInput) (*TestResult, error) {
 	return res, nil
 }
 
+// takesCountries reports whether the panel's node declared the country table
+// in its last report, which decides the form its source rules are sent in.
+func (a *Admin) takesCountries(ctx context.Context, panelID int64) bool {
+	if a.Agents == nil {
+		return false
+	}
+	agents, err := a.Agents.List(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(agents, func(ag *domain.NodeAgent) bool {
+		return ag.PanelID == panelID && slices.Contains(ag.ObservedCapabilities, protocol.CapabilitySourceCountries)
+	})
+}
+
 // GroupHypo is an allowlist group as it would be after a save: its state and
 // lists, and the lists that do not exist yet (a new group's own), under ids the
 // store has not assigned.
@@ -810,7 +913,7 @@ func (a *Admin) CheckGroupBudget(ctx context.Context, h GroupHypo) error {
 	if err != nil {
 		return err
 	}
-	return b.over()
+	return a.refuseWorse(ctx, b)
 }
 
 // groupName is an allowlist group's name for a trace ("" when it cannot be read:
