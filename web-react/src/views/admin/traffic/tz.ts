@@ -5,7 +5,13 @@
 const COMMON_CHART_TIMEZONES: string[] = (() => {
   try {
     const fn = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf
-    if (typeof fn === 'function') return fn('timeZone')
+    if (typeof fn === 'function') {
+      // Engines list one name per zone, often the old one, and some leave out plain UTC. Add the current names of
+      // the zones most likely to be looked up; it is not every renamed zone.
+      const zones = fn('timeZone')
+      const current = ['UTC', 'Asia/Ho_Chi_Minh', 'Asia/Kathmandu', 'Asia/Kolkata', 'Asia/Yangon', 'Europe/Kyiv']
+      return [...current.filter(z => !zones.includes(z) && isKnownTz(z)), ...zones]
+    }
   } catch { /* fall through */ }
   return [
     'UTC', 'America/Los_Angeles', 'America/Denver', 'America/Chicago',
