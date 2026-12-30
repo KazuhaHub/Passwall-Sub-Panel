@@ -534,6 +534,9 @@ func settingDescriptors(s *ports.UISettings) []settingDescriptor {
 		intField("dest", "policy_apply_min_seconds", &s.DestPolicyApplyMinSeconds),
 		intField("dest", "list_refresh_hours", &s.DestListRefreshHours),
 		strField("dest", "rules_update_mode", &s.DestRulesUpdateMode),
+		// ruleset --- the official rule set's online update. Owned by
+		// /api/admin/rules/official/mode. "" is "never configured" = manual.
+		strField("ruleset", "update_mode", &s.RuleSetUpdateMode),
 		// The retention keys are NOT given Load's key-presence default either:
 		// 0 is the shipped default (30 / 7 days) and never "keep for ever"
 		// (ports.AccessControlEffectiveOf), the same rule as

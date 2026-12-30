@@ -665,6 +665,9 @@ func (h *AdminSettingsHandler) Put(c *gin.Context) {
 	// The link-probe keys (transit_probe_*) have their own endpoint the same
 	// way (PUT /transit/probe-settings): written back exactly as loaded.
 	s.SetTransitProbeSettings(prev.TransitProbeSettings())
+	// The official rule set's update mode has its own endpoint too
+	// (PUT /rules/official/mode) and is not shown here: kept as stored.
+	s.RuleSetUpdateMode = prev.RuleSetUpdateMode
 	s.SourceGuardCloudflareFetchOff = prev.SourceGuardCloudflareFetchOff
 	if req.CloudflareIPsAutoFetch != nil {
 		s.SourceGuardCloudflareFetchOff = !*req.CloudflareIPsAutoFetch

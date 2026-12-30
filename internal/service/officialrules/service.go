@@ -32,12 +32,22 @@ import (
 	"sync"
 	"time"
 
+	applog "github.com/KazuhaHub/passwall-sub-panel/internal/pkg/log"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/pkg/safehttp"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/seed"
 )
 
 // DefaultIndexURL is the index of the latest release in the rules repository.
 const DefaultIndexURL = "https://raw.githubusercontent.com/KazuhaHub/Passwall-Rules/release/v1/index.json"
+
+// The values of the ruleset_update_mode setting.
+const (
+	// ModeManual shows a newer release and waits for an administrator.
+	ModeManual = "manual"
+	// ModeAuto fetches, verifies and applies a newer release in the
+	// background.
+	ModeAuto = "auto"
+)
 
 // PassiveCheckInterval is how long a successful check answers the checks
 // nobody asked for (an administrator opening the page). The rules repository
@@ -72,7 +82,11 @@ type Config struct {
 	// update cannot land inside a save from the editor. Runs fn directly
 	// when nil.
 	Exclusive func(fn func())
-	Now       func() time.Time
+	// AutoUpdate reports whether releases are taken without anybody asking
+	// (the ruleset_update_mode setting). Read at every tick, so the setting
+	// takes effect without a restart. Never when nil.
+	AutoUpdate func(ctx context.Context) bool
+	Now        func() time.Time
 }
 
 // Release is a release as its index describes it.
@@ -99,6 +113,15 @@ type Status struct {
 	LastErrorAt *time.Time
 	// UpdateAvailable: the installed rules are official and older than Latest.
 	UpdateAvailable bool
+	// AutoSkipped is set while the latest release is one the automatic update
+	// tried and could not take; it says why. A person can still try it.
+	AutoSkipped *Skipped
+}
+
+// Skipped is a release the automatic update does not try again.
+type Skipped struct {
+	Serial int    `json:"serial"`
+	Reason string `json:"reason"`
 }
 
 // UpdateResult is what an update did, or would do.
@@ -112,6 +135,7 @@ type state struct {
 	CheckedAt   *time.Time `json:"checked_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
 	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
+	AutoSkipped *Skipped   `json:"auto_skipped,omitempty"`
 }
 
 // Service is safe for concurrent use; checks and updates run one at a time.
@@ -184,6 +208,9 @@ func (s *Service) status(st state) Status {
 		LastErrorAt:    st.LastErrorAt,
 	}
 	out.UpdateAvailable = out.Installed.Official && st.Latest != nil && st.Latest.Serial > out.Installed.Serial
+	if out.UpdateAvailable && st.AutoSkipped != nil && st.AutoSkipped.Serial == st.Latest.Serial {
+		out.AutoSkipped = st.AutoSkipped
+	}
 	return out
 }
 
@@ -195,17 +222,22 @@ func (s *Service) Check(ctx context.Context, passive bool) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.load()
-	if passive {
-		now := s.cfg.Now()
-		if st.LastErrorAt != nil && now.Sub(*st.LastErrorAt) < PassiveRetryInterval {
-			return s.status(st), nil // the failure is on the status
-		}
-		if st.LastError == "" && st.CheckedAt != nil && now.Sub(*st.CheckedAt) < PassiveCheckInterval {
-			return s.status(st), nil
-		}
+	if passive && s.answered(st) {
+		return s.status(st), nil
 	}
 	st, err := s.check(ctx, st)
 	return s.status(st), err
+}
+
+// answered reports whether a check nobody asked for is answered by what is
+// already known: a recent success, or a recent failure (which is on the
+// status).
+func (s *Service) answered(st state) bool {
+	now := s.cfg.Now()
+	if st.LastErrorAt != nil && now.Sub(*st.LastErrorAt) < PassiveRetryInterval {
+		return true
+	}
+	return st.LastError == "" && st.CheckedAt != nil && now.Sub(*st.CheckedAt) < PassiveCheckInterval
 }
 
 func (s *Service) check(ctx context.Context, st state) (state, error) {
@@ -250,13 +282,18 @@ func (s *Service) Update(ctx context.Context, dryRun bool) (UpdateResult, error)
 	if err != nil {
 		return UpdateResult{Status: s.status(st)}, err
 	}
+	result, st, err := s.take(ctx, st, dryRun)
+	return UpdateResult{OfficialRulesResult: result, Status: s.status(st)}, err
+}
+
+// take fetches the latest release and hands it to seed.ApplyOfficialRules.
+func (s *Service) take(ctx context.Context, st state, dryRun bool) (seed.OfficialRulesResult, state, error) {
 	body, err := s.fetchRelease(ctx, st.Latest)
 	if err != nil {
 		// The index named a release that is not there, or not what it says:
 		// it is not the latest release of anything.
 		st.Latest = nil
-		st = s.failed(ctx, st, err)
-		return UpdateResult{Status: s.status(st)}, err
+		return seed.OfficialRulesResult{}, s.failed(ctx, st, err), err
 	}
 	var result seed.OfficialRulesResult
 	apply := func() { result, err = seed.ApplyOfficialRules(s.cfg.ConfigDir, body, dryRun) }
@@ -266,13 +303,69 @@ func (s *Service) Update(ctx context.Context, dryRun bool) (UpdateResult, error)
 		s.cfg.Exclusive(apply)
 	}
 	if err != nil {
-		st = s.failed(ctx, st, err)
-		return UpdateResult{Status: s.status(st)}, err
+		return result, s.failed(ctx, st, err), err
 	}
-	if result.Written && s.cfg.Invalidate != nil {
-		s.cfg.Invalidate()
+	if result.Written {
+		if st.AutoSkipped != nil {
+			st.AutoSkipped = nil
+			s.save(st)
+		}
+		if s.cfg.Invalidate != nil {
+			s.cfg.Invalidate()
+		}
 	}
-	return UpdateResult{OfficialRulesResult: result, Status: s.status(st)}, nil
+	return result, st, nil
+}
+
+// AutoTick is one pass of the background loop. In automatic mode it looks
+// for a newer release as often as a passive check would, and takes it when
+// the installed rules are still official.
+//
+// A release that could not be taken (it would lose group settings, the file
+// cannot be written) is not tried again: the refusal is about that release
+// and this installation, and repeating it every tick would only repeat the
+// log line. The reason stays on the status until a later release comes; a
+// person can still try. Edited rules are never replaced, so for them nobody
+// is asked at all.
+func (s *Service) AutoTick(ctx context.Context) {
+	if s.cfg.AutoUpdate == nil || !s.cfg.AutoUpdate(ctx) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	installed := seed.InspectOfficialRules(s.cfg.ConfigDir)
+	if !installed.Official {
+		return
+	}
+	st := s.load()
+	if !s.answered(st) {
+		var err error
+		if st, err = s.check(ctx, st); err != nil {
+			return // on the status
+		}
+	}
+	if st.Latest == nil || st.Latest.Serial <= installed.Serial {
+		return
+	}
+	if st.AutoSkipped != nil && st.AutoSkipped.Serial == st.Latest.Serial {
+		return
+	}
+	serial := st.Latest.Serial
+	result, st, err := s.take(ctx, st, false)
+	switch {
+	case err != nil:
+		applog.Warn("official rules: automatic update failed", "serial", serial, "err", err)
+	case result.Written:
+		applog.Info("official rules: updated automatically", "from", result.From, "to", result.To)
+	default:
+		reason := result.Detail
+		if reason == "" {
+			reason = string(result.Outcome)
+		}
+		st.AutoSkipped = &Skipped{Serial: serial, Reason: reason}
+		s.save(st)
+		applog.Warn("official rules: automatic update not applied", "serial", serial, "reason", reason)
+	}
 }
 
 func (s *Service) fetchIndex(ctx context.Context) (*Release, error) {

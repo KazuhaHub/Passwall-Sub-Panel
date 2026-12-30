@@ -394,3 +394,113 @@ func TestEditedRulesAreReportedAndLeftAlone(t *testing.T) {
 		t.Fatalf("update = %+v, %v", got, err)
 	}
 }
+
+func (f *fixture) auto(t *testing.T, on *bool) *Service {
+	t.Helper()
+	return New(Config{
+		ConfigDir: f.configDir, DataDir: f.dataDir,
+		IndexURL: f.origin.server.URL + "/v1/index.json", Client: f.origin.server.Client(),
+		Invalidate: func() { f.invalidated++ }, Now: func() time.Time { return f.now },
+		AutoUpdate: func(context.Context) bool { return *on },
+	})
+}
+
+func TestAutoTickTakesANewerReleaseOnlyInAutoMode(t *testing.T) {
+	f := newFixture(t)
+	on := false
+	s := f.auto(t, &on)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+
+	s.AutoTick(context.Background())
+	if f.origin.fetches.Load() != 0 || strings.Contains(f.installedContent(t), "added.example") {
+		t.Fatal("manual mode asked the origin or changed the rules")
+	}
+	on = true
+	s.AutoTick(context.Background())
+	if !strings.Contains(f.installedContent(t), "added.example") || f.invalidated != 1 {
+		t.Fatalf("auto mode did not take the release (invalidated %d)", f.invalidated)
+	}
+	if st := s.Status(); st.Installed.Serial != serial || st.UpdateAvailable || st.AutoSkipped != nil {
+		t.Fatalf("status = %+v", st)
+	}
+	// The next ticks inside the check interval ask nobody.
+	before := f.origin.fetches.Load()
+	s.AutoTick(context.Background())
+	if f.origin.fetches.Load() != before {
+		t.Fatal("a tick inside the interval asked the origin")
+	}
+}
+
+func TestAutoTickLeavesEditedRulesAloneWithoutAsking(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.configDir, "rulesets", "default-rules.yaml")
+	raw, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), "content: |\n", "content: |\n  - DOMAIN,mine.example,DIRECT\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	s := f.auto(t, &on)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+	s.AutoTick(context.Background())
+	if f.origin.fetches.Load() != 0 || f.invalidated != 0 {
+		t.Fatal("auto mode asked the origin for rules it will never replace")
+	}
+}
+
+// A release that cannot be taken here (it would orphan group settings) is not
+// tried again tick after tick; the reason is on the status until a later
+// release comes, and a person can still try it.
+func TestAutoTickDoesNotRetryAReleaseThatWasRefused(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.configDir, "rulesets", "default-rules.yaml")
+	raw, _ := os.ReadFile(path)
+	orphan := strings.Replace(string(raw), "\ncontent: |\n", "\nproxy_group_members:\n  \"🗑 不存在 Gone\":\n    - kind: builtin\n      value: DIRECT\ncontent: |\n", 1)
+	if orphan == string(raw) {
+		t.Fatal("fixture: no content block")
+	}
+	if err := os.WriteFile(path, []byte(orphan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	s := f.auto(t, &on)
+	serial := seed.EmbeddedOfficialRulesSerial() + 1
+	f.origin.publish(serial, release(t, serial, added), nil)
+
+	s.AutoTick(context.Background())
+	st := s.Status()
+	if st.AutoSkipped == nil || st.AutoSkipped.Serial != serial || !strings.Contains(st.AutoSkipped.Reason, "🗑 不存在 Gone") || !st.UpdateAvailable {
+		t.Fatalf("status = %+v", st)
+	}
+	f.now = f.now.Add(PassiveCheckInterval + time.Minute)
+	before := f.origin.fetches.Load()
+	s.AutoTick(context.Background())
+	// The index is asked again (a later release may be out); the refused
+	// release's file is not fetched and applied again.
+	if got := f.origin.fetches.Load() - before; got != 1 {
+		t.Fatalf("the tick after a refusal made %d fetches, want the index only", got)
+	}
+
+	// A later release is a new question.
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.origin.publish(serial+1, release(t, serial+1, added), nil)
+	f.now = f.now.Add(PassiveCheckInterval + time.Minute)
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.Installed.Serial != serial+1 || st.AutoSkipped != nil {
+		t.Fatalf("status after a later release = %+v", st)
+	}
+}
+
+func TestAutoTickSurvivesAnUnreachableOrigin(t *testing.T) {
+	f := newFixture(t)
+	on := true
+	s := f.auto(t, &on)
+	f.origin.down.Store(true)
+	s.AutoTick(context.Background())
+	if st := s.Status(); st.LastError == "" || st.AutoSkipped != nil {
+		t.Fatalf("status = %+v", st)
+	}
+}

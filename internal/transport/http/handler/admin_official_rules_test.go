@@ -1,14 +1,17 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/KazuhaHub/passwall-sub-panel/internal/ports"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/seed"
 	"github.com/KazuhaHub/passwall-sub-panel/internal/service/officialrules"
 	"github.com/gin-gonic/gin"
@@ -34,8 +37,9 @@ func (f *fakeOfficialRules) Update(_ context.Context, dryRun bool) (officialrule
 
 func officialRulesRouter(f *fakeOfficialRules) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	h := NewAdminOfficialRulesHandler(f)
+	h := NewAdminOfficialRulesHandler(f, officialRulesSettings)
 	r := gin.New()
+	r.PUT("/mode", h.SetMode)
 	r.GET("/status", h.Status)
 	r.POST("/check", h.Check)
 	r.GET("/preview", h.Preview)
@@ -75,6 +79,8 @@ func TestOfficialRulesStatusShape(t *testing.T) {
 		"checked_at":       "2027-01-02T03:04:05Z",
 		"update_available": true,
 		"last_error":       "",
+		"mode":             "manual",
+		"auto_skipped":     nil,
 	}
 	got, _ := json.Marshal(out)
 	exp, _ := json.Marshal(want)
@@ -119,5 +125,86 @@ func TestOfficialRulesPreviewAndUpdate(t *testing.T) {
 	f.err = errors.New("release 9 hashes to x")
 	if code, out = callOfficialRules(t, r, http.MethodPost, "/update"); code != http.StatusBadGateway || out["error"] != "release 9 hashes to x" {
 		t.Fatalf("failed update = %d %v", code, out)
+	}
+}
+
+// officialRulesSettings is the settings record the handler reads the mode
+// from and writes it to.
+var officialRulesSettings = &officialRulesSettingsRepo{}
+
+type officialRulesSettingsRepo struct {
+	saved ports.UISettings
+	saves int
+}
+
+func (r *officialRulesSettingsRepo) Load(_ context.Context, defaults ports.UISettings) (ports.UISettings, error) {
+	out := defaults
+	out.RuleSetUpdateMode = r.saved.RuleSetUpdateMode
+	out.SiteTitle = "kept"
+	return out, nil
+}
+
+func (r *officialRulesSettingsRepo) Save(_ context.Context, s ports.UISettings) error {
+	r.saved, r.saves = s, r.saves+1
+	return nil
+}
+
+func TestOfficialRulesModeIsStoredAndShown(t *testing.T) {
+	*officialRulesSettings = officialRulesSettingsRepo{}
+	f := &fakeOfficialRules{status: officialrules.Status{AutoSkipped: &officialrules.Skipped{Serial: 9, Reason: "it keeps members"}}}
+	r := officialRulesRouter(f)
+	put := func(body string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, "/mode", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	code, out := put(`{"mode":"auto"}`)
+	if code != http.StatusOK || out["mode"] != "auto" || officialRulesSettings.saved.RuleSetUpdateMode != "auto" {
+		t.Fatalf("set auto = %d %v, saved %q", code, out, officialRulesSettings.saved.RuleSetUpdateMode)
+	}
+	// The save writes the whole record: nothing else of it may be lost.
+	if officialRulesSettings.saved.SiteTitle != "kept" {
+		t.Fatal("setting the mode dropped other settings")
+	}
+	if _, out = callOfficialRules(t, r, http.MethodGet, "/status"); out["mode"] != "auto" {
+		t.Fatalf("status = %v", out)
+	}
+	if skipped, _ := out["auto_skipped"].(map[string]any); skipped["serial"] != float64(9) || skipped["reason"] != "it keeps members" {
+		t.Fatalf("auto_skipped = %v", out["auto_skipped"])
+	}
+	if code, _ = put(`{"mode":"sometimes"}`); code != http.StatusBadRequest || officialRulesSettings.saves != 1 {
+		t.Fatalf("an unknown mode = %d after %d saves", code, officialRulesSettings.saves)
+	}
+	if code, out = put(`{"mode":"manual"}`); code != http.StatusOK || out["mode"] != "manual" || officialRulesSettings.saved.RuleSetUpdateMode != "manual" {
+		t.Fatalf("set manual = %d %v", code, out)
+	}
+}
+
+// The system settings page writes the whole record and does not show this
+// key: a save there must not turn automatic updates off.
+func TestSettingsPut_PreservesTheRuleSetUpdateMode(t *testing.T) {
+	stored := storedEverywhere()
+	stored.RuleSetUpdateMode = "auto"
+	repo := &policySettingsRepo{settings: stored}
+	body := sentDestOtherThan(stored.AccessControlSettings())
+	body["login_mode"] = "local_only"
+	body["site_title"] = "after"
+	payload, _ := json.Marshal(body)
+	rec := requestRiskPolicy(destSettingsRouter(repo), http.MethodPut, "/api/admin/settings/ui", string(payload))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settings PUT = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got, _, _ := repo.snapshot(); got.SiteTitle != "after" || got.RuleSetUpdateMode != "auto" {
+		t.Fatalf("site_title %q, ruleset_update_mode %q", got.SiteTitle, got.RuleSetUpdateMode)
+	}
+}
+
+func TestSettingsDTOCarriesNoRuleSetField(t *testing.T) {
+	if got := jsonTagsWithPrefix(reflect.TypeOf(settingsDTO{}), "ruleset_"); len(got) != 0 {
+		t.Errorf("the system settings DTO carries %v: they belong to /rules/official/mode", got)
 	}
 }
