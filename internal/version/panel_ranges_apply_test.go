@@ -187,7 +187,7 @@ func TestTheShippedDocumentsYieldTheReviewedCeilings(t *testing.T) {
 		apply   func([]byte, time.Time) error
 		wantMax string
 	}{
-		{name: "3x-ui", apply: applyXUICompatDocument, wantMax: "3.13.0"},
+		{name: "3x-ui", apply: applyXUICompatDocument, wantMax: "3.13.5"},
 		{name: "sui", apply: applySUICompatDocument, wantMax: "1.7.2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
