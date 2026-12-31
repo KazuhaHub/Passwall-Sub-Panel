@@ -6,6 +6,7 @@ import { pushSnack } from '@/components/feedback/toasts'
 import { serverKeys } from '@/query/keys'
 import { useQueryScope } from '@/query/useQueryScope'
 import { allSettledLimited } from '@/utils/promises'
+import { typeLabel } from './serverModel'
 
 export type ProbeStatus = 'unknown' | 'checking' | 'ok' | 'fail' | 'unconfigured'
 
@@ -89,7 +90,7 @@ export function useServerProbes(items: Server[], mutateItems: (updater: (prev: S
             ip_limit_enforcement: r.ip_limit_enforcement ?? it.ip_limit_enforcement,
           } : it))
         }
-        if (notify) pushSnack(t('admin:servers.toast.test_ok', { count: r.inbound_count ?? 0 }), 'success')
+        if (notify) pushSnack(t('admin:servers.toast.test_ok', { type: typeLabel(s), count: r.inbound_count ?? 0 }), 'success')
       } else {
         remember(s.id, { status: 'fail', error: r.error ?? 'unknown' })
         if (notify) pushSnack(r.error ?? 'unknown', 'error')
