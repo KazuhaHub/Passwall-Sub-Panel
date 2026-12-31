@@ -244,7 +244,7 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if err := fetchAndApplyAll(context.Background(), sources); err != nil {
 		t.Fatal(err)
 	}
-	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.13.0" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.7.2" {
+	if ActiveMinXUI() != MinXUI || ActiveMaxTestedXUI() != "3.13.5" || ActiveMinSUI() != "" || ActiveMaxTestedSUI() != "1.7.2" {
 		t.Fatal("runtime did not apply the V4 XUI/SUI bounds")
 	}
 	if a, ok := LookupXUIAdvisory("v3.7.0"); !ok || a.AffectsXray || a.Text == "" {
@@ -268,13 +268,16 @@ func TestCompatV4FetchAppliesPublishedShape(t *testing.T) {
 	if a, ok := LookupXUIAdvisory("v3.13.0"); !ok || !a.AffectsXray || a.Severity != "warning" || a.Text == "" {
 		t.Fatal("runtime lost the XUI 3.13.0 core upgrade and save-validation warning")
 	}
-	for _, v := range []string{"3.11.0", "3.12.0", "3.13.0"} {
+	for _, v := range []string{"3.11.0", "3.12.0", "3.13.0", "3.13.5"} {
 		if got := CheckXUI(v); got != CompatSupported {
 			t.Fatalf("reviewed 3X-UI %s status=%v, want supported", v, got)
 		}
 	}
-	if got := CheckXUI("3.13.1"); got != CompatUntested {
-		t.Fatalf("unreviewed 3X-UI 3.13.1 status=%v, want untested", got)
+	if a, ok := LookupXUIAdvisory("v3.13.5"); !ok || a.Severity != "info" || a.Text == "" {
+		t.Fatal("runtime lost the XUI 3.13.5 advisory")
+	}
+	if got := CheckXUI("3.13.6"); got != CompatUntested {
+		t.Fatalf("unreviewed 3X-UI 3.13.6 status=%v, want untested", got)
 	}
 	if a, ok := LookupSUIAdvisory("v1.6.0"); !ok || !a.AffectsXray || a.Text == "" {
 		t.Fatal("runtime lost the canonical SUI advisory")

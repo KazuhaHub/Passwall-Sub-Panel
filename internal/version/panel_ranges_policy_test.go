@@ -258,7 +258,7 @@ func TestTheShippedPanelRangesDocumentsParse(t *testing.T) {
 		product     string
 		wantCeiling string
 	}{
-		{product: "3x-ui", wantCeiling: "3.13.0"},
+		{product: "3x-ui", wantCeiling: "3.13.5"},
 		{product: "sui", wantCeiling: "1.7.2"},
 	} {
 		t.Run(tc.product, func(t *testing.T) {

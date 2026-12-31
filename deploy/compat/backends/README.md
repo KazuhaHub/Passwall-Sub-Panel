@@ -59,7 +59,10 @@ not actually exercise it at first: the job was skipped on the #302 PR and then
 failed on every main commit (see the random-first-user item below). The first
 passing run against the pinned digest was workflow run 43377699643. See [3.11.0 evidence](../../../docs/compat/evidence/3x-ui-3.11.0.json).
 
-The current **3.13.0** review ran the official v3.13.0 linux/amd64 release archive
+The current **3.13.5** review (2026-12-31) ran the official v3.13.5 linux/amd64 release
+archive the same way, with all ten required tests passing, and the pinned
+`ghcr.io/mhsanaei/3x-ui:v3.13.5` image is exercised by `third-party-isolated`; see
+[3.13.5 evidence](../../../docs/compat/evidence/3x-ui-3.13.5.json). The **3.13.0** review ran the official v3.13.0 linux/amd64 release archive
 natively, seeded with the same requests this launcher sends, because the review host
 could not pull the image layers; the pinned `ghcr.io/mhsanaei/3x-ui:v3.13.0` image is
 exercised by `third-party-isolated`. All ten required adapter tests passed and the two

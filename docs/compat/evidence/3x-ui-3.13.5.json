@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-31T08:00:00Z",
+  "scope": "current V4 PSP source adapter against the official 3X-UI v3.13.5 Linux release archive",
+  "psp_commit_note": "origin/main a4047e16; the 3X-UI adapter is unchanged since cf7d6ee7 (#521), so it is the one in v4.4.0.",
+  "upstream": {
+    "version": "3.13.5",
+    "commit": "8557685a",
+    "release_url": "https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.5",
+    "build": "official release archive x-ui-linux-amd64.tar.gz, sha256 580cb7efc0e9924b4178216aad043a491cc3fd6ca9020ce2f8db38f1ee883543, equal to the release's x-ui-linux-amd64.tar.gz.sha256",
+    "xray_version": "26.12.22"
+  },
+  "environment": {
+    "platform": "linux/amd64",
+    "go_version": "1.27.5",
+    "host": "isolated Linux container (Docker daemon present, but ghcr.io image blobs not reachable)",
+    "runtime": "release binary run natively: XUI_DB_FOLDER/XUI_BIN_FOLDER/XUI_LOG_FOLDER in a fresh directory, `x-ui setting -username admin -password admin -port 2053 -listenIP 127.0.0.1`, then `x-ui run`; token and two seed inbounds created with the same requests as deploy/compat/backends/third-party.sh",
+    "database": "fresh isolated SQLite",
+    "authentication": "Bearer admin-scope API token created through the panel login flow",
+    "network_note": "the panel cannot reach api.github.com from this host, so the suite ran with PSP_LIVE_XUI_NO_GITHUB=1 and TestLive_XUISurface's panel-update lookup was not exercised"
+  },
+  "ci_image": "ghcr.io/mhsanaei/3x-ui:v3.13.5@sha256:aff6305dcc8531dbb0dd2b54f45613f0555c5dcc70f803d91a7fad778f235702",
+  "ci_image_locally_executed": false,
+  "ci_image_execution_method": "The image index digest was read from ghcr.io on 2026-12-31 (tags v3.13.5 and 3.13.5 resolve to the same index); its layers could not be pulled here, so the same upstream tag was run from the official release archive. The pinned tag@digest is exercised by the weekly third-party job and the release gate.",
+  "command": "PSP_LIVE_XUI_NO_GITHUB=1 go test -json -count=1 -timeout=10m ./internal/adapters/xui -run '^TestLive_'",
+  "log_sha256": "75e6580602d7921f23695245ce20ae2154c3e751e125fcea7287a025890a1680",
+  "checker": "deploy/compat/check-go-results.mjs --profiles deploy/compat/profiles-third-party.json --profile third-party-3xui-live",
+  "result": {
+    "profile": "third-party-3xui-live",
+    "package": "github.com/KazuhaHub/passwall-sub-panel/internal/adapters/xui",
+    "verdict": "pass",
+    "goExitCode": 0,
+    "requiredTests": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "passed": [
+      "TestLive_BulkDelPreservesSharedClient",
+      "TestLive_ConcurrentSameClientNoCorruption",
+      "TestLive_MultiInboundClientSurface",
+      "TestLive_SharedClientMigrationFlow",
+      "TestLive_TwoClientsSameBackendNoCorruption",
+      "TestLive_XUIConnectionLimits",
+      "TestLive_XUIDisableSurvivesQuotaSweep",
+      "TestLive_XUIRealityScan",
+      "TestLive_XUISurface",
+      "TestLive_XUITrafficFloorMatrix"
+    ],
+    "missing": [],
+    "failed": [],
+    "skipped": [],
+    "unexpected": [
+      "TestLive_XUIConnectionLimits/an_unrelated_update_does_not_wipe_the_device_cap",
+      "TestLive_XUIConnectionLimits/create_carries_both_caps",
+      "TestLive_XUIConnectionLimits/update_carries_both_caps",
+      "TestLive_XUIConnectionLimits/zero_clears_both_caps",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_admin_disable_holds_while_quota_remains",
+      "TestLive_XUIDisableSurvivesQuotaSweep/an_exhausted_user_stays_suspended",
+      "TestLive_XUITrafficFloorMatrix/an_exhausted_user_is_cut_the_moment_they_move_traffic",
+      "TestLive_XUITrafficFloorMatrix/first_period,_deep_into_quota",
+      "TestLive_XUITrafficFloorMatrix/first_period,_past_half_quota",
+      "TestLive_XUITrafficFloorMatrix/fresh_period,_zero_used,_aged_client",
+      "TestLive_XUITrafficFloorMatrix/the_pushed_cap_does_not_move_as_traffic_accrues"
+    ],
+    "notApplicable": [
+      {
+        "test": "TestLive_Fail2banStatus",
+        "reason": "needs a fail2ban endpoint the 3X-UI image does not run; not part of the panel-backed surface"
+      },
+      {
+        "test": "TestLive_Fail2banStatusUnknownRouteIsUnsupported",
+        "reason": "same fail2ban endpoint as TestLive_Fail2banStatus"
+      }
+    ]
+  },
+  "limits": [
+    "Adapter-surface evidence plus one end-to-end run.",
+    "The official container image was not executed locally.",
+    "No existing database upgrade verification.",
+    "No full proxy dataplane or quota enforcement verification.",
+    "Only linux/amd64 was run."
+  ],
+  "source_review": "v3.13.0..v3.13.5 is 213 commits, mostly 3X-UI's own multi-node features. Every /panel/api route PSP calls is still registered with the same method; the Inbound/Client models only gain optional JSON fields (below, instance, key, parentKey, trafficResetZone) that PSP does not decode; an error response on the node fallback path now carries a list in obj (not a path PSP uses). Xray stays 26.12.22.",
+  "end_to_end": "A real PSP (origin/main 3ea48dbe, same adapter) with a sing-box client passed 19 of 19 checks on a 3.13.5 panel on 2026-12-30: connect, a deleted user cut off, the next user reconnects, for a VLESS and an SS-2022 node. The panel's default private-destination blocks were lifted on that test panel because the test target is a TEST-NET address. v4.3.0's adapter also passed all ten required tests."
+}
